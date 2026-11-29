@@ -95,6 +95,35 @@ anderer falscher Offset). Auf Tk 8.6.15 reproduziert.
 
 [Xveyn#34]: https://github.com/Xveyn/Zeiterfassung/issues/34
 
+## Dialoge: in zwei Fällen bleiben die Einstellungen ohne Grab zurück
+
+Tk kennt keinen Grab-Stack. Ein modaler Dialog gibt den Grab beim Schließen
+deshalb ausdrücklich an den Dialog zurück, der ihn vorher hielt
+(`chrome._return_grab_on_close`, [Xveyn#260]; Begründung in
+[`CLAUDE.md`](../CLAUDE.md), Abschnitt „Dialog-Styling“). Zurückgegeben wird
+nur an einen Halter, der noch lebt und sichtbar ist. In zwei Fällen ist er
+das nicht, und die Einstellungen sind danach nicht mehr modal: ein Klick aufs
+Hauptfenster geht durch, bis der nächste modale Dialog geöffnet und
+geschlossen wird.
+
+- **Geschwister-Dialoge, der ältere schließt zuerst.** Sind zwei Dialoge
+  übereinander offen und wird der untere über das Fensterkreuz geschlossen
+  (unter X11 kommt der Fenstermanager trotz Grab durch), merkt sich der obere
+  einen toten Halter. Schließt er, bekommt niemand den Grab.
+- **Ein Dialog schließt sich selbst, während die App im Tray versteckt ist.**
+  SMTP- und Webhook-Dialog schließen sich nach dem Speichern von selbst. Ist
+  das Hauptfenster samt Einstellungen in diesem Moment versteckt, ist der
+  Halter nicht sichtbar und kann den Grab nicht nehmen; nach dem Wiederzeigen
+  sind die Einstellungen nicht modal.
+
+Beides bestand schon vor [Xveyn#260] (damals in jedem Fall). Lösbar wäre es:
+bei totem Halter dessen eigenen Vorgänger nehmen (eine Kette statt eines
+Halters) bzw. bei verborgenem Halter den Grab bei seinem nächsten `<Map>`
+nachholen. Beides ist mehr Zustand an einer Stelle, die nicht automatisiert
+getestet wird, für zwei seltene Abläufe.
+
+[Xveyn#260]: https://github.com/Xveyn/Zeiterfassung/issues/260
+
 ## Tests: die Tk-/UI-Schicht ist bewusst nicht automatisiert getestet
 
 Getestet wird **Logik, nicht UI**. Dialog-Aufbau, Grid-Rendering und

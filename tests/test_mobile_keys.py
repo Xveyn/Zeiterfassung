@@ -291,3 +291,25 @@ def test_a_re_paired_key_is_not_removed_by_the_migration_of_the_old_one(tmp_path
     assert store.migrate() == 0
     assert store.get(ID) == bytes(reversed(range(32)))
     assert file_of(tmp_path)["keys"][ID]["location"] == "file"        # der neue wartet auf seinen Umzug
+
+
+def test_where_follows_the_memory_even_when_the_file_cannot_be_written(tmp_path, ring, monkeypatch):
+    # `where` liest ohne Sperre (UI-Poll, #260). Nach einem gescheiterten Schreiben muss es trotzdem den
+    # Speicher zeigen: die Route entscheidet daran `503 key_unavailable` gegen `401 encryption_required`.
+    store = store_at(tmp_path)
+    store.put("phone-0001", KEY)
+    store.put("phone-0002", KEY)
+    assert store.migrate() == 2                                     # beide liegen jetzt im Schlüsselbund
+    ring.items.pop(mobile_keys.keyring_key("phone-0002"))           # … dort fehlt einer (anderes Profil)
+
+    def fail(*_args, **_kwargs):
+        raise OSError("Platte voll")
+
+    monkeypatch.setattr(mobile_keys, "write_secret_json", fail)
+    store.remove("phone-0001")                                        # Datei bleibt, Speicher ist leer
+    fresh = MobileKeyStore(str(tmp_path / "mobile_keys.json"))        # liest beide als `keyring`
+    monkeypatch.setattr(mobile_keys, "write_secret_json", fail)
+    fresh.load()                                                      # phone-0002 fehlt im Schlüsselbund
+
+    assert store.where() == {"phone-0002": "keyring"}
+    assert "phone-0002" not in fresh.where()

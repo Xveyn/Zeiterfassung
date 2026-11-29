@@ -16,9 +16,10 @@ Adresse. Lief keiner, bleibt sie offen: sie kann dem Relay-Weg gehören.
 
 Die Geräteverwaltung (`list_devices`, `revoke`, `revoke_all`) und `pair_link` liegen
 hier, weil sie sich den `devices_lock` mit den Routen teilen müssen. `revoke` und
-`revoke_all` schreiben (Datei): im Worker aufrufen. `list_devices` liest nur den
-Speicher des Stores (`MobileStore.get_all` kopiert, kein Dateizugriff) und darf im
-UI-Thread laufen; sie wartet höchstens auf den kurzen Store-Lock.
+`revoke_all` schreiben (Datei): im Worker aufrufen. `list_devices`, `key_locations` und
+`can_test` lesen die Lesestände der Stores ohne Sperre (`MobileStore.view`,
+`MobileKeyStore.where`, `MobileRelayStore.get`) und dürfen im UI-Thread laufen: die Schreiber
+halten ihre Sperre über `fsync` bzw. `icacls`, und der Reiter „Mobil“ liest alle 500 ms (#260).
 """
 from __future__ import annotations
 
@@ -320,13 +321,14 @@ class MobileService:
     # --- Geräte ---------------------------------------------------------------------------------
 
     def list_devices(self) -> list[Record]:
-        """Die gekoppelten Geräte nach Name. Liest nur den Speicher, kein Dateizugriff."""
-        return sorted(self._context.devices.get_all(),
+        """Die gekoppelten Geräte nach Name, im Stand des letzten gelungenen Schreibens. Ohne Sperre
+        und ohne Dateizugriff: darf im UI-Thread laufen, auch während ein Abgleich schreibt."""
+        return sorted(self._context.devices.view(),
                       key=lambda record: (record["name"].lower(), record["id"]))
 
     def key_locations(self) -> dict[str, str]:
-        """`{device_id: "keyring" | "file"}` der Geräteschlüssel (#249). Liest nur den Speicher,
-        fasst den Schlüsselbund nie an — darf im UI-Thread laufen."""
+        """`{device_id: "keyring" | "file"}` der Geräteschlüssel (#249). Ohne Sperre und ohne
+        Schlüsselbund-Aufruf (`MobileKeyStore.where`) — darf im UI-Thread laufen."""
         return self._context.keys.where()
 
     def revoke(self, device_id: str) -> bool:
@@ -406,11 +408,12 @@ class MobileService:
 
     def can_test(self, device_id: str) -> bool:
         """Kann an dieses Gerät eine Testbenachrichtigung gehen? Nur wenn es gekoppelt, nicht
-        widerrufen ist und sein Relay-Geheimnis bekannt ist. Liest nur Speicher (UI-Thread)."""
+        widerrufen ist und sein Relay-Geheimnis bekannt ist. Liest die Lesestände ohne Sperre
+        (UI-Thread)."""
         store = self._context.relay_store
         if store is None:
             return False
-        record = self._context.devices.get(device_id)
+        record = next((r for r in self._context.devices.view() if r["id"] == device_id), None)
         return record is not None and not record.get("revoked") and store.get(device_id) is not None
 
     def send_test(self, device_id: str) -> str:
