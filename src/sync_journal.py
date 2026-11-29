@@ -50,7 +50,9 @@ def _atomic_write_json(path: str, obj: Any) -> None:
     dann wäre das Journal beim Recovery leer/kurz (der Fall, gegen den es
     schützt)."""
     directory = os.path.dirname(path) or "."
-    fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    # Präfix mit dem Zielnamen: bleibt die Temp-Datei nach einem Absturz liegen (sie trägt das ganze
+    # Sync-Doc samt Krankheitstagen), finden „Entfernen“ und Uninstaller sie über `<ziel>.*tmp` (#550).
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=os.path.basename(path) + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(obj, f, ensure_ascii=False)

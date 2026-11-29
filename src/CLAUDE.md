@@ -1401,7 +1401,11 @@ selbst nach dem Aufbau.
   Datenordner, neuer Schlüsselbund-Eintrag, neue Autostart-Spur) → in
   `removal.py` ergänzen **und** in `installer.iss` (Windows). Zwei Test-
   Assertions halten beide Listen zusammen; ein neues Secret braucht außerdem
-  den Eintrag in `secret_migration.forget_all` (s. oben).
+  den Eintrag in `secret_migration.forget_all` (s. oben). Das gilt auch für
+  **Temp-Dateien**, die nach einem Absturz liegen bleiben: jedes `mkstemp` trägt
+  den Zielnamen als Präfix (ein Test verlangt einen Präfix), und das Muster
+  steht in `removal.CREDENTIAL_TEMP_PATTERNS` bzw. `USER_DATA_TEMP_PATTERNS`
+  sowie in `installer.iss` (#550).
 - **Nicht** nach `main.py`: der Einstiegspunkt ist Bootstrap (Stores bauen, Wiring,
   `_hold_app_mutex`/`_ensure_device_id`/`_sweep_orphan_tombstones`/`_refresh_linux_integration`).
   Wer dort Fachlogik ablegt, erzeugt wieder den Zyklus, den R1 aufgelöst hat — Symptom ist

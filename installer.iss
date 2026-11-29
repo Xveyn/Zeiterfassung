@@ -121,6 +121,25 @@ const
 var
   HadToken: Boolean;
 
+// `?` passt unter Windows vor einem Punkt auch auf null Zeichen, und FindFirst gleicht
+// zusätzlich den 8.3-Kurznamen ab. Ein Muster mit `?` (es enthält dann kein `*`) gilt deshalb
+// nur für Langnamen derselben Länge, deren übrige Zeichen übereinstimmen: dieselbe Bedeutung
+// wie `glob` in `removal.py` (#550).
+function MatchesExactly(const Name, Pattern: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(Name) = Length(Pattern);
+  I := 1;
+  while Result and (I <= Length(Pattern)) do
+  begin
+    if (Copy(Pattern, I, 1) <> '?') and
+       (Lowercase(Copy(Name, I, 1)) <> Lowercase(Copy(Pattern, I, 1))) then
+      Result := False;
+    I := I + 1;
+  end;
+end;
+
 // Löscht alle Dateien in {app}, die auf Pattern passen (Dateien, keine Ordner).
 // Für die Sicherungen `<datei>.corrupt-<stamp>` (#242): volle Kopien der
 // Nutzerdaten mit unbekanntem Suffix, ein fester Name geht dafür nicht.
@@ -133,7 +152,8 @@ begin
   if FindFirst(Dir + Pattern, FindRec) then
   try
     repeat
-      if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+      if ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0) and
+         ((Pos('?', Pattern) = 0) or MatchesExactly(FindRec.Name, Pattern)) then
         DeleteFile(Dir + FindRec.Name);
     until not FindNext(FindRec);
   finally
@@ -159,7 +179,30 @@ begin
   DeleteMatching('mobile_relay.json.corrupt-*');
   DeleteMatching('mobile_box.json.corrupt-*');
   DeleteMatching('mobile_box_cursor.json.corrupt-*');
-  // Temp-Rest von `json_store.atomic_write_json` (`<datei>.<zufall>.tmp`).
+  // Temp-Reste nach einem Absturz (#550): `.<stamm>-<zufall>.tmp` der Secret-Schreiber trägt die
+  // Secrets im Klartext, `<datei>.<zufall>.tmp` kommt von `json_store`. Gleiche Liste wie
+  // `removal.CREDENTIAL_TEMP_PATTERNS`.
+  DeleteMatching('.token-*.tmp');
+  DeleteMatching('token.json.*.tmp');
+  DeleteMatching('.instance-secret-*.tmp');
+  DeleteMatching('instance-secret.*.tmp');
+  DeleteMatching('.webhooks-*.tmp');
+  DeleteMatching('webhooks.json.*.tmp');
+  DeleteMatching('.credentials-*.tmp');
+  DeleteMatching('credentials.json.*.tmp');
+  DeleteMatching('.smtp-*.tmp');
+  DeleteMatching('smtp.json.*.tmp');
+  DeleteMatching('.api-token-*.tmp');
+  DeleteMatching('api-token.*.tmp');
+  DeleteMatching('.mobile_devices-*.tmp');
+  DeleteMatching('mobile_devices.json.*.tmp');
+  DeleteMatching('.mobile_keys-*.tmp');
+  DeleteMatching('mobile_keys.json.*.tmp');
+  DeleteMatching('.mobile_relay-*.tmp');
+  DeleteMatching('mobile_relay.json.*.tmp');
+  DeleteMatching('.mobile_box-*.tmp');
+  DeleteMatching('mobile_box.json.*.tmp');
+  DeleteMatching('.mobile_box_cursor-*.tmp');
   DeleteMatching('mobile_box_cursor.json.*.tmp');
 end;
 
@@ -174,6 +217,18 @@ begin
   DeleteMatching('conflicts.json.corrupt-*');
   DeleteMatching('sync_history.json.corrupt-*');
   DeleteMatching('sync-apply.journal.corrupt-*');
+  // Temp-Reste nach einem Absturz (#550), gleiche Liste wie `removal.USER_DATA_TEMP_PATTERNS`:
+  // `<datei>.<zufall>.tmp` (`json_store`, Journal), `sync_history.json.tmp`, und das Journal vor
+  // #550 (`tmp` plus acht Zeichen) — es trägt das ganze Sync-Doc samt Krankheitstagen.
+  DeleteMatching('zeiterfassung.json.*tmp');
+  DeleteMatching('reservations.json.*tmp');
+  DeleteMatching('vacations.json.*tmp');
+  DeleteMatching('sick.json.*tmp');
+  DeleteMatching('settings.json.*tmp');
+  DeleteMatching('conflicts.json.*tmp');
+  DeleteMatching('sync_history.json.*tmp');
+  DeleteMatching('sync-apply.journal.*tmp');
+  DeleteMatching('tmp????????.tmp');
   DeleteFile(ExpandConstant('{app}\zeiterfassung.json'));
   DeleteFile(ExpandConstant('{app}\reservations.json'));
   DeleteFile(ExpandConstant('{app}\vacations.json'));

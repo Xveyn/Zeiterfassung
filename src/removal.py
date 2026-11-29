@@ -49,6 +49,21 @@ USER_DATA_FILES: tuple[str, ...] = (
 SETTINGS_FILE = "settings.json"
 LOGS_DIR = "logs"
 
+# Temp-Reste, die ein Schreiber nach einem Absturz liegen lässt, als Muster im Datenordner. Spiegel von
+# `installer.iss` (`DeleteCredentialBackups` bzw. `DeleteUserData`), ein Test hält beide zusammen; ein
+# weiterer Test verlangt für jedes `mkstemp` in `src/` einen Präfix, sonst passte kein Muster.
+CREDENTIAL_TEMP_PATTERNS: tuple[str, ...] = tuple(
+    pattern for name in CREDENTIAL_FILES for pattern in (
+        f".{name.removesuffix('.json')}-*.tmp",       # `secure_file`: `.<stamm>-<zufall>.tmp`, trägt Secrets
+        f"{name}.*.tmp",                              # `json_store`: `<datei>.<zufall>.tmp`
+    ))
+USER_DATA_TEMP_PATTERNS: tuple[str, ...] = (
+    # `json_store` und das Journal (`<datei>.<zufall>.tmp`), `sync_history` (`<datei>.tmp`)
+    *(f"{name}.*tmp" for name in (*USER_DATA_FILES, SETTINGS_FILE)),
+    # Das Journal vor #550 (`mkstemp` ohne Präfix: `tmp` plus acht Zeichen), mit dem ganzen Sync-Doc.
+    "tmp????????.tmp",
+)
+
 README_HINT = (
     "Bleibt etwas stehen, steht in der README unter „Vollständig entfernen“, "
     "wie du es von Hand abräumst.")
@@ -125,14 +140,10 @@ def _credential_paths(base_path: str) -> list[str]:
     # (`oauth_utils.write_token_json`) tragen dieselben Secrets.
     for name in CREDENTIAL_FILES:
         paths.extend(_glob(base_path, f"{glob.escape(name)}.corrupt-*"))
-    # mkstemp-Reste der Secret-Schreiber (`secure_file`): `.<stem>-*.tmp` (token, webhooks,
-    # smtp, instance-secret, api-token, mobile_keys, mobile_relay, mobile_box) — sie können
-    # Secrets im Klartext tragen. Der Präfix des Schreibers muss dazu passen (Test in test_removal).
-    for name in CREDENTIAL_FILES:
-        stem = name.removesuffix(".json")
-        paths.extend(_glob(base_path, f".{glob.escape(stem)}-*.tmp"))
-    # Temp-Rest von `json_store.atomic_write_json` (`<datei>.<zufall>.tmp`) des Cursors.
-    paths.extend(_glob(base_path, "mobile_box_cursor.json.*.tmp"))
+    # Temp-Reste der Schreiber: die der Secret-Schreiber können Secrets im Klartext tragen. Der Präfix
+    # des Schreibers muss zum Muster passen (Test in test_removal).
+    for pattern in CREDENTIAL_TEMP_PATTERNS:
+        paths.extend(_glob(base_path, pattern))
     return paths
 
 
@@ -148,10 +159,8 @@ def _delete_user_data(base_path: str) -> None:
     try:
         _remove_all(os.path.join(base_path, name) for name in USER_DATA_FILES)
         _remove_all(_glob(base_path, "*.corrupt-*"))
-        # Reste von `json_store.atomic_write_json` (`<name>.<zufall>.tmp`)
-        # und `sync_history.json.tmp`.
-        for name in (*USER_DATA_FILES, SETTINGS_FILE):
-            _remove_all(_glob(base_path, f"{glob.escape(name)}.*tmp"))
+        for pattern in USER_DATA_TEMP_PATTERNS:
+            _remove_all(_glob(base_path, pattern))
     except OSError as e:
         failures.append(str(e))
     logs = os.path.join(base_path, LOGS_DIR)
