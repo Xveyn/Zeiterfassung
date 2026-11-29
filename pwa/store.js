@@ -11,7 +11,7 @@
 // merged erneut.
 //
 // Jede mutierende Methode ändert den Cache synchron und ruft danach EINMAL
-// `adapter.batch(ops)`: ein Tag und das neue Token werden nie getrennt geschrieben.
+// `_commit(ops)` (schreibt über `adapter.batch`): ein Tag und das neue Token werden nie getrennt geschrieben.
 // Transaktionen entstehen in Aufrufreihenfolge, eine zusätzliche Warteschlange braucht
 // es nicht. Scheitert das Schreiben, wirft die Methode; der Cache ist dem Speicher dann
 // voraus, und die Oberfläche meldet den Fehler.
@@ -169,6 +169,21 @@ function validRecord(date, record) {
     && Number.isInteger(record.dirty_version) && Number.isInteger(record.synced_version);
 }
 
+/** Schlüssel eines geschriebenen Datensatzes (Object Store und Schlüssel), für `Store._commit` und `load()`. */
+const writeMark = (store, key) => `${store}/${key}`;
+
+/** Übernimmt für jeden Schlüssel von `store`, den `kept` nennt, den Stand aus `current` in `fresh` (fehlt er dort,
+ *  fehlt er auch in `fresh`): dieser Tab hat ihn geschrieben, nachdem `fresh` gelesen wurde. */
+function keepWritten(kept, store, fresh, current) {
+  const prefix = writeMark(store, '');
+  for (const mark of kept) {
+    if (!mark.startsWith(prefix)) continue;
+    const key = mark.slice(prefix.length);
+    if (current.has(key)) fresh.set(key, current.get(key));
+    else fresh.delete(key);
+  }
+}
+
 export class Store {
   constructor(adapter, now = () => new Date()) {
     this._adapter = adapter;
@@ -177,6 +192,30 @@ export class Store {
     this._reservations = new Map();
     /** @type {Meta} */
     this._meta = structuredClone(DEFAULT_META);
+    /** @type {Map<string, number>} Schreibvorgänge je Schlüssel (`writeMark`), die der Adapter noch nicht abgeschlossen hat. */
+    this._unsettled = new Map();
+    /** @type {Set<Set<string>>} Je laufendem `load()` die Schlüssel, die währenddessen geschrieben werden. */
+    this._loadWatchers = new Set();
+  }
+
+  /** Schreibt `ops` über den Adapter, als eine Transaktion. Bis das Schreiben abgeschlossen ist, gilt jeder Schlüssel
+   *  als offen, und ein laufendes `load()` erfährt von ihm: der Stand im Speicher ist dann neuer als das, was
+   *  `load()` liest (#564). */
+  async _commit(ops) {
+    const marks = ops.map(({ store, key }) => writeMark(store, key));
+    for (const mark of marks) {
+      this._unsettled.set(mark, (this._unsettled.get(mark) ?? 0) + 1);
+      for (const watcher of this._loadWatchers) watcher.add(mark);
+    }
+    try {
+      await this._adapter.batch(ops);
+    } finally {
+      for (const mark of marks) {
+        const left = (this._unsettled.get(mark) ?? 1) - 1;
+        if (left > 0) this._unsettled.set(mark, left);
+        else this._unsettled.delete(mark);
+      }
+    }
   }
 
   /** Ab jetzt schreibt dieser Store nichts mehr (Trennen, #499): `setMeta` und alle anderen Schreibwege legten sonst
@@ -191,6 +230,39 @@ export class Store {
   async load() {
     // Erst in lokale Maps lesen, dann tauschen: `load()` läuft auch mitten im Betrieb (Abgleich unter
     // dem Tab-Lock, s. `SyncClient.sync`), eine Ansicht dazwischen darf keinen leeren Stand sehen.
+    // Was dieser Tab währenddessen schreibt oder vorher schrieb, ohne dass es angekommen ist, fehlt im Gelesenen: es
+    // bleibt aus dem Speicher (#564), sonst überschriebe die Antwort des Abgleichs es danach auch in der Datenbank.
+    // Alles andere kommt frisch aus der Datenbank, auch was ein anderer Tab geschrieben hat (#277).
+    const kept = new Set(this._unsettled.keys());
+    this._loadWatchers.add(kept);
+    let read;
+    try {
+      read = await this._read();
+    } finally {
+      // Abmelden in derselben Fortsetzung wie der Tausch. Nicht `.finally()` am Versprechen: das meldet einige
+      // Mikrotasks vor dem Tausch ab, ein Schreiben dazwischen ginge verloren.
+      this._loadWatchers.delete(kept);
+    }
+    const { days, reservations, stored } = read;
+    keepWritten(kept, 'entries', days, this._days);
+    keepWritten(kept, 'reservations', reservations, this._reservations);
+    this._days = days;
+    this._reservations = reservations;
+    if (kept.has(writeMark('meta', 'meta'))) {
+      // Die eigene Meta bleibt. Hat ein anderer Tab inzwischen abgeglichen (dieselbe Kopplung, höherer Zähler), gelten
+      // dessen Zähler und Token: mit den eigenen lehnte der Desktop die Anfrage als `409 replay` ab.
+      const other = stored && isObject(stored.value) ? stored.value : null;
+      if (other && other.key === this._meta.key && Number.isInteger(other.seq) && other.seq > this._meta.seq) {
+        this._meta = { ...this._meta, seq: other.seq, token: other.token, token_expires_at: other.token_expires_at };
+      }
+      return;
+    }
+    const meta = { ...structuredClone(DEFAULT_META), ...(stored && isObject(stored.value) ? stored.value : {}) };
+    this._meta = { ...meta, sick_capable: meta.sick_capable === true, sick: cleanSickRecords(meta.sick) };
+  }
+
+  /** Liest Tage, Reservierungen und den Meta-Datensatz aus dem Adapter, ohne den Cache anzufassen. */
+  async _read() {
     const days = new Map();
     for (const { key, value } of await this._adapter.getAll('entries')) {
       const record = isObject(value) ? {
@@ -214,10 +286,7 @@ export class Store {
       if (record && validRecord(key, record)) reservations.set(key, record);
     }
     const stored = (await this._adapter.getAll('meta')).find((row) => row.key === 'meta');
-    this._days = days;
-    this._reservations = reservations;
-    const meta = { ...structuredClone(DEFAULT_META), ...(stored && isObject(stored.value) ? stored.value : {}) };
-    this._meta = { ...meta, sick_capable: meta.sick_capable === true, sick: cleanSickRecords(meta.sick) };
+    return { days, reservations, stored };
   }
 
   // --- Lesen -----------------------------------------------------------------------------------
@@ -286,7 +355,7 @@ export class Store {
 
   async setMeta(patch) {
     this._meta = { ...this._meta, ...structuredClone(patch) };
-    await this._adapter.batch([{ store: 'meta', op: 'put', key: 'meta', value: this._meta }]);
+    await this._commit([{ store: 'meta', op: 'put', key: 'meta', value: this._meta }]);
   }
 
   _stampAfter(previous, foreign = false) {
@@ -365,7 +434,7 @@ export class Store {
         old.error = null;
         old.notes_known = known;
         if (stale) old.entry.slots = normalized;
-        await this._adapter.batch([{ store: 'entries', op: 'put', key: date, value: old }]);
+        await this._commit([{ store: 'entries', op: 'put', key: date, value: old }]);
       }
       return;
     }
@@ -376,7 +445,7 @@ export class Store {
       device_id: this._meta.device_id,
       deleted: false,
     }, ops, known);
-    await this._adapter.batch(ops);
+    await this._commit(ops);
   }
 
   /** „Tag leeren“: ein Tombstone, den der nächste Abgleich überträgt. */
@@ -390,7 +459,7 @@ export class Store {
       device_id: this._meta.device_id,
       deleted: true,
     }, ops, old.notes_known === true);
-    await this._adapter.batch(ops);
+    await this._commit(ops);
   }
 
   /** Markiert einen Tag als vom Server abgelehnt — aber nur, wenn er noch die Version hat, die
@@ -401,7 +470,7 @@ export class Store {
     if (!record) return;
     if (version !== undefined && record.dirty_version !== version) return;
     record.error = String(message);
-    await this._adapter.batch([{ store: 'entries', op: 'put', key: date, value: record }]);
+    await this._commit([{ store: 'entries', op: 'put', key: date, value: record }]);
   }
 
   // --- Reservierungen --------------------------------------------------------------------------
@@ -506,7 +575,7 @@ export class Store {
     if (old && !old.entry.deleted && reservationSignature(old.entry.slots) === reservationSignature(normalized)) {
       if (old.error) {                                             // erneut speichern = erneut versuchen
         old.error = null;
-        await this._adapter.batch([{ store: 'reservations', op: 'put', key: date, value: old }]);
+        await this._commit([{ store: 'reservations', op: 'put', key: date, value: old }]);
       }
       return;
     }
@@ -514,7 +583,7 @@ export class Store {
     this._putIn(this._reservations, 'reservations', date, {
       slots: normalized, modified_at: this._stampAfter(old?.entry.modified_at), deleted: false,
     }, ops);
-    await this._adapter.batch(ops);
+    await this._commit(ops);
   }
 
   /** „Tag leeren“ für die Reservierung: ein Tombstone, den der nächste Abgleich überträgt, auch wenn der Desktop
@@ -528,14 +597,14 @@ export class Store {
     if (!old || old.entry.deleted) return;
     if (old.error && old.synced_version === 0) {
       this._reservations.delete(date);
-      await this._adapter.batch([{ store: 'reservations', op: 'delete', key: date }]);
+      await this._commit([{ store: 'reservations', op: 'delete', key: date }]);
       return;
     }
     const ops = [];
     this._putIn(this._reservations, 'reservations', date, {
       slots: [], modified_at: this._stampAfter(old.entry.modified_at), deleted: true,
     }, ops);
-    await this._adapter.batch(ops);
+    await this._commit(ops);
   }
 
   async markReservationError(date, message, version) {
@@ -543,7 +612,7 @@ export class Store {
     if (!record) return;
     if (version !== undefined && record.dirty_version !== version) return;
     record.error = String(message);
-    await this._adapter.batch([{ store: 'reservations', op: 'put', key: date, value: record }]);
+    await this._commit([{ store: 'reservations', op: 'put', key: date, value: record }]);
   }
 
   /** Was der nächste Abgleich an Reservierungen schickt: dirty Tage ohne Fehler, neueste zuerst,
@@ -872,7 +941,7 @@ export class Store {
       token_expires_at: parsed.expires_at,
     };
     ops.push({ store: 'meta', op: 'put', key: 'meta', value: this._meta });
-    await this._adapter.batch(ops);
+    await this._commit(ops);
   }
 
   /** Ein lokal behaltener Tag, den der Desktop seit dem übernommenen Stand (`notes_base`) geändert hat: das

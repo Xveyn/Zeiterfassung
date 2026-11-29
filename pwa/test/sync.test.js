@@ -674,6 +674,48 @@ test('two tabs syncing at once never send the same counter (#277)', async () => 
   assert.equal(second.store.getMeta().seq, 2);                   // der zweite Tab hat den Zähler des ersten gesehen
 });
 
+test('a day saved while the sync reloads the store goes out in that sync and is not overwritten (#564)', async () => {
+  const inner = createMemoryAdapter();
+  let hold = null;
+  const adapter = {
+    async getAll(name) {
+      const rows = await inner.getAll(name);
+      if (hold && name === 'reservations') {                     // die Tage sind gelesen, getauscht wird noch nicht
+        const current = hold;
+        hold = null;
+        current.reached();
+        await current.opened;
+      }
+      return rows;
+    },
+    batch: (ops) => inner.batch(ops),
+  };
+  const desk = fixture('sync-response.json');
+  const { store, fetchFn } = await make({ adapter, handler: (_url, _init, _count, call) => {
+    const sent = call.plain?.entries?.['2026-10-07'];               // der Desktop nimmt einen gesendeten Tag an
+    return reply(200, { ...desk, entries: sent ? { ...desk.entries, '2026-10-07': sent } : desk.entries });
+  } });
+  const client = new SyncClient({ store, fetchFn, now: () => new Date(NOW), timeoutMs: 1000, locks: fakeLocks() });
+  await client.sync();                                              // der Tag kommt vom Desktop, sauber
+  const late = { start: '09:00', end: '17:00', pause: 30, kategorie: 'Projekt' };
+
+  let reached;
+  let open;
+  const atGate = new Promise((resolve) => { reached = resolve; });
+  hold = { reached, opened: new Promise((resolve) => { open = resolve; }) };
+  const syncing = client.sync();                                    // lädt unter der Sperre neu ...
+  await atGate;
+  await store.saveDay('2026-10-07', [late]);                        // ... und genau jetzt speichert die Oberfläche
+  open();
+  await syncing;
+
+  const times = (slots) => slots?.map(({ start, end, pause }) => [start, end, pause]);
+  assert.deepEqual(times(fetchFn.calls.at(-1).plain.entries['2026-10-07']?.slots), [['09:00', '17:00', 30]]);
+  const stored = (await inner.getAll('entries')).find((row) => row.key === '2026-10-07').value;
+  assert.deepEqual(times(stored.entry.slots), [['09:00', '17:00', 30]]);
+  assert.equal(stored.dirty_version, stored.synced_version);
+});
+
 test('without Web Locks the sync keeps its old flow and does not reload the store', async () => {
   const { store, client } = await make();
   let loads = 0;

@@ -892,6 +892,247 @@ test('with the feature off, reservations neither count as pending nor as rejecte
   assert.equal(store.errorCount(), 0);
 });
 
+// --- Neu laden, während dieser Tab schreibt (#564) ---------------------------------------------------
+
+/** Ein Speicher-Adapter mit einer Schranke für den nächsten Aufruf: `holdAt('getAll', name)` hält `getAll(name)` an,
+ *  nachdem gelesen wurde (`load()` hat gelesen, aber noch nicht getauscht), `holdAt('batch')` das nächste Schreiben,
+ *  bevor es ankommt. */
+function gatedAdapter() {
+  const inner = createMemoryAdapter();
+  let gate = null;
+  const pass = async () => {
+    const current = gate;
+    gate = null;
+    current.reached();
+    await current.opened;
+  };
+  const adapter = {
+    async getAll(name) {
+      const rows = await inner.getAll(name);
+      if (gate?.kind === 'getAll' && gate.name === name) await pass();
+      return rows;
+    },
+    async batch(ops) {
+      if (gate?.kind === 'batch') await pass();
+      return inner.batch(ops);
+    },
+  };
+  const holdAt = (kind, name) => {
+    let reached;
+    let open;
+    const atGate = new Promise((resolve) => { reached = resolve; });
+    const opened = new Promise((resolve) => { open = resolve; });
+    gate = { kind, name, reached, opened };
+    return { reached: atGate, open };
+  };
+  return { adapter, inner, holdAt };
+}
+
+async function gatedStore() {
+  const { adapter, inner, holdAt } = gatedAdapter();
+  const { store } = await make({ adapter });
+  return { store, inner, holdAt };
+}
+
+/** Lädt wie ein Abgleich und führt `write` aus, während `load()` an der Schranke steht. */
+async function writeWhileLoading(store, holdAt, name, write) {
+  const gate = holdAt('getAll', name);
+  const loading = store.load();
+  await gate.reached;
+  await write();
+  gate.open();
+  await loading;
+}
+
+test('a day saved while load() reads keeps the saved state and goes out with the next sync', async () => {
+  const { store, holdAt } = await gatedStore();
+  await store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), store.snapshotDirty(), TODAY);
+
+  await writeWhileLoading(store, holdAt, 'reservations', () => store.saveDay('2026-10-07', [SLOT]));
+
+  const day = store.getDay('2026-10-07');
+  assert.deepEqual(day.slots, [SLOT]);
+  assert.equal(day.dirty, true);
+  assert.deepEqual(Object.keys(store.snapshotDirty().entries), ['2026-10-07']);
+});
+
+test('a day added while load() reads is still there afterwards', async () => {
+  const { store, holdAt } = await gatedStore();
+
+  await writeWhileLoading(store, holdAt, 'meta', () => store.saveDay('2026-10-06', [SLOT]));
+
+  assert.deepEqual(store.getDay('2026-10-06')?.slots, [SLOT]);
+});
+
+test('a reservation cleared while load() reads stays cleared', async () => {
+  const { store, holdAt } = await gatedStore();
+  await store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-12T12:00:00Z' } }),
+    emptySnapshot(), RES_TODAY);
+
+  await writeWhileLoading(store, holdAt, 'meta', () => store.clearReservation('2026-10-20'));
+
+  assert.equal(store.getReservation('2026-10-20').deleted, true);
+  assert.equal(store.snapshotReservations().reservations['2026-10-20']?.deleted, true);
+});
+
+test('sick days reported while load() reads the meta stay reported', async () => {
+  const { store, holdAt } = await gatedStore();
+  await store.setMeta({ sick_capable: true });
+
+  await writeWhileLoading(store, holdAt, 'meta', () => store.markSick('2026-10-08', '2026-10-08'));
+
+  assert.deepEqual(Object.keys(store.sickDays()), ['2026-10-08']);
+  assert.deepEqual(Object.keys(store.snapshotSick().sick), ['2026-10-08']);
+});
+
+test('kept meta still takes the counter and token another tab advanced meanwhile (#277)', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  await store.setMeta({ key: 'K'.repeat(43), seq: 3, token: 'T-A', token_expires_at: '2026-11-01T12:00:00Z',
+    sick_capable: true });
+  await inner.batch([{ store: 'meta', op: 'put', key: 'meta', value: {          // ein anderer Tab hat abgeglichen
+    ...store.getMeta(), seq: 5, token: 'T-B', token_expires_at: '2026-11-07T12:00:00Z' } }]);
+
+  await writeWhileLoading(store, holdAt, 'meta', () => store.markSick('2026-10-08', '2026-10-08'));
+
+  const meta = store.getMeta();
+  assert.deepEqual([meta.seq, meta.token, meta.token_expires_at], [5, 'T-B', '2026-11-07T12:00:00Z']);
+  assert.deepEqual(Object.keys(store.sickDays()), ['2026-10-08']);
+});
+
+test('kept meta keeps its own counter when the other one belongs to another pairing or is not newer', async () => {
+  for (const other of [{ key: 'N'.repeat(43), seq: 9, token: 'T-NEW' }, { key: 'K'.repeat(43), seq: 2, token: 'T-OLD' }]) {
+    const { store, inner, holdAt } = await gatedStore();
+    await store.setMeta({ key: 'K'.repeat(43), seq: 3, token: 'T-A', sick_capable: true });
+    await inner.batch([{ store: 'meta', op: 'put', key: 'meta', value: { ...store.getMeta(), ...other } }]);
+
+    await writeWhileLoading(store, holdAt, 'meta', () => store.markSick('2026-10-08', '2026-10-08'));
+
+    assert.deepEqual([store.getMeta().seq, store.getMeta().token], [3, 'T-A'], other.token);
+  }
+});
+
+test('a write still on its way when load() starts is kept', async () => {
+  const { store, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+  const saving = store.saveDay('2026-10-07', [SLOT]);               // im Speicher, das Schreiben hängt
+  await gate.reached;
+
+  await store.load();                                                // liest die Datenbank ohne den Tag
+
+  assert.deepEqual(store.getDay('2026-10-07')?.slots, [SLOT]);
+  gate.open();
+  await saving;
+});
+
+test('a rejected, never confirmed reservation dropped while load() reads stays gone', async () => {
+  const { store, holdAt } = await gatedStore();
+  await store.saveReservation('2026-10-20', [RES]);
+  await store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: abgelehnt');
+
+  await writeWhileLoading(store, holdAt, 'meta', () => store.clearReservation('2026-10-20'));   // löscht den Datensatz
+
+  assert.equal(store.getReservation('2026-10-20'), null);
+});
+
+test('two unfinished writes to the same day: load() keeps the day until the last one has arrived', async () => {
+  const inner = createMemoryAdapter();
+  const held = [];
+  let holding = false;
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    batch: (ops) => (holding ? new Promise((resolve) => { held.push(() => resolve(inner.batch(ops))); })
+      : inner.batch(ops)),
+  };
+  const { store } = await make({ adapter });
+  holding = true;
+  const first = store.saveDay('2026-10-07', [OTHER]);
+  const second = store.saveDay('2026-10-07', [SLOT]);
+  held[0]();
+  await first;                                                       // in der Datenbank steht die erste Fassung
+
+  await store.load();
+
+  assert.deepEqual(store.getDay('2026-10-07').slots, [SLOT]);
+  held[1]();
+  await second;
+});
+
+test('after a failed write load() takes the day from the database again', async () => {
+  const inner = createMemoryAdapter();
+  let failNext = false;
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    batch: async (ops) => {
+      if (failNext) {
+        failNext = false;
+        throw new Error('Speicher voll');
+      }
+      return inner.batch(ops);
+    },
+  };
+  const { store } = await make({ adapter });
+  failNext = true;
+  await assert.rejects(() => store.saveDay('2026-10-07', [SLOT]));
+  assert.ok(store.getDay('2026-10-07'));                              // der Cache ist dem Speicher voraus
+
+  await store.load();
+
+  assert.equal(store.getDay('2026-10-07'), null);
+});
+
+test('every write of the store goes through _commit', () => {
+  // `load()` erfährt nur über `_commit`, was dieser Tab schreibt (#564); ein direktes `batch` fiele durch.
+  const source = readFileSync(new URL('../store.js', import.meta.url), 'utf8');
+  assert.equal(source.match(/_adapter\.batch\(/g)?.length, 1);
+});
+
+test('a write a few microtasks after the last read still survives load()', async () => {
+  // Zwischen dem letzten Lesen und dem Tausch darf kein Schreiben unbemerkt bleiben, gleich wie viele Mikrotasks
+  // der Adapter dazwischenlegt (der Speicher-Adapter legt keine Task dazwischen, IndexedDB schon).
+  for (let ticks = 0; ticks <= 8; ticks += 1) {
+    const inner = createMemoryAdapter();
+    let store;
+    let armed = false;
+    let saving;
+    const adapter = {
+      async getAll(name) {
+        const rows = await inner.getAll(name);
+        if (armed && name === 'meta') {
+          armed = false;
+          saving = (async () => {
+            for (let i = 0; i < ticks; i += 1) await null;
+            await store.saveDay('2026-10-07', [SLOT]);
+          })();
+        }
+        return rows;
+      },
+      batch: (ops) => inner.batch(ops),
+    };
+    ({ store } = await make({ adapter }));
+    armed = true;
+
+    await store.load();
+    await saving;
+
+    assert.deepEqual(store.getDay('2026-10-07')?.slots, [SLOT], `Schreiben ${ticks} Mikrotasks nach dem Lesen`);
+  }
+});
+
+test('load() still takes what another tab wrote to days and meta this tab did not touch', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  await inner.batch([                                                // ein anderer Tab: ein Tag und ein neues Token
+    { store: 'entries', op: 'put', key: '2026-10-05',
+      value: { entry: remoteDay(), dirty_version: 0, synced_version: 0, error: null } },
+    { store: 'meta', op: 'put', key: 'meta', value: { ...store.getMeta(), token: 'T-OTHER', seq: 9 } },
+  ]);
+
+  await writeWhileLoading(store, holdAt, 'meta', () => store.saveDay('2026-10-07', [SLOT]));
+
+  assert.deepEqual(store.getDay('2026-10-05')?.slots, [OTHER]);
+  assert.deepEqual([store.getMeta().token, store.getMeta().seq], ['T-OTHER', 9]);
+  assert.deepEqual(store.getDay('2026-10-07')?.slots, [SLOT]);
+});
+
 // --- Kategorien-Block --------------------------------------------------------------------------------
 
 const DEFAULTS = { pause: 0, weekdays: {}, category_times: { Projekt: { start: '09:00', end: '17:00', pause: 45 } } };

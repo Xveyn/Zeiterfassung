@@ -1151,7 +1151,10 @@ Issue #490.
   bleibt es Klartext und die App startet trotzdem. **Offen, vor dem Einschalten zu lösen:** `migrate` liest und schreibt in zwei
   Schritten; schreibt ein zweiter offener Tab dazwischen denselben Schlüssel, überschreibt `migrate` ihn mit dem alten Stand
   (in Node nachgestellt). Nötig ist ein Schreiben mit Vergleich (compare-and-put in einer Transaktion von `db.js`) oder ein anderer Weg;
-  solange `ENCRYPT_AT_REST` aus ist, ruft nichts `migrate` auf.
+  solange `ENCRYPT_AT_REST` aus ist, ruft nichts `migrate` auf. Ebenfalls offen: `batch` versiegelt vor dem Schreiben
+  (`sealOps`, asynchron), die Reihenfolge der Schreibvorgänge ist damit nicht mehr die der Aufrufe; dauert das Versiegeln
+  des ersten länger, überschreibt es in der Datenbank das spätere (im Review zu #564 mit künstlich langsamem
+  Schlüsselzugriff nachgestellt). Nötig ist eine Verkettung der Schreibvorgänge in `vault.batch`.
 - **Schlüssel fehlt oder Datensatz nicht lesbar.** `getAll` wirft `VaultError` (`key_unavailable`, `unreadable`,
   `unsupported`), ein solcher Datensatz gilt nie als leer. `main()` zeigt dann `vaultView` (Text aus
   `messages.describeVaultError`) statt der App: bei `key_unavailable`/`unreadable` „Neu koppeln“ mit Rückfrage (`wipe()`
@@ -1180,6 +1183,12 @@ sonst könnte ein Dritter im WLAN einen Tag als abgelehnt markieren lassen).
 deshalb unter einer Web-Locks-Sperre (`navigator.locks`, Name `zeiterfassung-sync`) und lädt den Stand
 darunter frisch aus IndexedDB (`Store.load` tauscht die Maps atomar). Ohne Web Locks bleibt der alte
 Ablauf; Tests übergeben `locks` (`null` oder eine Attrappe), damit sie nicht von der Node-Version abhängen.
+Was **dieser** Tab während des Ladens schreibt, oder vorher schrieb, ohne dass es schon angekommen ist, behält
+`load()` aus dem Speicher (#564; `Store._commit` zählt die offenen Schreibvorgänge je Schlüssel): sonst tauschte es
+eine gerade gespeicherte Änderung gegen den älteren Stand, und die Antwort des Abgleichs überschriebe sie auch in der
+Datenbank. Jeder Schreibweg des Stores läuft deshalb über `_commit`, nie direkt über `adapter.batch`. Bleibt so die
+eigene Meta stehen, übernimmt `load()` daraus nur Zähler und Token eines anderen Tabs, wenn der inzwischen abgeglichen
+hat (dieselbe Kopplung, höherer `seq`): mit dem eigenen Stand käme `409 replay`.
 Offen: andere Schreibwege eines veralteten Tabs (Tag speichern, Einstellungen, Krankheit melden und entfernen) lesen den
 Stand weiter nur einmal.
 
