@@ -540,6 +540,7 @@ test('the maximum is unknown until an answer arrived, and an answer without it m
 // --- Reservierungen ---------------------------------------------------------------------------------
 
 const RES = { start: '09:00', end: '12:00', kategorie: 'Projekt' };
+const RES_LATE = { start: '13:00', end: '17:00', kategorie: 'Projekt' };
 const RES_TODAY = '2026-10-13';
 const parsedWith = (reservations, over = {}) => parsedResponse({ reservations, ...over });
 const emptySnapshot = (extra = {}) => ({ entries: {}, versions: {}, reservations: {}, reservationVersions: {}, ...extra });
@@ -714,13 +715,51 @@ test('a reservation beyond the horizon is refused on the phone', async () => {
   assert.ok(now);
 });
 
-test('clearing a reservation the desktop never confirmed just drops it', async () => {
+test('clearing a reservation the desktop never confirmed leaves a tombstone; an answer without the day settles it', async () => {
   const { store } = await make();
+  await store.setMeta({ reservations_enabled: true });
   await store.saveReservation('2026-10-20', [RES]);
 
   await store.clearReservation('2026-10-20');
 
-  assert.deepEqual(store.reservationDates(), []);                  // kein Tombstone ohne Gegenstelle
+  const cleared = store.getReservation('2026-10-20');
+  assert.equal(cleared?.deleted, true);
+  assert.equal(cleared?.dirty, true);
+  assert.equal(store.pendingCount(), 1);
+
+  // Der Desktop verwirft einen Tombstone für einen ihm unbekannten Tag und nennt den Tag nicht.
+  await store.applyResponse(parsedWith({}), emptySnapshot(store.snapshotReservations()), RES_TODAY);
+  assert.deepEqual(store.reservationDates(), []);
+  assert.equal(store.pendingCount(), 0);
+});
+
+test('clearing a rejected reservation the desktop never confirmed just drops it', async () => {
+  // Ein Tombstone erbte Datum und Stempel und würde wieder abgelehnt (Horizont, Stempel in der Zukunft): er stünde
+  // als „abgelehnt“ und „nicht übertragen“, bis der Tag vergangen ist.
+  const { store } = await make();
+  await store.setMeta({ reservations_enabled: true });
+  await store.saveReservation('2026-10-20', [RES]);
+  await store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: modified_at liegt in der Zukunft.');
+
+  await store.clearReservation('2026-10-20');
+
+  assert.deepEqual(store.reservationDates(), []);
+  assert.equal(store.errorCount(), 0);
+  assert.equal(store.pendingCount(), 0);
+});
+
+test('a rejected change to a reservation from the desktop still goes out as a tombstone when cleared', async () => {
+  const { store } = await make();
+  await store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-07T12:00:00Z' } }),
+    emptySnapshot(), RES_TODAY);
+  await store.saveReservation('2026-10-20', [RES_LATE]);
+  await store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: abgelehnt');
+
+  await store.clearReservation('2026-10-20');
+
+  const cleared = store.getReservation('2026-10-20');
+  assert.equal(cleared?.deleted, true);
+  assert.equal(cleared?.dirty, true);
 });
 
 test('clearing a confirmed reservation still leaves a tombstone', async () => {
@@ -767,6 +806,67 @@ test('a stored desktop reservation at version 0 counts as known after the next a
   await store.clearReservation('2026-10-20');
 
   assert.equal(store.snapshotReservations().reservations['2026-10-20'].deleted, true);
+});
+
+// #551: Während eine Anfrage mit dem Tag unterwegs ist, darf er lokal weder verschwinden noch neu bei Version 1
+// beginnen, sonst hält `_applyReservations` den Stand des Desktops für die Antwort auf genau diese Fassung.
+const takenR1 = () => parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-08T12:00:01Z' } });
+
+test('a reservation cleared while its first request was in flight goes out as a tombstone, though the desktop took it', async () => {
+  const { store } = await make();
+  await store.saveReservation('2026-10-20', [RES]);
+  const inFlight = emptySnapshot(store.snapshotReservations());
+  await store.clearReservation('2026-10-20');                      // während der Anfrage gelöscht
+
+  await store.applyResponse(takenR1(), inFlight, RES_TODAY);
+
+  const day = store.getReservation('2026-10-20');
+  assert.equal(day?.deleted, true);
+  assert.equal(day?.dirty, true);
+  assert.deepEqual(Object.keys(store.snapshotReservations().reservations), ['2026-10-20']);
+});
+
+test('a reservation cleared and saved anew while the request was in flight keeps the new slots', async () => {
+  const { store, now } = await make();
+  await store.saveReservation('2026-10-20', [RES]);
+  const inFlight = emptySnapshot(store.snapshotReservations());
+  await store.clearReservation('2026-10-20');
+  now.advance(2000);
+  await store.saveReservation('2026-10-20', [RES_LATE]);
+
+  await store.applyResponse(takenR1(), inFlight, RES_TODAY);
+
+  const day = store.getReservation('2026-10-20');
+  assert.deepEqual(day.slots.map((slot) => slot.start), ['13:00']);
+  assert.equal(day.dirty, true);
+  assert.deepEqual(store.snapshotReservations().reservations['2026-10-20']?.slots.map((slot) => slot.start), ['13:00']);
+});
+
+test('a rejection of the sent version does not mark a reservation cleared and saved anew in the meantime', async () => {
+  const { store, now } = await make();
+  await store.saveReservation('2026-10-20', [RES]);
+  const sent = store.snapshotReservations().reservationVersions['2026-10-20'];
+  await store.clearReservation('2026-10-20');
+  now.advance(2000);
+  await store.saveReservation('2026-10-20', [RES_LATE]);
+
+  await store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: abgelehnt', sent);   // wie `SyncClient`
+
+  assert.equal(store.getReservation('2026-10-20').error, null);
+});
+
+test('a reservation changed while the request was in flight and cleared afterwards goes out as a tombstone', async () => {
+  const { store, now } = await make();
+  await store.saveReservation('2026-10-20', [RES]);
+  const inFlight = emptySnapshot(store.snapshotReservations());
+  now.advance(2000);
+  await store.saveReservation('2026-10-20', [RES_LATE]);          // während der Anfrage geändert
+  await store.applyResponse(takenR1(), inFlight, RES_TODAY);
+
+  await store.clearReservation('2026-10-20');                      // vor dem nächsten Abgleich gelöscht
+
+  assert.equal(store.getReservation('2026-10-20')?.deleted, true);
+  assert.deepEqual(Object.keys(store.snapshotReservations().reservations), ['2026-10-20']);
 });
 
 test('a rejected reservation that is now in the past is cleaned up', async () => {

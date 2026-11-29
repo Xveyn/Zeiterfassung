@@ -3,6 +3,7 @@
 // Zeilenprotokoll: je Zeile auf stdin ein JSON-Befehl {cmd, ...}, je Antwort eine Zeile auf stdout.
 //   clock {now}                      Uhr des Handys (UTC-Text) setzen
 //   save {date, slots}               Reservierung speichern (wirft bei ungültigen Slots)
+//   clear {date}                     Reservierung löschen („Reservierung löschen“ im Editor)
 //   request {}                       -> {reservations, last_pull_at}: was der nächste Abgleich sendet
 //   apply {response}                 die Antwort des Desktops zum letzten `request` anwenden
 //   state {}                         -> {reservations: {date: {slots, dirty}}, dirty_count, flag, ...}
@@ -31,6 +32,7 @@ function state() {
 const handlers = {
   async clock({ now }) { clock = new Date(now); return {}; },
   async save({ date, slots }) { await store.saveReservation(date, slots); return state(); },
+  async clear({ date }) { await store.clearReservation(date); return state(); },
   async request() {
     snapshot = { entries: {}, versions: {}, ...store.snapshotReservations() };
     return { reservations: snapshot.reservations, last_pull_at: store.getMeta().last_pull_at || '' };

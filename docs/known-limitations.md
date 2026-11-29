@@ -608,6 +608,12 @@ Augenhöhe mit den anderen beiden Plattformen.
   - **Ohne Kategorie keine Verknüpfung**, und eine andere Kategorie erledigt nichts.
   - **Ein Slot je Ist-Slot:** bei zwei Reservierungen derselben Kategorie und einer Ist-Zeit bleibt die
     spätere offen. Künftige Tage zählen nie, dort steht die Reservierung, bis der Tag heute ist.
+- **Eine am Handy gelöschte, vom Desktop abgelehnte Reservierung kann einmal zurückkommen.** Eine abgelehnte
+  Reservierung, die der Desktop nie bestätigt hat, verwirft die Web-App beim Löschen nur lokal: ein Tombstone erbte das
+  Datum und den Stempel, an denen die Ablehnung hing, und würde wieder abgelehnt. Hatte der Desktop eine frühere Fassung
+  desselben Tages angenommen (die Antwort ging verloren, oder die Fassung wurde während des Abgleichs geändert), steht
+  sie nach dem nächsten Abgleich wieder da. Erneutes Löschen hält. Jede andere gelöschte Reservierung geht als Tombstone
+  hinaus (#551).
 
 ## Handy trennen (#499): bekannte Grenzen
 
