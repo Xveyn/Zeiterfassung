@@ -11,8 +11,11 @@ import { syncSchedule } from './relay-client.js';
 
 /** Liefert `'skipped'` (Push aus, Desktop kennt keine Erinnerungen, kein Geheimnis oder `aborted()`), `'unchanged'`
  *  oder `'sent'`; wirft, wenn der Relay nicht annimmt (der Plan gilt dann weiter als nicht gesendet).
- *  `state`: Ergebnis von `permissionState`; `getSubscription()`: das Abo als JSON; `aborted()`: wird direkt vor dem
- *  Senden und vor dem Merken gefragt (Trennen: weder ein Relay-Objekt neu anlegen noch die Meta zurückschreiben). */
+ *  `state`: Ergebnis von `permissionState`; `getSubscription()`: das Abo als JSON; `aborted()`: wird vor jedem Aufruf
+ *  des Relays und vor dem Merken gefragt (Trennen, Ausschalten: weder ein Relay-Objekt neu anlegen noch die Meta
+ *  zurückschreiben). Kennt der Relay das Abo noch nicht (`push_endpoint` weicht ab: erneuert, oder die Anmeldung
+ *  scheiterte), wird es zuerst angemeldet und der Plan in jedem Fall gesendet; scheitert das, holt es der nächste
+ *  Durchgang nach. */
 export async function syncPushPlan({ store, state, client, keys, getSubscription, now = () => new Date(), aborted = () => false }) {
   const meta = store.getMeta();
   if (state !== 'on' || !meta.reminders || !meta.relay_secret) return 'skipped';
@@ -27,9 +30,16 @@ export async function syncPushPlan({ store, state, client, keys, getSubscription
   });
   const plan = signature(items);
   const sentAt = moment.getTime();
-  if (!shouldSchedule({ state, remindersPresent: true, lastSignature: meta.push_signature, signature: plan,
-    lastSentAt: meta.push_sent_at, now: sentAt })) return 'unchanged';
   const subscription = await getSubscription();
+  const registered = meta.push_endpoint === subscription.endpoint;
+  if (registered && !shouldSchedule({ state, remindersPresent: true, lastSignature: meta.push_signature, signature: plan,
+    lastSentAt: meta.push_sent_at, now: sentAt })) return 'unchanged';
+  if (!registered) {
+    if (aborted()) return 'skipped';
+    await client.registerDevice(meta.relay_secret, subscription);
+    if (aborted()) return 'skipped';
+    await store.setMeta({ push_endpoint: subscription.endpoint });
+  }
   const blobs = [];
   for (const item of items) blobs.push({ id: item.id, fire_at: utcStamp(item.fireAt), blob: await seal(keys, messageFor(item)) });
   if (aborted()) return 'skipped';
@@ -42,16 +52,11 @@ export async function syncPushPlan({ store, state, client, keys, getSubscription
 /** Legt ein verlorenes Abo still neu an: Erinnerungen sind eingeschaltet und erlaubt, aber das Abo fehlt
  *  (`state` ist `needs_resubscribe`). Das passiert, wenn „Reparieren“ den Service Worker abmeldet (das Abo hängt an
  *  der Registrierung) oder der Push-Dienst es verwirft. Mit erteilter Berechtigung braucht `subscribe()` keine
- *  Nutzergeste. Das Abo wird mit dem vorhandenen Relay-Geheimnis angemeldet, und die Signatur wird zurückgesetzt,
- *  damit der Plan neu hinausgeht. Liefert `'renewed'` oder `'skipped'` (anderer Zustand, kein Geheimnis,
- *  `aborted()`); wirft, wenn `subscribe()` oder der Relay scheitern. */
-export async function renewSubscription({ store, state, client, subscribe, aborted = () => false }) {
-  const meta = store.getMeta();
-  if (state !== 'needs_resubscribe' || !meta.relay_secret) return 'skipped';
-  const subscription = await subscribe();
-  if (aborted()) return 'skipped';
-  await client.registerDevice(meta.relay_secret, subscription);
-  if (aborted()) return 'skipped';
-  await store.setMeta({ push_signature: null, push_sent_at: 0 });
+ *  Nutzergeste. Beim Relay angemeldet wird das neue Abo im nächsten `syncPushPlan` (sein Endpoint weicht von
+ *  `push_endpoint` ab). Liefert `'renewed'` oder `'skipped'` (anderer Zustand, kein Relay-Geheimnis); wirft, wenn
+ *  `subscribe()` scheitert. */
+export async function renewSubscription({ store, state, subscribe }) {
+  if (state !== 'needs_resubscribe' || !store.getMeta().relay_secret) return 'skipped';
+  await subscribe();
   return 'renewed';
 }

@@ -769,11 +769,22 @@ das Objekt am Relay.
 „Reparieren“ meldet sie ab und nimmt es mit, und auch der Push-Dienst kann es verwerfen (ein Handler für
 `pushsubscriptionchange` im Worker käme an das Relay-Geheimnis nur über die Datenbank der Seite). Übrig bleibt der
 Zustand `needs_resubscribe`: Schalter an, Erlaubnis erteilt, kein Abo. Darin plante die App nichts mehr, und der
-Schalter zeigt „aus“ (er steht nur bei `on` auf an), wie nach einem bewussten Ausschalten. Deshalb legt der
-Planer-Durchgang (`App.sendPushPlan`) das Abo in diesem Zustand neu an (`push-sync.renewSubscription`): Mit erteilter
-Erlaubnis braucht `subscribe()` keine Geste. Angemeldet wird mit dem vorhandenen Relay-Geheimnis, der Plan geht neu
-hinaus. Höchstens ein Versuch je App-Start; scheitert er (`logFailure('Benachrichtigungen erneuern', …)`), bleibt der
-Hinweis „Erneut erlauben“. Der Debug-Export nennt dazu den Schalter („erlaubt, Abo nein, Schalter an“).
+Schalter zeigt „aus“ (er steht nur bei `on` auf an), wie nach einem bewussten Ausschalten.
+
+- **Neu anlegen:** Der Planer-Durchgang (`App.sendPushPlan`) legt das Abo in diesem Zustand neu an
+  (`push-sync.renewSubscription`); mit erteilter Erlaubnis braucht `subscribe()` keine Geste. Versucht wird nur
+  online und mit aktivem Worker (`ready` höchstens 2 s, sonst hinge der Planer), dann höchstens einmal, bis die App
+  wieder `online` meldet. Sobald der Worker nach dem Start bereit ist, stößt `registerServiceWorker` einen Durchgang
+  an (nach „Reparieren“ ist er erst nach der Installation aktiv). Scheitert `subscribe()`, steht
+  `Benachrichtigungen erneuern` im Debug-Protokoll, und es bleibt beim Hinweis „Erneut erlauben“.
+- **Anmelden an einer Stelle:** `push_endpoint` in der Meta ist der Endpoint, den der Relay zuletzt angenommen hat
+  (gesetzt von `enablePush` und `syncPushPlan`, geleert von `disablePush`). Weicht das Abo im Browser davon ab
+  (erneuert, oder eine Anmeldung scheiterte), meldet `syncPushPlan` es zuerst mit dem vorhandenen Relay-Geheimnis
+  an und sendet den Plan auch unverändert. Scheitert die Anmeldung, wirft der Durchgang, und der Planer wiederholt
+  (wiederholbare Fehler: `offline`, `server`, `rate_limited`); bis sie gelingt, bleibt die Abweichung stehen. Sonst
+  hielte sich die App mit neuem Abo für gesund, während der Relay nur das alte, tote kennt. Nach dem Update auf
+  diesen Stand meldet jedes eingeschaltete Handy einmal neu an (`push_endpoint` fehlte bisher).
+- Der Debug-Export nennt den Schalter („erlaubt, Abo nein, Schalter an“).
 
 ## Debug-Protokoll (#477)
 

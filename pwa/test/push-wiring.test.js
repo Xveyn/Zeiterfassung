@@ -41,12 +41,27 @@ test('the plan is computed from the local store only: the sender takes no sync r
   assert.doesNotMatch(send, /lastError|this\.syncing|this\.online/);
 });
 
-test('a lost subscription is renewed before the plan is sent, at most once per start', () => {
+test('a lost subscription is renewed before the plan is sent, never offline or without an active worker', () => {
   const send = method('async sendPushPlan');
   assert.match(send, /renewSubscription\(\{/);
   assert.ok(send.indexOf('renewSubscription({') < send.indexOf('syncPushPlan({'));
-  assert.match(send, /this\.pushRenewTried/);
+  assert.match(send, /navigator\.onLine !== false/);
+  assert.match(send, /capped\(\(\) => navigator\.serviceWorker\.ready\)/);   // nie ein hängender Durchgang
+  assert.match(send, /this\.pushRenewTried = true/);
   assert.match(source, /logFailure\('Benachrichtigungen erneuern', /);
+  // Wieder online: neuer Versuch erlaubt; Ausschalten während eines Durchgangs bricht ihn ab.
+  const online = /addEventListener\('online', \(\) => \{([^\n]*)\}\);/.exec(source);
+  assert.ok(online && /this\.pushRenewTried = false/.test(online[1]), 'online setzt den Versuch nicht zurück');
+  assert.match(send, /aborted: \(\) => this\.unpairing \|\| !this\.store\.getMeta\(\)\.push_enabled/);
+});
+
+test('a planner run follows as soon as the service worker is active', () => {
+  assert.match(method('async registerServiceWorker'), /navigator\.serviceWorker\.ready\.then\(\(\) => this\.schedulePushUpdate\(\)\)/);
+});
+
+test('enabling and disabling keep the endpoint known to the relay', () => {
+  assert.match(method('async enablePush'), /push_endpoint: subscription\.endpoint/);
+  assert.match(method('async disablePush'), /push_endpoint: null/);
 });
 
 test('the debug report names the switch of the reminders', () => {

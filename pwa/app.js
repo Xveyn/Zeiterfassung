@@ -147,7 +147,7 @@ class App {
     if (!this.paired) this.screen = 'pair';
     if (!this.paired) void this.loadDeviceModel();
     // Der Plan geht auch ohne Desktop zum Relay: wieder Netz heißt, einen liegengebliebenen Plan nachzuholen.
-    window.addEventListener('online', () => { this.online = true; this.trigger('online'); this.updatePushSchedule(); this.render(); });
+    window.addEventListener('online', () => { this.online = true; this.pushRenewTried = false; this.trigger('online'); this.updatePushSchedule(); this.render(); });
     window.addEventListener('hashchange', () => { if (this.captureFragment()) this.render(); });
     window.addEventListener('offline', () => { this.online = false; this.render(); });
     document.addEventListener('visibilitychange', () => {
@@ -321,6 +321,7 @@ class App {
       const secret = this.store.getMeta().relay_secret || newSecret();
       await this.store.setMeta({ push_enabled: true, relay_secret: secret, push_signature: null, push_sent_at: 0 });
       await this.relay.registerDevice(secret, subscription.toJSON());
+      await this.store.setMeta({ push_endpoint: subscription.endpoint });
       await this.updatePushSchedule();
       this.trigger('manual');                       // der Desktop erfährt das Geheimnis im nächsten Abgleich
     } catch (error) {
@@ -406,7 +407,7 @@ class App {
       if (!(error instanceof RelayError)) logFailure('Benachrichtigungen ausschalten', error);
       this.pushError = error instanceof RelayError ? error.message : null;
     }
-    await this.store.setMeta({ push_enabled: false, push_signature: null, push_sent_at: 0 });
+    await this.store.setMeta({ push_enabled: false, push_signature: null, push_sent_at: 0, push_endpoint: null });
   }
 
   /** Nach einer Änderung sofort neu planen: wer die Zeit einträgt und die App gleich schließt, soll die Erinnerung
@@ -428,26 +429,29 @@ class App {
     if (this.unpairing) return 'skipped';
     try {
       let state = await this.pushState();
-      if (state === 'needs_resubscribe' && !this.pushRenewTried) {
-        // Höchstens ein Versuch je App-Start: verlangt ein Browser doch eine Geste, bliebe es sonst bei einem Fehler je
-        // Auslöser. Danach gilt der Hinweis im Reiter „Verbindung“ („Erneut erlauben“).
-        this.pushRenewTried = true;
-        const renewed = await renewSubscription({
-          store: this.store, state, client: this.relay,
-          subscribe: async () => (await (await navigator.serviceWorker.ready).pushManager.subscribe({
-            userVisibleOnly: true, applicationServerKey: base64UrlToBytes(VAPID_PUBLIC) })).toJSON(),
-          aborted: () => this.unpairing,
-        }).catch((error) => {
-          if (!(error instanceof RelayError)) logFailure('Benachrichtigungen erneuern', error);
-          this.pushError = error instanceof RelayError ? error.message : null;
-          return 'failed';
-        });
-        if (renewed === 'renewed') state = await this.pushState();
+      if (state === 'needs_resubscribe' && !this.pushRenewTried && navigator.onLine !== false) {
+        // Nur mit aktivem Worker (`ready` höchstens 2 s, sonst hinge der Planer) und höchstens einmal, bis die App
+        // wieder online kommt: verlangt ein Browser doch eine Geste, bliebe es sonst bei einem Fehler je Auslöser.
+        // Danach gilt der Hinweis im Reiter „Verbindung“ („Erneut erlauben“).
+        const registration = await capped(() => navigator.serviceWorker.ready);
+        if (registration) {
+          this.pushRenewTried = true;
+          const renewed = await renewSubscription({
+            store: this.store, state,
+            subscribe: () => registration.pushManager.subscribe({
+              userVisibleOnly: true, applicationServerKey: base64UrlToBytes(VAPID_PUBLIC) }),
+          }).catch((error) => {
+            logFailure('Benachrichtigungen erneuern', error);
+            return 'failed';
+          });
+          if (renewed === 'renewed') state = await this.pushState();
+        }
       }
       const result = await syncPushPlan({
         store: this.store, state, client: this.relay, keys: this.keys,
         getSubscription: async () => (await this.subscription()).toJSON(),
-        aborted: () => this.unpairing,              // inzwischen getrennt: kein Relay-Objekt neu anlegen, keine Meta schreiben
+        // inzwischen getrennt oder ausgeschaltet: kein Relay-Objekt neu anlegen, keine Meta schreiben
+        aborted: () => this.unpairing || !this.store.getMeta().push_enabled,
       });
       if (result === 'sent') this.pushError = null;
       return result;
@@ -1126,6 +1130,9 @@ class App {
       watch(registration.installing);
       registration.addEventListener('updatefound', () => watch(registration.installing));
       navigator.serviceWorker.addEventListener('controllerchange', () => { if (this.reloading) location.reload(); });
+      // Nach „Reparieren“ ist der neue Worker erst nach seiner Installation aktiv; bis dahin erneuert der Planer ein
+      // verlorenes Abo nicht. Sobald er bereit ist, ein Durchgang.
+      void navigator.serviceWorker.ready.then(() => this.schedulePushUpdate());
       void this.checkForUpdate('start');
     } catch (error) {
       // Ohne Service Worker läuft die App online weiter; offline starten kann sie dann nicht.
