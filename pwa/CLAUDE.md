@@ -91,9 +91,11 @@ ES-Module flach im Ordner:
   nicht starten kann („ServiceWorker cannot be started“). `repairServiceWorker` prüft **zuerst** (online, `sw.js`
   abrufbar — sonst wird nichts verändert, denn ein abgemeldeter Worker ohne Cache heißt: offline startet die
   Web-App nicht mehr), meldet dann alle Registrierungen ab, löscht nur die eigenen Caches (`zeiterfassung-pwa-*`)
-  und registriert neu; danach lädt die Seite neu. Einträge und Kopplung liegen in IndexedDB und bleiben
-  unberührt. Das **Push-Abo** hängt an der Registrierung und geht mit; die App legt es danach still neu an
-  (s. „Benachrichtigungen“, verlorenes Abo). Fehlerarten `offline`/`unreachable`/`unsupported`/`failed`, Texte in
+  und registriert neu; danach lädt die Seite neu. Ein Warten auf den neuen Worker vor dem Neuladen brächte nichts: bei
+  einer kontrollierten Seite liefert Chromium nach dem Abmelden dieselbe Registrierung mit dem alten, aktiven Worker
+  zurück, installiert wird erst nach dem Neuladen (in Chromium 153/156 gemessen). Einträge und Kopplung liegen in
+  IndexedDB und bleiben unberührt. Das **Push-Abo** hängt an der Registrierung und geht mit; die App legt es danach
+  still neu an (s. „Benachrichtigungen“, verlorenes Abo). Fehlerarten `offline`/`unreachable`/`unsupported`/`failed`, Texte in
   `describeRepair`.
 - `diagnose.js` — Ursache statt nur „fehlgeschlagen“ (#383): `errorDetail` (Name + Meldung, eine Zeile,
   höchstens 240 Zeichen, Chromes Standardtext vor dem Grund eines fehlgeschlagenen `registration.update()` verdichtet), `withDetail` (Meldungstext mit der Ursache dahinter) und `logFailure`
@@ -774,9 +776,17 @@ Schalter zeigt „aus“ (er steht nur bei `on` auf an), wie nach einem bewusste
 - **Neu anlegen:** Der Planer-Durchgang (`App.sendPushPlan`) legt das Abo in diesem Zustand neu an
   (`push-sync.renewSubscription`); mit erteilter Erlaubnis braucht `subscribe()` keine Geste. Versucht wird nur
   online und mit aktivem Worker (`ready` höchstens 2 s, sonst hinge der Planer), dann höchstens einmal, bis die App
-  wieder `online` meldet. Sobald der Worker nach dem Start bereit ist, stößt `registerServiceWorker` einen Durchgang
-  an (nach „Reparieren“ ist er erst nach der Installation aktiv). Scheitert `subscribe()`, steht
-  `Benachrichtigungen erneuern` im Debug-Protokoll, und es bleibt beim Hinweis „Erneut erlauben“.
+  wieder `online` meldet. Nach „Reparieren“ installiert sich der neue Worker erst nach dem Neuladen; sobald er bereit
+  ist, stößt `registerServiceWorker` einen Durchgang an. Scheitert `subscribe()`, steht `Benachrichtigungen erneuern`
+  im Debug-Protokoll, und es bleibt beim Hinweis „Erneut erlauben“.
+- **Der offene Reiter zieht nach:** Die Einstellungen berechnen den Zustand beim Öffnen. Nach jedem Planer-Durchgang
+  bekommt ein offener Reiter „Verbindung“ den aktuellen Zustand (`watchPush`, `App.notifyPushWatchers`) und zeichnet
+  Schalter und Text neu, wenn er sich geändert hat; während eines eigenen Klicks gewinnt dessen Ergebnis, und das
+  Ergebnis einer Testbenachrichtigung bleibt stehen, solange sich der Zustand nicht ändert. Weil das Modell beim
+  Öffnen vor einer Wartezeit von bis zu 1 s entsteht, folgt nach dem Aufbau des Dialogs einmal ein Nachziehen. Ein
+  Tipp kurz nach einem Umspringen im Hintergrund (`PUSH_SWITCH_SETTLE_MS`, 800 ms) galt dem alten Stand und wird
+  verworfen: sonst schaltete er ein eben erneuertes Abo gleich wieder aus. Die „Minute“ bis „an“, die am Handy nach
+  „Reparieren“ zu sehen war, war der stehengebliebene Reiter; der Worker selbst ist nach Sekunden bereit.
 - **Anmelden an einer Stelle:** `push_endpoint` in der Meta ist der Endpoint, den der Relay zuletzt angenommen hat
   (gesetzt von `enablePush` und `syncPushPlan`, geleert von `disablePush`). Weicht das Abo im Browser davon ab
   (erneuert, oder eine Anmeldung scheiterte), meldet `syncPushPlan` es zuerst mit dem vorhandenen Relay-Geheimnis

@@ -68,6 +68,29 @@ test('the debug report names the switch of the reminders', () => {
   assert.match(method('async collectDebugEnv'), /pushEnabled: /);
 });
 
+test('every planner run tells an open settings tab the current push state', () => {
+  const send = method('async sendPushPlan');
+  assert.match(send, /finally \{\s*void this\.notifyPushWatchers\(\);/);
+  assert.match(method('async openSettings'), /watchPush: \(fn\) =>/);
+  const views = readFileSync(new URL('../views.js', import.meta.url), 'utf8');
+  const section = views.slice(views.indexOf('function pushSection('), views.indexOf('function lockSection('));
+  assert.match(section, /handlers\.watchPush\?\.\(/);
+  assert.match(section, /isConnected/);                            // nach dem Schließen meldet er sich ab
+});
+
+test('the push state is pushed once more after the settings dialog is built', () => {
+  // Das Modell entsteht vor einer Wartezeit von bis zu 1 s; erneuert der Planer darin, käme der Beobachter zu spät.
+  const open = method('async openSettings');
+  assert.ok(open.indexOf('void this.notifyPushWatchers()') > open.indexOf('settingsDialog({'));
+});
+
+test('a tap right after the switch moved in the background is not taken as the opposite wish', () => {
+  const views = readFileSync(new URL('../views.js', import.meta.url), 'utf8');
+  const section = views.slice(views.indexOf('function pushSection('), views.indexOf('function lockSection('));
+  assert.match(section, /PUSH_SWITCH_SETTLE_MS/);
+  assert.match(section, /toggle\.checked = current\.on;\s*return;/);
+});
+
 test('unpairing stops the scheduler before the data is wiped', () => {
   const stop = source.indexOf('this.pushScheduler.stop()');
   const run = source.indexOf('const result = await runner();');

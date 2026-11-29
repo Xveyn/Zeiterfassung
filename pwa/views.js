@@ -803,10 +803,16 @@ function unpairSection({ closeThen, handlers }) {
     button('Trennen und lokale Daten löschen', () => closeThen(() => handlers.unpair()), 'unpair-open', { 'data-focus': 'unpair-open' }));
 }
 
+/** So lange nach einem Umspringen im Hintergrund gilt ein Tipp auf den Schalter dem alten Stand. */
+const PUSH_SWITCH_SETTLE_MS = 800;
+
 /** Abschnitt „Benachrichtigungen“: ein Schalter mit Statuszeile. Der Schalter ruft `handlers.setPush(on)` (in der
  *  Klick-Geste: die Erlaubnis verlangt sie) und bekommt den neuen Zustand zurück; gesperrt oder nicht
  *  unterstützt ist er ausgegraut, und der Text sagt warum. */
 function pushSection(model, handlers) {
+  let current = model;
+  let busy = false;                       // ein eigener Klick läuft: sein Ergebnis gewinnt
+  let movedAt = -Infinity;                // wann der Schalter zuletzt im Hintergrund umsprang
   const text = h('p', { role: 'status', class: 'push-state muted' }, model.text);
   const test = button('Testbenachrichtigung senden', async () => {
     test.disabled = true;
@@ -815,16 +821,42 @@ function pushSection(model, handlers) {
     test.disabled = false;
   }, '', { 'data-focus': 'push-test' });
   test.hidden = !model.canTest;
+  const apply = (next) => {
+    current = next;
+    toggle.checked = next.on;
+    toggle.disabled = !next.toggle;
+    text.textContent = next.text;
+    test.hidden = !next.canTest;
+  };
   const toggle = h('input', { id: 'push-toggle', type: 'checkbox', role: 'switch', class: 'switch-input', checked: model.on,
     disabled: !model.toggle, 'data-focus': 'push-toggle',
     onchange: async () => {
+      // Sprang der Schalter eben im Hintergrund um (ein Abo neu angelegt), galt der Tipp dem alten Stand: nicht als
+      // Gegenteil nehmen, sonst schaltete er das frisch erneuerte Abo gleich wieder aus.
+      if (Date.now() - movedAt < PUSH_SWITCH_SETTLE_MS) {
+        toggle.checked = current.on;
+        return;
+      }
+      busy = true;
       toggle.disabled = true;
-      const next = await handlers.setPush(toggle.checked);
-      toggle.checked = next.on;
-      toggle.disabled = !next.toggle;
-      text.textContent = next.text;
-      test.hidden = !next.canTest;
+      try {
+        apply(await handlers.setPush(toggle.checked));
+      } finally {
+        busy = false;
+      }
     } });
+  // Ändert sich der Zustand im Hintergrund (ein verlorenes Abo neu angelegt, ein Fehler des Relays), zieht der offene
+  // Reiter nach, aber nur bei einem anderen Zustand: das Ergebnis einer Testbenachrichtigung bleibt sonst stehen. Nach dem
+  // Schließen ist der Abschnitt nicht mehr im Dokument und meldet sich beim nächsten Mal ab.
+  const stop = handlers.watchPush?.((next) => {
+    if (!toggle.isConnected) { stop?.(); return; }
+    if (busy) return;
+    if (next.on !== current.on || next.toggle !== current.toggle || next.text !== current.text
+      || next.canTest !== current.canTest) {
+      if (next.on !== current.on) movedAt = Date.now();
+      apply(next);
+    }
+  });
   return h('section', { class: 'push' },
     h('h3', {}, 'Benachrichtigungen'),
     h('label', { class: 'switch', for: 'push-toggle' }, h('span', {}, 'Erinnerungen auf diesem Handy'), toggle),
