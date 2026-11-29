@@ -71,10 +71,15 @@ test('Service Worker und Benachrichtigungen: alle Zustände', () => {
   const worker = (w) => asMap(describeEnvironment({ worker: w }))['Service Worker'];
   assert.equal(worker({ active: true, waiting: true }), 'wartet auf Neustart');
   assert.equal(worker({ active: false, waiting: false }), 'nicht registriert');
-  const note = (notification, subscribed) => asMap(describeEnvironment({ notification, subscribed })).Benachrichtigungen;
+  const note = (notification, subscribed, pushEnabled) => asMap(
+    describeEnvironment({ notification, subscribed, pushEnabled })).Benachrichtigungen;
   assert.equal(note('denied', null), 'blockiert');
   assert.equal(note('default', null), 'nicht gefragt');
   assert.equal(note('granted', false), 'erlaubt, Abo nein');
+  // Der Schalter unterscheidet „bewusst aus“ von „Abo verloren“ (etwa nach „Reparieren“).
+  assert.equal(note('granted', false, true), 'erlaubt, Abo nein, Schalter an');
+  assert.equal(note('granted', false, false), 'erlaubt, Abo nein, Schalter aus');
+  assert.equal(note('granted', true, true), 'erlaubt, Abo ja, Schalter an');
 });
 
 test('keine Adresse, URL oder IP in den Werten', () => {

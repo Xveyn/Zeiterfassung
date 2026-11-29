@@ -41,6 +41,18 @@ test('the plan is computed from the local store only: the sender takes no sync r
   assert.doesNotMatch(send, /lastError|this\.syncing|this\.online/);
 });
 
+test('a lost subscription is renewed before the plan is sent, at most once per start', () => {
+  const send = method('async sendPushPlan');
+  assert.match(send, /renewSubscription\(\{/);
+  assert.ok(send.indexOf('renewSubscription({') < send.indexOf('syncPushPlan({'));
+  assert.match(send, /this\.pushRenewTried/);
+  assert.match(source, /logFailure\('Benachrichtigungen erneuern', /);
+});
+
+test('the debug report names the switch of the reminders', () => {
+  assert.match(method('async collectDebugEnv'), /pushEnabled: /);
+});
+
 test('unpairing stops the scheduler before the data is wiped', () => {
   const stop = source.indexOf('this.pushScheduler.stop()');
   const run = source.indexOf('const result = await runner();');

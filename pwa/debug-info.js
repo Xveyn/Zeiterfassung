@@ -75,12 +75,17 @@ function workerText(worker) {
   return worker.active ? 'aktiv' : 'nicht registriert';
 }
 
-function notificationText(permission, subscribed) {
+/** Mit dem Schalter (`pushEnabled`): „erlaubt, Abo nein“ heißt bei „Schalter aus“ bewusst ausgeschaltet, bei
+ *  „Schalter an“ ein verlorenes Abo (etwa nach „Reparieren“). */
+function notificationText(permission, subscribed, pushEnabled) {
   if (permission === 'denied') return 'blockiert';
   if (permission === 'default') return 'nicht gefragt';
   if (permission !== 'granted') return null;
+  const parts = ['erlaubt'];
   const sub = yesNo(subscribed);
-  return sub ? `erlaubt, Abo ${sub}` : 'erlaubt';
+  if (sub) parts.push(`Abo ${sub}`);
+  if (typeof pushEnabled === 'boolean') parts.push(`Schalter ${pushEnabled ? 'an' : 'aus'}`);
+  return parts.join(', ');
 }
 
 function storageText(storage) {
@@ -113,7 +118,7 @@ export function describeEnvironment(env) {
     ['Bildschirm', screenText(e.screen)],
     ['Build', text(e.build)],
     ['Service Worker', workerText(e.worker)],
-    ['Benachrichtigungen', notificationText(e.notification, e.subscribed)],
+    ['Benachrichtigungen', notificationText(e.notification, e.subscribed, e.pushEnabled)],
     ['Speicher', storageText(e.storage)],
     ['Kopplungsweg', pairing ?? null],
     ['Protokoll', Number.isInteger(e.protocol) ? String(e.protocol) : null],

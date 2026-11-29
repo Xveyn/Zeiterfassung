@@ -38,3 +38,20 @@ export async function syncPushPlan({ store, state, client, keys, getSubscription
   await store.setMeta({ push_signature: plan, push_sent_at: sentAt });
   return 'sent';
 }
+
+/** Legt ein verlorenes Abo still neu an: Erinnerungen sind eingeschaltet und erlaubt, aber das Abo fehlt
+ *  (`state` ist `needs_resubscribe`). Das passiert, wenn „Reparieren“ den Service Worker abmeldet (das Abo hängt an
+ *  der Registrierung) oder der Push-Dienst es verwirft. Mit erteilter Berechtigung braucht `subscribe()` keine
+ *  Nutzergeste. Das Abo wird mit dem vorhandenen Relay-Geheimnis angemeldet, und die Signatur wird zurückgesetzt,
+ *  damit der Plan neu hinausgeht. Liefert `'renewed'` oder `'skipped'` (anderer Zustand, kein Geheimnis,
+ *  `aborted()`); wirft, wenn `subscribe()` oder der Relay scheitern. */
+export async function renewSubscription({ store, state, client, subscribe, aborted = () => false }) {
+  const meta = store.getMeta();
+  if (state !== 'needs_resubscribe' || !meta.relay_secret) return 'skipped';
+  const subscription = await subscribe();
+  if (aborted()) return 'skipped';
+  await client.registerDevice(meta.relay_secret, subscription);
+  if (aborted()) return 'skipped';
+  await store.setMeta({ push_signature: null, push_sent_at: 0 });
+  return 'renewed';
+}

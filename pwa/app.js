@@ -10,7 +10,7 @@ import { testResultText } from './push-message.js';
 import { idbKeyStore } from './push-blob.js';
 import { permissionState } from './push-policy.js';
 import { createPushScheduler } from './push-scheduler.js';
-import { syncPushPlan } from './push-sync.js';
+import { renewSubscription, syncPushPlan } from './push-sync.js';
 import { RelayClient, RelayError, VAPID_PUBLIC, newSecret } from './relay-client.js';
 import { DEFAULT_WISH, aheadDays, olderState } from './window-policy.js';
 import { DEFAULT_DEVICE_NAME, PROTOCOL, deviceNameFromUserAgent, isPairFragment, parseHostPort, parsePairLink } from './pairing.js';
@@ -427,8 +427,25 @@ class App {
   async sendPushPlan() {
     if (this.unpairing) return 'skipped';
     try {
+      let state = await this.pushState();
+      if (state === 'needs_resubscribe' && !this.pushRenewTried) {
+        // Höchstens ein Versuch je App-Start: verlangt ein Browser doch eine Geste, bliebe es sonst bei einem Fehler je
+        // Auslöser. Danach gilt der Hinweis im Reiter „Verbindung“ („Erneut erlauben“).
+        this.pushRenewTried = true;
+        const renewed = await renewSubscription({
+          store: this.store, state, client: this.relay,
+          subscribe: async () => (await (await navigator.serviceWorker.ready).pushManager.subscribe({
+            userVisibleOnly: true, applicationServerKey: base64UrlToBytes(VAPID_PUBLIC) })).toJSON(),
+          aborted: () => this.unpairing,
+        }).catch((error) => {
+          if (!(error instanceof RelayError)) logFailure('Benachrichtigungen erneuern', error);
+          this.pushError = error instanceof RelayError ? error.message : null;
+          return 'failed';
+        });
+        if (renewed === 'renewed') state = await this.pushState();
+      }
       const result = await syncPushPlan({
-        store: this.store, state: await this.pushState(), client: this.relay, keys: this.keys,
+        store: this.store, state, client: this.relay, keys: this.keys,
         getSubscription: async () => (await this.subscription()).toJSON(),
         aborted: () => this.unpairing,              // inzwischen getrennt: kein Relay-Objekt neu anlegen, keine Meta schreiben
       });
@@ -696,6 +713,7 @@ class App {
       worker: workerFromRegistration(registration),
       notification: permission,
       subscribed,
+      pushEnabled: typeof meta?.push_enabled === 'boolean' ? meta.push_enabled : null,
       storage: persisted === null && usage === null ? null : { persisted, usage },
       pairing: meta?.transport === 'relay' ? 'relay' : (meta && isPaired(meta) ? 'lan' : null),
       protocol: PROTOCOL,
