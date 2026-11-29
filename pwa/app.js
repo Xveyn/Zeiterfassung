@@ -92,6 +92,7 @@ class App {
     this.saveTimer = null;
     // Sendet den Zeitplan der Erinnerungen sofort bei jedem Auslöser, nie doppelt, und holt Verpasstes nach (#507).
     this.pushScheduler = createPushScheduler({ run: () => this.sendPushPlan() });
+    this.pushWatchers = new Set();       // offener Reiter „Verbindung“: bekommt nach jedem Planer-Durchgang den Zustand
     this.lockElement = null;               // die Sperre (#490) liegt als Dialog über allem
     this.lockSlot = createSessionSlot(() => sessionStorage, LOCK_LEFT_KEY);
     this.lockCtl = createLockController({
@@ -459,6 +460,20 @@ class App {
       if (!(error instanceof RelayError)) logFailure('Benachrichtigungs-Zeitplan senden', error);
       this.pushError = error instanceof RelayError ? error.message : withDetail('Der Zeitplan für die Benachrichtigungen ließ sich nicht senden.', error);
       return error instanceof RelayError && RETRYABLE_RELAY_ERRORS.has(error.kind) ? 'retry' : 'failed';
+    } finally {
+      void this.notifyPushWatchers();               // ein offener Reiter „Verbindung“ zieht nach
+    }
+  }
+
+  /** Meldet einem offenen Reiter „Verbindung“ den aktuellen Zustand der Benachrichtigungen (etwa ein im Hintergrund neu
+   *  angelegtes Abo). Wirft nie. */
+  async notifyPushWatchers() {
+    if (this.pushWatchers.size === 0) return;
+    try {
+      const model = await this.pushModelNow();
+      for (const watcher of [...this.pushWatchers]) watcher(model);
+    } catch (error) {
+      logFailure('Benachrichtigungen anzeigen', error);
     }
   }
 
@@ -885,6 +900,10 @@ class App {
         if (on) await this.enablePush(); else await this.disablePush();
         return this.pushModelNow();
       },
+      watchPush: (fn) => {
+        this.pushWatchers.add(fn);
+        return () => { this.pushWatchers.delete(fn); };
+      },
       unpair: () => this.openUnpair(),
       createLock: () => this.createLock(),
       confirmLock: (id) => this.confirmLock(id),
@@ -924,6 +943,8 @@ class App {
       },
     });
     dialog.addEventListener('close', () => { focusByKey(this.root, returnKey); });
+    // `push` entstand vor dem Warten auf `lockSupportNow`: hat der Planer inzwischen erneuert, zieht der Reiter gleich nach.
+    void this.notifyPushWatchers();
   }
 
   /** Alle gespeicherten Tage in der Form von `Store.getDay` (Vorschläge der Notiz). */
