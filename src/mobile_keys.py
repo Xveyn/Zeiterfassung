@@ -82,6 +82,15 @@ class MobileKeyStore:
         self._loading: set[str] = set()                   # Geräte, deren Schlüssel gerade nachgeladen wird
         self._readonly = False
         self._load_file()
+        # Lesestand von `where` ohne Sperre (#260): nach jeder Änderung des Speichers neu veröffentlicht
+        # (auch wenn das Schreiben scheitert und der Speicher nicht zurückgerollt wird), danach nie
+        # verändert. Das Schreiben hält die Sperre über `write_secret_json` (unter Windows `icacls`),
+        # und darauf darf der UI-Poll nicht warten.
+        self._locations: dict[str, str] = {}
+        self._publish()
+
+    def _publish(self) -> None:
+        self._locations = {device_id: entry["location"] for device_id, entry in self._entries.items()}
 
     # --- Datei ----------------------------------------------------------------------------------
 
@@ -139,6 +148,7 @@ class MobileKeyStore:
             raise MobileKeysReadOnly(self.filepath)
         write_secret_json(self.filepath, {"schema_version": SCHEMA_VERSION, "keys": self._entries},
                           prefix=".mobile_keys-")
+        self._publish()
 
     # --- Heißer Pfad ----------------------------------------------------------------------------
 
@@ -149,9 +159,9 @@ class MobileKeyStore:
 
     def where(self) -> dict[str, str]:
         """`{device_id: "keyring" | "file"}` — auch für Geräte, deren Schlüsselbund-Schlüssel
-        noch nicht geladen ist. Nur lesen, kein Schlüsselbund-Aufruf."""
-        with self._lock:
-            return {device_id: entry["location"] for device_id, entry in self._entries.items()}
+        noch nicht geladen ist. Der Stand des Speichers nach der letzten abgeschlossenen Änderung, ohne
+        Sperre und ohne Schlüsselbund-Aufruf: darf im UI-Thread laufen."""
+        return dict(self._locations)
 
     # --- Schreiben (schnell, kein Schlüsselbund) -------------------------------------------------
 
@@ -201,6 +211,7 @@ class MobileKeyStore:
             try:
                 self._save_locked()
             except (OSError, MobileKeysReadOnly):
+                self._publish()                           # `where` folgt dem Speicher, nicht der Datei
                 log.warning("mobile_keys.json: Eintrag nicht entfernbar", exc_info=True)
         log.warning("Der Schlüssel eines gekoppelten Handys fehlt im Schlüsselbund — das Handy "
                     "muss neu koppeln (id=%r)", device_id)
@@ -309,6 +320,7 @@ class MobileKeyStore:
                 try:
                     self._save_locked()
                 except (OSError, MobileKeysReadOnly):
+                    self._publish()                       # `where` folgt dem Speicher, nicht der Datei
                     log.warning("mobile_keys.json nicht schreibbar — ein Eintrag blieb stehen",
                                 exc_info=True)
         if entry is not None:

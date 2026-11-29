@@ -131,6 +131,10 @@ class MobileTab:
         return self.fields.values()
 
     def load(self, values):
+        # Laden stellt einen gespeicherten Stand her (Verwerfen) und fragt nie nach: ohne das hielte der
+        # Trace des Schalters es für ein Einschalten von Hand, und ein „Nein“ verwürfe den Stand (#260).
+        if "mobile_enabled" in values:
+            self._last_enabled = bool(values["mobile_enabled"])
         self.fields.load(values)
 
     def validate(self):
@@ -254,9 +258,7 @@ class MobileTab:
         # Lazy: der Dialog importiert `tab_rules` und damit dieses Paket; oben stünde
         # ein Importzyklus (Dialog → Paket → tab_mobile → Dialog).
         from src.dialogs.mobile_pair_dialog import open_pair_dialog
-        open_pair_dialog(self._dialog, self._service)
-        if self._alive:
-            self._refresh_devices()
+        open_pair_dialog(self._dialog, self._service)   # kehrt sofort zurück, die Liste zieht `_poll` nach
 
     def _relay_pair_possible(self):
         # Gespeicherter Stand, nicht das Formular: der Dienst liest die Settings.
@@ -269,8 +271,6 @@ class MobileTab:
         from src.dialogs.mobile_pair_dialog import open_pair_dialog     # Importzyklus, s. `_pair`
         open_pair_dialog(self._dialog, self._service, relay=self._relay, runner=self._runner,
                          mode="relay")
-        if self._alive:
-            self._refresh_devices()
 
     def _relay_states(self):
         """Geräte-ID → Zustand für die Geräte mit Relay-Box (nur Speicher); ohne Relay-Dienst leer."""

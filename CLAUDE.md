@@ -1223,6 +1223,15 @@ endgültig, `_apply_dark_titlebar_now`/`disable_min_max` laufen **synchron**,
 danach erst `deiconify`. `grab_set`/`focus_set` wandern mit ins
 Sichtbarmachen — ein verborgenes Fenster kann keinen Grab nehmen.
 
+**Ein modaler Dialog gibt den Grab beim Schließen zurück.** Tk kennt keinen
+Grab-Stack: `grab_set` merkt sich nicht, wer vorher den Grab hielt, und das
+Schließen gibt ihn ersatzlos frei. Ohne Rückgabe wären die Einstellungen nach
+jedem Unterdialog (Koppeln, SMTP, Kategorien, Urlaub …) nicht mehr modal, ein
+Klick ginge aufs Hauptfenster durch (#260). `reveal_dialog` merkt sich deshalb
+den bisherigen Halter und gibt ihm den Grab beim Zerstören zurück
+(`chrome._return_grab_on_close`); für die blockierenden themed Dialoge tut
+dasselbe `messagebox.run_modal`.
+
 `apply_dark_titlebar` behält seinen `after(100, …)`-Aufschub, hat aber nur
 noch **einen** Aufrufer: das Hauptfenster in `ui.py`. Das ist von Anfang an
 sichtbar und hat diese Klammer nicht.

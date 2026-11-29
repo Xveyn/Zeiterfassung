@@ -9,7 +9,6 @@ auf und könnte im bereits gestörten Zustand genau die Meldung
 verschlucken, die er zeigen soll.
 """
 
-import logging
 import tkinter as tk
 from typing import Literal
 
@@ -17,9 +16,7 @@ from src.theme.palette import BG, CELL_BG, TEXT
 from src.theme.fonts import FONT, px
 from src.theme.widgets import primary_button, secondary_button, set_primary_button_enabled
 from src.theme.geometry import center_dialog_on_parent
-from src.theme.chrome import create_dialog
-
-log = logging.getLogger(__name__)
+from src.theme.chrome import create_dialog, grab_holder, restore_grab
 
 
 def run_modal(dialog):
@@ -32,18 +29,13 @@ def run_modal(dialog):
     dieser themed Dialoge auf, wäre er danach nicht mehr modal — ein Klick
     könnte an ihm vorbei auf das Fenster dahinter durchschlagen. Deshalb hier
     den Halter VOR dem eigenen `grab_set()` merken und danach zurückholen."""
-    prev = dialog.grab_current()
+    prev = grab_holder(dialog)              # Pfad: auch ein Tk-eigenes Fenster ohne Python-Objekt
     dialog.grab_set()
     dialog.wait_window()
-    if prev is not None:
-        try:
-            if prev.winfo_exists():
-                prev.grab_set()
-        except tk.TclError:
-            # Bestenfalls best-effort: der vorherige Halter ist inzwischen
-            # weg oder nicht mehr grab-fähig — dann bleibt es beim
-            # freigegebenen Grab, kein Grund, hier zu scheitern.
-            log.debug("Grab-Rückgabe an %r fehlgeschlagen", prev, exc_info=True)
+    if prev:
+        # Bestenfalls best-effort: ist der vorherige Halter inzwischen weg oder
+        # nicht mehr sichtbar, bleibt es beim freigegebenen Grab.
+        restore_grab(dialog, prev)
 
 
 def themed_askyesno(parent, title: str, message: str, lock_ms: int = 0) -> bool:

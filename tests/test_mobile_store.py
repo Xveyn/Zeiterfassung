@@ -391,3 +391,29 @@ def test_a_record_with_an_invalid_revocation_marker_is_skipped(path, junk):
         {"schema_version": 1, "devices": [dict(good, id="device-bad", **junk), good]}))
 
     assert [r["id"] for r in MobileStore(path).get_all()] == ["device-good"]
+
+
+# --- Lesestand ohne Sperre (UI-Poll, #260) -------------------------------------------------------
+
+def test_the_view_is_the_last_written_state_and_a_copy(tmp_path, monkeypatch):
+    store = MobileStore(str(tmp_path / "mobile_devices.json"))
+    record, _token = mp.issue_device("phone-0001", "A", "2026-10-08T12:00:00Z")
+    store.save(record)
+    view = store.view()
+    view[0]["name"] = "verändert"                                   # eine Kopie: der Lesestand bleibt
+    assert [r["name"] for r in store.view()] == ["A"]
+
+    def fail(*_args, **_kwargs):
+        raise OSError("Platte voll")
+
+    monkeypatch.setattr(mobile_store, "atomic_write_json", fail)
+    with pytest.raises(OSError):
+        store.save({**record, "name": "B"})
+    assert [r["name"] for r in store.view()] == ["A"]
+
+
+def test_the_view_holds_the_loaded_devices(tmp_path):
+    path = str(tmp_path / "mobile_devices.json")
+    record, _token = mp.issue_device("phone-0001", "A", "2026-10-08T12:00:00Z")
+    MobileStore(path).save(record)
+    assert [r["id"] for r in MobileStore(path).view()] == ["phone-0001"]

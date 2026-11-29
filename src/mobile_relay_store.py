@@ -46,6 +46,15 @@ class MobileRelayStore:
         self._secrets: dict[str, str] = {}
         self._readonly = False
         self._load()
+        # Lesestand für `get`/`known_ids` ohne Sperre (wie `MobileBoxStore`, #260): nach dem Laden und
+        # nach jedem gelungenen Schreiben neu veröffentlicht, danach nie verändert. Das Schreiben hält
+        # die Sperre über `write_secret_json` (unter Windows `icacls`), und der UI-Poll darf darauf
+        # nicht warten.
+        self._view: dict[str, str] = {}
+        self._publish()
+
+    def _publish(self) -> None:
+        self._view = dict(self._secrets)
 
     def _load(self) -> None:
         try:
@@ -88,14 +97,15 @@ class MobileRelayStore:
         write_secret_json(self.filepath,
                           {"schema_version": SCHEMA_VERSION, "secrets": self._secrets},
                           prefix=".mobile_relay-")
+        self._publish()
 
     def get(self, device_id: str) -> str | None:
-        with self._lock:
-            return self._secrets.get(device_id)
+        """Das Geheimnis im Stand des letzten gelungenen Schreibens, ohne Sperre (UI-Thread)."""
+        return self._view.get(device_id)
 
     def known_ids(self) -> set[str]:
-        with self._lock:
-            return set(self._secrets)
+        """Die Geräte mit Geheimnis im Stand des letzten gelungenen Schreibens, ohne Sperre."""
+        return set(self._view)
 
     def set(self, device_id: str, secret: str) -> bool:
         """Legt das Geheimnis ab; `True`, wenn sich etwas geändert hat (nur dann wird geschrieben).

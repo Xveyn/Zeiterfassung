@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from src import mobile_keys, mobile_pairing, mobile_routes, mobile_service
+from src import mobile_keys, mobile_pairing, mobile_relay_store, mobile_routes, mobile_service, mobile_store
 from src.api_auth import ANONYMOUS
 from src.api_routes import ApiRequest
 from src.conflicts_store import ConflictsStore
@@ -842,6 +842,72 @@ def test_send_test_does_not_hold_the_devices_lock(relay, monkeypatch):
                                                ctx.devices_lock.release() if held[-1] else None, "ok")[2])
     service.send_test("phone-aaaa")
     assert held == [True]
+
+
+# --- Der Reiter „Mobil“ wartet nie auf einen Schreibvorgang (#260) ------------------------------------
+
+def _hang_next_write(monkeypatch, module, name):
+    """Lässt den nächsten Schreibvorgang über `module.name` hängen, bis `release` gesetzt ist. Der
+    Schreiber hält dabei die Sperre seines Stores, wie während `fsync` bzw. `icacls` unter Windows."""
+    entered, release = threading.Event(), threading.Event()
+    real = getattr(module, name)
+
+    def hanging(*args, **kwargs):
+        entered.set()
+        release.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, hanging)
+    return entered, release
+
+
+def _within(fn, seconds=2.0):
+    """Ruft `fn` in einem Thread; liefert `(fertig, Ergebnis)` nach höchstens `seconds`."""
+    result = {}
+    thread = threading.Thread(target=lambda: result.setdefault("value", fn()), daemon=True)
+    thread.start()
+    thread.join(seconds)
+    return not thread.is_alive(), result.get("value")
+
+
+@pytest.mark.parametrize("module, name, write", [
+    (mobile_store, "atomic_write_json",
+     lambda ctx, store: ctx.devices.save({**ctx.devices.get("phone-aaaa"), "name": "Neu"})),
+    (mobile_keys, "write_secret_json", lambda ctx, store: ctx.keys.put("phone-cccc", bytes(32))),
+    (mobile_relay_store, "write_secret_json", lambda ctx, store: store.set("phone-aaaa", "D" * 43)),
+], ids=["geraete", "schluessel", "relay"])
+def test_the_mobile_tab_readers_never_wait_for_a_store_write(relay, monkeypatch, module, name, write):
+    service, ctx, store, _calls = relay
+    entered, release = _hang_next_write(monkeypatch, module, name)
+    writer = threading.Thread(target=write, args=(ctx, store), daemon=True)
+    writer.start()
+    try:
+        assert entered.wait(5)
+        for label, read in (("list_devices", service.list_devices),
+                            ("key_locations", service.key_locations),
+                            ("can_test", lambda: service.can_test("phone-aaaa"))):
+            done, _value = _within(read)
+            assert done, f"{label} wartet auf den Schreibvorgang"
+    finally:
+        release.set()
+        writer.join(5)
+
+
+def test_while_a_device_write_hangs_the_list_shows_the_last_written_state(relay, monkeypatch):
+    service, ctx, _store, _calls = relay
+    entered, release = _hang_next_write(monkeypatch, mobile_store, "atomic_write_json")
+    writer = threading.Thread(
+        target=ctx.devices.save, args=({**ctx.devices.get("phone-aaaa"), "name": "Neu"},), daemon=True)
+    writer.start()
+    try:
+        assert entered.wait(5)
+        done, devices = _within(service.list_devices)
+        assert done
+        assert [d["name"] for d in devices or []] == ["phone-aaaa", "phone-bbbb"]
+    finally:
+        release.set()
+        writer.join(5)
+    assert [d["name"] for d in service.list_devices()] == ["Neu", "phone-bbbb"]
 
 
 def test_can_test_follows_the_known_secrets(relay):

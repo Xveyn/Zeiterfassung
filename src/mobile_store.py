@@ -102,6 +102,11 @@ class MobileStore:
         self._devices: list[Record] = []
         self._readonly = False
         self._load()
+        # Lesestand für Aufrufer ohne Sperre (UI-Poll des Reiters „Mobil“, #260): nach dem Laden und
+        # nach jedem gelungenen Schreiben neu veröffentlicht, danach nie verändert. Das Schreiben hält
+        # die Sperre über `fsync`, und darauf darf das UI nicht warten.
+        self._view: tuple[Record, ...] = ()
+        self._publish()
 
     @property
     def read_only(self) -> bool:
@@ -179,6 +184,15 @@ class MobileStore:
             raise MobileStoreReadOnly(self.filepath)
         atomic_write_json(self.filepath, {"schema_version": SCHEMA_VERSION,
                                           "devices": self._devices})
+        self._publish()
+
+    def _publish(self) -> None:
+        self._view = tuple(copy.deepcopy(self._devices))
+
+    def view(self) -> list[Record]:
+        """Die Geräte im Stand des letzten gelungenen Schreibens (bzw. des Ladens), ohne Sperre: für
+        den UI-Thread. Wer den aktuellen Speicher braucht (Lesen, Ändern, Schreiben), nimmt `get_all`."""
+        return copy.deepcopy(list(self._view))
 
     def get_all(self) -> list[Record]:
         with self._lock:

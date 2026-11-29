@@ -313,7 +313,8 @@ class _PairDialog:
 
 
 def open_pair_dialog(parent, service, *, relay=None, runner=None, mode="lan"):
-    """Öffnet den Koppel-Dialog (modal). Schließt die Kopplungssitzung beim Verlassen.
+    """Öffnet den Koppel-Dialog (modal, kehrt aber sofort zurück). Schließt die Kopplungssitzung beim
+    Verlassen.
     `mode="relay"` verlangt `relay` (`RelayService`) und `runner` (`BackgroundTaskRunner`)."""
     if mode == "relay" and (relay is None or runner is None):
         raise ValueError("Der Relay-Modus braucht relay und runner")

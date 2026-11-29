@@ -298,5 +298,53 @@ def reveal_dialog(dialog, *, modal=True):
     disable_min_max(dialog)   # plattform-gegated, synchron
     dialog.deiconify()
     if modal:
+        previous = grab_holder(dialog)
         dialog.grab_set()
+        if previous and previous != str(dialog):
+            _return_grab_on_close(dialog, previous)
     dialog.focus_set()
+
+
+def grab_holder(widget):
+    """Pfad des Fensters, das auf dem Display von `widget` den Grab hält, sonst `""`.
+
+    Über den Pfad statt `grab_current()`: das löst ihn in ein Python-Widget auf und wirft
+    `KeyError` für Tk-eigene Fenster ohne eins (Dateidialog und Meldung unter X11, das Popdown
+    einer `ttk.Combobox`)."""
+    return str(widget.tk.call("grab", "current", str(widget)) or "")
+
+
+def restore_grab(widget, path):
+    """Gibt den Grab an das Fenster `path` zurück, wenn es noch lebt und sichtbar ist; `widget`
+    liefert nur den Interpreter. Liefert, ob es geklappt hat."""
+    interp = widget.tk
+    try:
+        if (interp.getboolean(interp.call("winfo", "exists", path))
+                and interp.getboolean(interp.call("winfo", "viewable", path))):
+            interp.call("grab", "set", path)
+            return True
+    except tk.TclError:
+        log.debug("Grab nicht an %s zurückgegeben", path, exc_info=True)
+    return False
+
+
+def _return_grab_on_close(dialog, previous):
+    """Gibt den modalen Grab beim Schließen von `dialog` an das Fenster `previous` (Pfad) zurück.
+
+    Tk kennt keinen Grab-Stack: ohne das wäre ein modaler Dialog (die Einstellungen), aus dem ein
+    weiterer geöffnet wurde, danach nicht mehr modal, und ein Klick ginge an ihm vorbei aufs
+    Hauptfenster (#260). Gegenstück zu `messagebox.run_modal` für Dialoge, die nicht blockieren.
+    Zurückgegeben wird nur, solange `dialog` den Grab noch hält und `previous` noch lebt und
+    sichtbar ist (beim Schließen der Einstellungen sterben ihre Unterdialoge mit)."""
+    def on_destroy(event):
+        if event.widget is not dialog:
+            return                          # <Destroy> eines Kind-Widgets
+        try:
+            holder = str(dialog.tk.call("grab", "current", previous) or "")
+        except tk.TclError:
+            return                          # `previous` lebt nicht mehr: es gibt niemanden zurückzubekommen
+        if holder and holder != str(dialog):
+            return                          # ein anderer Dialog hält den Grab inzwischen
+        restore_grab(dialog, previous)
+
+    dialog.bind("<Destroy>", on_destroy, add="+")
