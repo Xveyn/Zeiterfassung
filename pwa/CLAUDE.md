@@ -92,7 +92,9 @@ ES-Module flach im Ordner:
   abrufbar — sonst wird nichts verändert, denn ein abgemeldeter Worker ohne Cache heißt: offline startet die
   Web-App nicht mehr), meldet dann alle Registrierungen ab, löscht nur die eigenen Caches (`zeiterfassung-pwa-*`)
   und registriert neu; danach lädt die Seite neu. Einträge und Kopplung liegen in IndexedDB und bleiben
-  unberührt. Fehlerarten `offline`/`unreachable`/`unsupported`/`failed`, Texte in `describeRepair`.
+  unberührt. Das **Push-Abo** hängt an der Registrierung und geht mit; die App legt es danach still neu an
+  (s. „Benachrichtigungen“, verlorenes Abo). Fehlerarten `offline`/`unreachable`/`unsupported`/`failed`, Texte in
+  `describeRepair`.
 - `diagnose.js` — Ursache statt nur „fehlgeschlagen“ (#383): `errorDetail` (Name + Meldung, eine Zeile,
   höchstens 240 Zeichen, Chromes Standardtext vor dem Grund eines fehlgeschlagenen `registration.update()` verdichtet), `withDetail` (Meldungstext mit der Ursache dahinter) und `logFailure`
   (`console.warn`, am Handy über `chrome://inspect` lesbar). Nur für Fehler der Browser-Schnittstellen
@@ -763,6 +765,27 @@ der alte Plan am Relay stehen. Vertrag: `test/fixtures/reminders-contract.json` 
 Reiter „Verbindung“, die Erlaubnis wird im `change`-Ereignis angefragt). Ausschalten meldet das Abo ab und löscht
 das Objekt am Relay.
 
+**Ein verlorenes Abo legt die App still neu an.** Das Abo hängt an der Registrierung des Service Workers:
+„Reparieren“ meldet sie ab und nimmt es mit, und auch der Push-Dienst kann es verwerfen (ein Handler für
+`pushsubscriptionchange` im Worker käme an das Relay-Geheimnis nur über die Datenbank der Seite). Übrig bleibt der
+Zustand `needs_resubscribe`: Schalter an, Erlaubnis erteilt, kein Abo. Darin plante die App nichts mehr, und der
+Schalter zeigt „aus“ (er steht nur bei `on` auf an), wie nach einem bewussten Ausschalten.
+
+- **Neu anlegen:** Der Planer-Durchgang (`App.sendPushPlan`) legt das Abo in diesem Zustand neu an
+  (`push-sync.renewSubscription`); mit erteilter Erlaubnis braucht `subscribe()` keine Geste. Versucht wird nur
+  online und mit aktivem Worker (`ready` höchstens 2 s, sonst hinge der Planer), dann höchstens einmal, bis die App
+  wieder `online` meldet. Sobald der Worker nach dem Start bereit ist, stößt `registerServiceWorker` einen Durchgang
+  an (nach „Reparieren“ ist er erst nach der Installation aktiv). Scheitert `subscribe()`, steht
+  `Benachrichtigungen erneuern` im Debug-Protokoll, und es bleibt beim Hinweis „Erneut erlauben“.
+- **Anmelden an einer Stelle:** `push_endpoint` in der Meta ist der Endpoint, den der Relay zuletzt angenommen hat
+  (gesetzt von `enablePush` und `syncPushPlan`, geleert von `disablePush`). Weicht das Abo im Browser davon ab
+  (erneuert, oder eine Anmeldung scheiterte), meldet `syncPushPlan` es zuerst mit dem vorhandenen Relay-Geheimnis
+  an und sendet den Plan auch unverändert. Scheitert die Anmeldung, wirft der Durchgang, und der Planer wiederholt
+  (wiederholbare Fehler: `offline`, `server`, `rate_limited`); bis sie gelingt, bleibt die Abweichung stehen. Sonst
+  hielte sich die App mit neuem Abo für gesund, während der Relay nur das alte, tote kennt. Nach dem Update auf
+  diesen Stand meldet jedes eingeschaltete Handy einmal neu an (`push_endpoint` fehlte bisher).
+- Der Debug-Export nennt den Schalter („erlaubt, Abo nein, Schalter an“).
+
 ## Debug-Protokoll (#477)
 
 Reiter „Debug“ (vierter in den Einstellungen): technischer Zustand, Protokoll der letzten Fehler und Abgleiche,
@@ -1202,12 +1225,16 @@ der Workflow-Datei selbst, oder von Hand) kopiert die Laufzeitdateien nach `_sit
 Deploy mit demselben Cache, und Updates kämen nie an) und veröffentlicht per
 `deploy-pages`.
 
-**Warum auch `sw.js` die Kennung trägt:** Chrome 153/156 startet keinen neuen
-Worker, wenn sich nur das importierte `sw-core.js` geändert hat (ändert sich `sw.js`
-oder ein weiteres Modul mit, gelingt das Update). Die
-Update-Suche endet dann mit „ServiceWorker cannot be started“, es erscheint kein
-wartender Worker und die Seite bleibt auf dem alten Stand. Deshalb steht in `sw.js`
-die Zeile `// Build: __BUILD__`: jeder Deploy ändert die Bytes des Hauptskripts.
+**Warum auch `sw.js` die Kennung trägt:** Bleibt `sw.js` byte-gleich und ändern sich
+nur importierte Module, startet Chrome den neuen Worker nicht: Die Update-Suche endet
+mit „ServiceWorker cannot be started“, es erscheint kein wartender Worker, und die Seite
+bleibt auf dem alten Stand, bei jeder Prüfung erneut. In Chrome 153/156 nachgestellt
+mit nur geändertem `sw-core.js` (#528). Auf Android (Chrome 156) scheiterte es auch, als
+sich zusätzlich ein weiteres Modul des Workers geändert hatte: Vom 10.11.2026
+18:22 bis 19:07 UTC war ein Deploy mit geändertem `log-store.js` live, und ein Handy
+scheiterte darin zweimal (#503). Maßgeblich ist also, dass sich `sw.js` selbst ändert.
+Deshalb steht dort die Zeile `// Build: __BUILD__`: jeder Deploy ändert die Bytes des
+Hauptskripts. Ein geändertes weiteres Modul ersetzt sie nicht.
 
 **Die Kennung heißt `N/X.Y.Z (sha)`** (#280, #359), z. B. `12/1.26.2 (abc123…)`:
 N ist die Zahl der Commits unter `pwa/` seit dem letzten echten Desktop-Release,

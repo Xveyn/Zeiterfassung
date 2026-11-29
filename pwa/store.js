@@ -73,6 +73,7 @@ import { MAX_SICK_BLOCK_DAYS, sickRange } from './sick.js';
  * @property {boolean} push_enabled
  * @property {string | null} push_signature  Signatur des zuletzt an den Relay gesendeten Plans
  * @property {number} push_sent_at
+ * @property {string | null} push_endpoint   Endpoint des Abos, das der Relay zuletzt angenommen hat
  * @property {string} relay_secret
  * @property {'lan' | 'relay'} transport
  * @property {string} box_secret
@@ -121,6 +122,7 @@ const DEFAULT_META = Object.freeze({
   push_enabled: false,        // Benachrichtigungen in diesem Gerät eingeschaltet (#331); die Erlaubnis selbst liegt im Browser
   push_signature: null,       // Signatur des zuletzt an den Relay gesendeten Plans
   push_sent_at: 0,            // wann das war (ms); nach 12 h wird auch ein unveränderter Plan erneuert
+  push_endpoint: null,        // Endpoint des Abos, das der Relay zuletzt angenommen hat; weicht das Abo ab, wird neu angemeldet
   relay_secret: '',           // Geheimnis dieses Handys beim Push-Relay (Identität und Bearer); gerätelokal
   transport: 'lan',           // Weg zum Desktop (#358): 'lan' (HTTP im WLAN) oder 'relay' (Box des Relays); ältere Stände: 'lan'
   box_secret: '',             // Geheimnis der Box bei transport 'relay' (Subprotocol der WebSocket); sonst leer, nie angezeigt

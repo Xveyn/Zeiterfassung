@@ -9,7 +9,7 @@ import { createMemoryAdapter } from '../memory-adapter.js';
 import { memoryKeyStore, open } from '../push-blob.js';
 import { RelayError } from '../relay-client.js';
 import { localIsoDate } from '../minutes.js';
-import { syncPushPlan } from '../push-sync.js';
+import { renewSubscription, syncPushPlan } from '../push-sync.js';
 
 const SECRET = 'R'.repeat(43);
 const SUBSCRIPTION = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'p', auth: 'a' } };
@@ -25,15 +25,20 @@ async function phone({ hour = 9, meta = {} } = {}) {
   const store = new Store(createMemoryAdapter(), () => clock.now);
   await store.load();
   await store.setMeta({ device_id: 'phone-0001', token: 'T0', key: 'a'.repeat(43), transport: 'relay', box_secret: 'B'.repeat(43),
-    reservations_enabled: true, reminders: REMINDERS, push_enabled: true, relay_secret: SECRET, ...meta });
+    reservations_enabled: true, reminders: REMINDERS, push_enabled: true, relay_secret: SECRET,
+    push_endpoint: SUBSCRIPTION.endpoint, ...meta });
   await store.saveReservation(today, [RESERVED]);
   const keys = memoryKeyStore();
-  const relay = { plans: [], fail: null, registered: 0,
+  const relay = { plans: [], fail: null, registered: 0, registrations: [],
     async putSchedule(secret, items) {
       if (relay.fail) throw relay.fail;
       relay.plans.push({ secret, items });
     },
-    async registerDevice() { relay.registered += 1; },
+    async registerDevice(secret, subscription) {
+      if (relay.failRegister) throw relay.failRegister;
+      relay.registered += 1;
+      relay.registrations.push({ secret, subscription });
+    },
   };
   const sync = (over = {}) => syncPushPlan({
     store, state: 'on', client: relay, keys, getSubscription: async () => SUBSCRIPTION, now: () => clock.now, ...over });
@@ -170,4 +175,87 @@ test('after the reservation has ended nothing is planned for it any more', async
   await sync();
 
   assert.deepEqual(relay.plans.at(-1)?.items ?? [], []);
+});
+
+
+// --- Verlorenes Abo: „Reparieren“ meldet den Service Worker ab und nimmt das Abo mit ------------------
+
+const RENEWED = { endpoint: 'https://fcm.googleapis.com/fcm/send/neu', keys: { p256dh: 'p2', auth: 'a2' } };
+
+test('a lost subscription is renewed silently; the next run registers it with the known secret and sends', async () => {
+  const { store, relay, sync } = await phone();
+  await sync();                                                     // Plan gesendet, Signatur gemerkt
+  let asked = 0;
+
+  const result = await renewSubscription({ store, state: 'needs_resubscribe',
+    subscribe: async () => { asked += 1; return RENEWED; } });
+
+  assert.equal(result, 'renewed');
+  assert.equal(asked, 1);
+  assert.equal(relay.registered, 0);                                // angemeldet wird an einer Stelle: im Durchgang
+  assert.equal(await sync({ getSubscription: async () => RENEWED }), 'sent');   // auch ein unveränderter Plan
+  assert.deepEqual(relay.registrations, [{ secret: SECRET, subscription: RENEWED }]);
+  assert.equal(relay.plans.length, 2);
+  assert.equal(store.getMeta().push_endpoint, RENEWED.endpoint);
+});
+
+test('nothing is renewed unless the subscription is lost while reminders are switched on', async () => {
+  for (const state of ['on', 'off', 'denied', 'unsupported']) {
+    const { store } = await phone();
+    let asked = 0;
+
+    const result = await renewSubscription({ store, state, subscribe: async () => { asked += 1; return RENEWED; } });
+
+    assert.equal(result, 'skipped', state);
+    assert.equal(asked, 0, state);
+  }
+});
+
+test('a failing subscribe throws and changes nothing', async () => {
+  const { store, relay, sync } = await phone();
+  await sync();
+  const before = store.getMeta();
+
+  await assert.rejects(renewSubscription({ store, state: 'needs_resubscribe',
+    subscribe: async () => { throw new DOMException('Registration failed', 'AbortError'); } }));
+
+  assert.equal(relay.registered, 0);
+  assert.deepEqual([store.getMeta().push_signature, store.getMeta().push_endpoint],
+    [before.push_signature, before.push_endpoint]);
+});
+
+// --- Das am Relay angemeldete Abo (`push_endpoint`) ------------------------------------------------
+
+test('a subscription the relay does not know is registered before the plan, once', async () => {
+  const { store, relay, sync } = await phone({ meta: { push_endpoint: 'https://fcm.googleapis.com/fcm/send/alt' } });
+
+  assert.equal(await sync(), 'sent');
+  assert.deepEqual(relay.registrations, [{ secret: SECRET, subscription: SUBSCRIPTION }]);
+  assert.equal(store.getMeta().push_endpoint, SUBSCRIPTION.endpoint);
+
+  assert.equal(await sync(), 'unchanged');                          // danach keine zweite Anmeldung
+  assert.equal(relay.registered, 1);
+});
+
+test('a failed registration throws and is tried again by the next run, even with an unchanged plan', async () => {
+  const { store, relay, sync } = await phone();
+  await sync();                                                     // Plan gesendet, Signatur gemerkt
+  relay.failRegister = new RelayError('offline');
+
+  await assert.rejects(sync({ getSubscription: async () => RENEWED }), (error) => error.kind === 'offline');
+  assert.equal(store.getMeta().push_endpoint, SUBSCRIPTION.endpoint);   // nicht als angemeldet gemerkt
+
+  relay.failRegister = null;
+  assert.equal(await sync({ getSubscription: async () => RENEWED }), 'sent');
+  assert.deepEqual(relay.registrations, [{ secret: SECRET, subscription: RENEWED }]);
+  assert.equal(store.getMeta().push_endpoint, RENEWED.endpoint);
+});
+
+test('switching reminders off during a run registers and sends nothing more', async () => {
+  const { relay, sync } = await phone({ meta: { push_endpoint: null } });
+
+  assert.equal(await sync({ aborted: () => true }), 'skipped');
+
+  assert.equal(relay.registered, 0);
+  assert.equal(relay.plans.length, 0);
 });
