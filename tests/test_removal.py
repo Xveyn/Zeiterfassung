@@ -28,10 +28,12 @@ def _populate(base, *, credentials=True, data=True):
 
 
 @pytest.fixture
-def quiet(monkeypatch):
-    """Schlüsselbund und Autostart sind hier nicht das Thema."""
+def quiet(monkeypatch, tmp_path_factory):
+    """Schlüsselbund und Autostart sind hier nicht das Thema, und der Menüeintrag des Rechners
+    (`<XDG_DATA_HOME>/applications/Zeiterfassung.desktop`) bleibt unangetastet."""
     monkeypatch.setattr(removal.secret_migration, "forget_all", lambda base, **_: None)
     monkeypatch.setattr(removal, "disable_autostart", lambda system=None: None)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path_factory.mktemp("xdg-data")))
 
 
 def _names(steps):
@@ -325,6 +327,119 @@ def test_user_data_backups_match_installer():
     body = _proc_body(_installer(), "DeleteUserData")
     names = set(re.findall(r"DeleteMatching\('([^']+)\.corrupt-\*'\)", body))
     assert names == {*removal.USER_DATA_FILES, removal.SETTINGS_FILE}
+
+
+def _temp_patterns(body):
+    """Die `DeleteMatching`-Muster eines Inno-Abschnitts ohne die Sicherungen `.corrupt-*`."""
+    return {p for p in re.findall(r"DeleteMatching\('([^']+)'\)", body) if not p.endswith(".corrupt-*")}
+
+
+def test_credential_temp_patterns_match_installer():
+    """#550: Temp-Reste der Zugangsdaten (Secret-Schreiber und `json_store`) räumt der Uninstaller
+    immer ab, genau wie `removal._credential_paths`."""
+    assert _temp_patterns(_proc_body(_installer(), "DeleteCredentialBackups")) == set(
+        removal.CREDENTIAL_TEMP_PATTERNS)
+
+
+def test_user_data_temp_patterns_match_installer():
+    """#550: Temp-Reste der Nutzerdaten (auch des Journals, mit allen Krankheitstagen) nimmt
+    „Daten löschen“ unter Windows genauso mit wie `removal._delete_user_data`."""
+    assert _temp_patterns(_proc_body(_installer(), "DeleteUserData")) == set(removal.USER_DATA_TEMP_PATTERNS)
+    # `DeleteMatching` prüft ein Muster mit `?` Zeichen für Zeichen auf gleiche Länge (Windows ließe `?`
+    # sonst auch null Zeichen treffen); das geht nur ohne `*` im selben Muster.
+    patterns = (*removal.USER_DATA_TEMP_PATTERNS, *removal.CREDENTIAL_TEMP_PATTERNS)
+    assert not [p for p in patterns if "?" in p and "*" in p]
+    assert "MatchesExactly(FindRec.Name, Pattern)" in _installer()
+
+
+def test_every_mkstemp_in_src_has_a_prefix():
+    """#550: `mkstemp` ohne `prefix=` heißt `tmp<zufall>.tmp`; kein Aufräumen kann so eine Datei
+    ihrem Ziel zuordnen, und sie bliebe nach „Entfernen“ und Deinstallieren liegen. Ob der Präfix
+    zu einem Muster passt, halten die Absturz-Tests unten fest."""
+    root = pathlib.Path(__file__).resolve().parent.parent
+    missing = []
+    for path in sorted((root / "src").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
+            if name != "mkstemp":
+                continue
+            prefix = next((k.value for k in node.keywords if k.arg == "prefix"), None)
+            if prefix is None or (isinstance(prefix, ast.Constant) and not prefix.value):
+                missing.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert missing == []
+
+
+def _crash_after_mkstemp(monkeypatch, write):
+    """Ruft `write` und lässt den Prozess „sterben“, sobald die Temp-Datei angelegt ist: sie bleibt
+    liegen wie nach einem Absturz. Liefert ihren Pfad."""
+    import tempfile
+    created = []
+    real = tempfile.mkstemp
+
+    def crash(*args, **kwargs):
+        fd, path = real(*args, **kwargs)
+        os.close(fd)
+        created.append(path)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile, "mkstemp", crash)
+        with pytest.raises(KeyboardInterrupt):
+            write()
+    (leftover,) = created
+    return leftover
+
+
+@pytest.mark.parametrize("with_data", [False, True])
+def test_a_crashed_journal_write_belongs_to_the_user_data(tmp_path, quiet, monkeypatch, with_data):
+    from src import sync_journal
+    journal = str(tmp_path / sync_journal.JOURNAL_FILENAME)
+    leftover = _crash_after_mkstemp(monkeypatch, lambda: sync_journal._atomic_write_json(journal, {"entries": {}}))
+    assert os.path.basename(leftover).startswith(sync_journal.JOURNAL_FILENAME + ".")
+
+    removal.execute_removal(str(tmp_path), with_data, "Linux")
+
+    assert os.path.exists(leftover) is not with_data
+
+
+@pytest.mark.parametrize("with_data", [False, True])
+def test_leftovers_of_the_old_journal_writer_belong_to_the_user_data(tmp_path, quiet, with_data):
+    # Vor #550 schrieb das Journal über `mkstemp(suffix=".tmp")`: `tmp` plus acht Zeichen.
+    _touch(tmp_path / "tmpa1b_9z3k.tmp")
+
+    removal.execute_removal(str(tmp_path), with_data, "Linux")
+
+    assert (tmp_path / "tmpa1b_9z3k.tmp").exists() is not with_data
+
+
+def test_the_old_journal_pattern_takes_only_the_names_mkstemp_made(tmp_path, quiet):
+    # `tmp` plus genau acht Zeichen und `.tmp`, nichts Kürzeres, Längeres oder anders Endendes.
+    keep = ("tmp1234.tmp", "tmp.tmp", "tmp123456789.tmp", "tmp-liste.txt", "tmpabcdefgh.tmpl")
+    for name in (*keep, "tmpa1b_9z3k.tmp"):
+        _touch(tmp_path / name)
+
+    removal.execute_removal(str(tmp_path), True, "Linux")
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(keep)
+
+
+def test_the_device_list_temp_file_is_removed_without_data(tmp_path, quiet, monkeypatch):
+    from src.mobile_store import MobileStore
+    store = MobileStore(str(tmp_path / "mobile_devices.json"))
+    leftover = _crash_after_mkstemp(monkeypatch, lambda: store.replace_all([]))
+
+    removal.execute_removal(str(tmp_path), False, "Linux")
+
+    assert not os.path.exists(leftover)
+
+
+def test_temp_leftovers_are_ignored_in_the_repo():
+    lines = (pathlib.Path(__file__).resolve().parent.parent / ".gitignore").read_text(
+        encoding="utf-8").splitlines()
+    for pattern in ("*.json.*.tmp", "sync-apply.journal.*.tmp", "sync_history.json.tmp"):
+        assert pattern in lines, pattern
 
 
 # --- Review-Fixes (Final) ---------------------------------------------------

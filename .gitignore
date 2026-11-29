@@ -39,6 +39,12 @@ mobile_box.json.corrupt-*
 mobile_box_cursor.json
 mobile_box_cursor.json.corrupt-*
 mobile_box_cursor.json.*.tmp
+# Temp-Reste der Schreiber nach einem Absturz (#550)
+*.json.*.tmp
+sync-apply.journal.*.tmp
+sync_history.json.tmp
+# alter Journal-Schreiber (vor #550): `mkstemp` ohne Präfix, mit dem ganzen Sync-Doc
+/tmp????????.tmp
 .smtp-*.tmp
 logs/
 dist/
