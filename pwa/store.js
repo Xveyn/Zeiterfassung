@@ -517,11 +517,16 @@ export class Store {
     await this._adapter.batch(ops);
   }
 
-  /** „Tag leeren“ für die Reservierung: ein Tombstone, den der nächste Abgleich überträgt. */
+  /** „Tag leeren“ für die Reservierung: ein Tombstone, den der nächste Abgleich überträgt, auch wenn der Desktop
+   *  den Tag nie bestätigt hat. Er kann ihn trotzdem kennen (die Anfrage ist unterwegs, oder eine frühere Fassung
+   *  wurde angenommen), und nur so verschwindet ein Datensatz nie, während eine Anfrage ihn trägt (#551). Einen
+   *  Tombstone für einen unbekannten Tag verwirft der Desktop. Ausnahme: ein abgelehnter, nie bestätigter Tag wird
+   *  nur lokal verworfen. Abgelehnte Tage gehen nicht hinaus, und ein Tombstone erbte Datum und Stempel, die der
+   *  Desktop wieder ablehnte. */
   async clearReservation(date) {
     const old = this._reservations.get(date);
     if (!old || old.entry.deleted) return;
-    if (old.synced_version === 0) {            // der Desktop kennt den Tag nie: kein Tombstone nötig
+    if (old.error && old.synced_version === 0) {
       this._reservations.delete(date);
       await this._adapter.batch([{ store: 'reservations', op: 'delete', key: date }]);
       return;
@@ -592,9 +597,10 @@ export class Store {
       const record = this._reservations.get(date);
       const sent = sentVersions[date];
       if (record && isDirty(record) && !(sent !== undefined && sent === record.dirty_version)) continue;
-      // Ein Tag vom Desktop ist ihm bekannt: Version ab 1, denn `synced_version` 0 heißt „nie bestätigt“, und
-      // `clearReservation` verwürfe ihn dann nur lokal, ohne Tombstone; der nächste Abgleich brächte ihn zurück.
-      // Ein gespeicherter Desktop-Tag mit Version 0 rückt hier ebenso auf 1.
+      // Ein Tag vom Desktop ist ihm bekannt: Version ab 1, denn `synced_version` 0 heißt „nie bestätigt“. Einen
+      // abgelehnten Tag mit Version 0 verwirft `clearReservation` nur lokal, eine ältere PWA (offener Tab, Rollback
+      // von Pages) jeden; der nächste Abgleich brächte ihn zurück. Ein gespeicherter Desktop-Tag mit Version 0
+      // rückt hier ebenso auf 1.
       const version = Math.max(record ? record.dirty_version : 0, 1);
       const next = {
         entry: { slots: structuredClone(entry.slots), modified_at: entry.modified_at, deleted: false },

@@ -313,10 +313,17 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
   `defaults` (älterer Desktop) nie ein Sternchen. Die Pause einer **Reservierung** setzt nie ein `*`
   (`withPause` ist dort falsch). `views.js` zieht das Label bei jeder Zeiteingabe nach.
 - **Löschen** wie bei den Ist-Zeiten: „Tag leeren“ (am Reiter „Reservierung“
-  mit eigener Bestätigung) schreibt einen Tombstone — außer der Desktop kennt den Tag nie
-  (`synced_version` 0): dann wird er nur lokal verworfen. Ein Tag aus einer Antwort gilt als bekannt
-  (`_applyReservations` setzt die Versionen auf mindestens 1, auch bei einem gespeicherten Desktop-Tag mit 0);
-  sonst verschwände eine Desktop-Reservierung beim Löschen nur lokal und käme mit dem nächsten Abgleich zurück.
+  mit eigener Bestätigung) schreibt einen Tombstone, auch wenn der Desktop den Tag nie bestätigt hat
+  (`synced_version` 0, #551). Er kann ihn trotzdem kennen: die Anfrage mit dem Tag ist gerade unterwegs, oder eine
+  frühere Fassung wurde angenommen. Lokal verworfen, brächte die Antwort ihn zurück, und ein neu angelegter Tag
+  begänne wieder bei der gesendeten Version und würde durch den Stand des Desktops ersetzt. Einen Tombstone für einen
+  unbekannten Tag verwirft der Desktop (`merge_phone`), die Antwort nennt den Tag nicht, die PWA räumt ihn auf; bis
+  dahin zählt er als „nicht übertragen“.
+  **Ausnahme:** ein abgelehnter, nie bestätigter Tag wird nur lokal verworfen. Abgelehnte Tage gehen nicht hinaus, und
+  ein Tombstone erbte Datum und Stempel (Horizont, Stempel in der Zukunft), lehnte der Desktop also wieder ab und stünde
+  bis zum Ablauf des Tages als „abgelehnt“ (Grenze dazu: `docs/known-limitations.md`). Ein Tag aus einer Antwort trägt
+  Version ≥ 1 (`_applyReservations`, auch ein gespeicherter Desktop-Tag mit 0): die Ausnahme und eine ältere PWA
+  (offener Tab, Rollback von Pages), die jeden Tag mit 0 nur lokal verwirft, ließen ihn sonst zurückkommen.
 - **Ablehnung je Tag.** Der Desktop nennt den Tag vorn in der Meldung
   (`Reservierung <Datum>: …`); `SyncError.dayKind` unterscheidet das von einem
   Ist-Tag, und nur dieser Tag wird als abgelehnt markiert.
@@ -345,8 +352,9 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
   Antwort kann deshalb älter sein als der gesendete.
 - **Fehler** mit Präfix „Krankheit YYYY-MM-DD:“ ordnet die PWA dem Tag mit `dayKind 'sick'` zu.
 - **Version ab 1.** Vom Desktop stammende Reservierungen und Krankheitstage tragen `synced_version` ≥ 1, ein nie
-  abgeglichener lokaler Datensatz `synced_version` 0. Deshalb sendet das Entfernen eines abgeglichenen Datensatzes einen
-  Tombstone, ein nie abgeglichener wird nur lokal verworfen.
+  abgeglichener lokaler Datensatz `synced_version` 0. Deshalb sendet das Entfernen eines abgeglichenen Krankheitstags
+  einen Tombstone, ein nie abgeglichener wird nur lokal verworfen. Reservierungen schreiben beim Löschen immer einen
+  Tombstone, außer abgelehnt und nie bestätigt (s. „Reservierungen“, Punkt „Löschen“).
 - **Bekannte Grenze.** Geht die Antwort verloren, kann ein entfernter Tag einmal zurückkommen: `synced_version 0` beweist
   nicht, dass der Desktop ihn nie kannte. Erneutes Entfernen hält (`docs/known-limitations.md`).
 - **Außerhalb des Lesefensters gesperrt** wie die Arbeitszeit (#273), siehe „Krank melden“ unten.
