@@ -102,7 +102,7 @@ Was sich beim Aufnehmen ändert, ohne dass es im Bild stehen soll:
 - **Fokusrahmen:** ein Dialog setzt beim Öffnen den Fokus auf den ersten Knopf, im Bild steht dann ein gelber
   Rahmen. Per eingeschleustem CSS ausblenden (`:focus, :focus-visible { outline: none !important }`); `blur()` am
   fokussierten Knopf lässt den Screenshot in Playwright hängen.
-- **Desktop-Name:** der Dev-Server nennt den Desktop „Desktop (Dev)“; auf der Seite „Verbindung“ vor der Aufnahme durch
+- **Desktop-Name:** der Dev-Server nennt den Desktop „Desktop (Dev)“; in der Übersicht (Statuskarte und Zeile „Verbindung“) vor der Aufnahme durch
   „Arbeitsrechner“ ersetzen. Die LAN-Adresse steht nur unter „Technische Details“ (eingeklappt, also nicht im Bild);
   wer sie aufklappt, ersetzt sie durch eine Beispiel-Adresse.
 - **Service Worker:** Worker und Caches vor dem Koppeln abmelden/leeren, sonst zeigt der Browser eine ältere Fassung der Seite.

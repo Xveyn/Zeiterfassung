@@ -122,7 +122,7 @@ ES-Module flach im Ordner:
   `history.back()` gelaufen sind, höchstens 1 s; `reloadForUpdate` braucht es vor dem Neuladen.
 - `settings-overview.js` — Modell der Einstellungs-Übersicht, DOM-frei: `SETTINGS_ROWS` (die sechs Seiten in zwei Gruppen),
   `PAGE_TITLES`, `settingsCard`, `settingsOverview` (Zeilen mit Statustext und Markierung `warn`/`info`). `symbols.js` — die
-  Symbole der Zeilen (SVG über `dom.js`).
+  Symbole der Zeilen (SVG über `createElementNS`).
 - `datenschutz.html`, `privacy-view.js`, `privacy-doc.js` — die Datenschutzseite der Web-App: `privacy-doc.js`
   zerlegt `docs/datenschutz.md` (Gegenstück zu `src/privacy_doc.py`), `privacy-view.js` baut die Seite
   (s. „Datenschutzseite“).
@@ -534,14 +534,14 @@ Reservierung vorbelegt ist und nur ihre Lage abweicht. Die Regeln stehen DOM-fre
 Jede Seite öffnet aus der Übersicht (s. „Einstellungen und Kategorien“). Inhalt je Seite:
 
 - **Benachrichtigungen:** der Schalter (`<input type="checkbox" role="switch">`, `pushModel.on`/`toggle`), die Statuszeile, die
-  Testbenachrichtigung, der Datenschutz-Link. Gesperrt oder nicht unterstützt ist der Schalter ausgegraut, die Statuszeile sagt
+  Testbenachrichtigung, der Hinweiskasten (`pushModel().hint`, `p.hint.warn` in `pushSection`), der Datenschutz-Link. Gesperrt oder nicht unterstützt ist der Schalter ausgegraut, die Statuszeile sagt
   warum. Die Erlaubnis verlangt eine Klick-Geste: der Schalter ruft `setPush` im `change`-Ereignis.
 - **Bedienung:** „Zeiten verschieben“ (Schrittweite) und, nur mit `slot_notes`, „Notizen“ (`note_display`).
 - **Sicherheit & Speicher:** „Sperre“ (App-Sperre) und „Speicher“ (`storageNotice`: dieselbe Quelle und derselbe Text wie in der
   Wochenansicht, `hintsModel`, mit „Dauerhaft sichern“, `handlers.persist` → `App.askPersistentStorage`; nach einer Ablehnung
   steht der Text ohne Knopf da).
 - **Kategorien:** s. „Einstellungen und Kategorien“.
-- **Verbindung:** der Zustand (`connectionSummary`: „● Verbunden“/„● Offline“, Desktopname, wann zuletzt abgeglichen, Kopplung
+- **Verbindung:** der Zustand (`connectionSummary`: „● Verbunden“/„● Offline“/„Abgleich fehlgeschlagen“ (`settingsCard`; offline geht vor), Desktopname, wann zuletzt abgeglichen, Kopplung
   gültig bis), der Hinweis zum älteren Desktop, „Neu koppeln“, **eingeklappt** (`<details>`) die „Technischen Details“
   (Desktop-Version, Plattform, Adresse, Speicher, Verlauf) und „Trennen“.
 - **Über die App:** Build-Kennung, „Nach Updates suchen“, „Updates automatisch einspielen“, „Reparieren“, der Eintrag
@@ -577,7 +577,7 @@ Dazu gilt:
   Übersicht genau ab, „Schließen“ steht im Dialog, auf der Übersicht ist ‹ verborgen.
 - **Neuladen nach `history.back()` (`historySettled`).** `dialog.close()` feuert `close` als eigene Aufgabe, der Verlaufsschritt
   (`history.back()`) läuft also erst danach. Chrome führte ein noch ausstehendes `history.back()` **nach** `location.reload()`
-  aus und verwarf das Neuladen. `reloadForUpdate` schließt deshalb alles und wartet auf `historySettled()` (`settled()` aus
+  aus und verwarf das Neuladen. `closeAll` (`views.js`) schließt deshalb alle Seiten, und `reloadForUpdate` wartet auf `historySettled()` (`settled()` aus
   `dialog-history.js`: erfüllt, sobald keine eigenen `history.back()` mehr ausstehen, höchstens 1 s), erst dann lädt die Seite neu.
 - **Grenzen:** auf iOS noch nicht geprüft (die Wischgeste vom Rand löst dort `history.back()` aus, wie in Safari üblich).
   Nach einem Neuladen mit offenem Dialog bleibt dessen Verlaufseintrag stehen, die erste Zurück-Geste bewirkt dann nichts. Gemessen
@@ -889,7 +889,7 @@ das, was fehlt).
   löst das Zurückkehren keinen Abgleich aus; das Entsperren holt ihn nach. Ein erfolgreiches Entsperren löscht die Verlassen-Zeit: zeigt der
   Browser während der Abfrage `hidden` und danach `visible`, sperrte „Sofort“ sonst gleich wieder.
 - **Nichts öffnet sich über der Sperre.** Ein später geöffneter modaler Dialog läge über ihr. Deshalb merkt `openDay` den Tag vor, und
-  `openSettings` bricht nach seinem `await` ab, wenn inzwischen gesperrt ist (Fenster: Klick auf „Einstellungen“ und im selben Zug Verlassen
+  `openSettings` bricht nach seinem `await` ab, wenn inzwischen gesperrt ist; ebenso liefert `settingsPageModel` gesperrt `null`, und `open` in `views.js` öffnet dann keine Seite (Fenster: Klick auf „Einstellungen“ und im selben Zug Verlassen
   und Zurückkehren). Wer künftig nach einem `await` einen Dialog öffnet, prüft `this.locked` ebenso.
 - **Hängt die Abfrage,** beendet `unlockWithCredential` sie nach 65 s als „abgebrochen“ (ein Browser, der `timeout` ignoriert, ließe sonst
   „Entsperren“ deaktiviert und den Notausgang unsichtbar). Die Einstellungen warten höchstens 1 s auf die Frage, ob das Gerät die Sperre anbietet
@@ -1151,7 +1151,7 @@ Antwort“ heute als Löschen); dafür gibt es kein offenes Issue (#250 ist abge
 Der Browser prüft `sw.js` von sich aus nur bei einer Navigation und höchstens
 alle 24 Stunden. Die App stößt die Prüfung deshalb selbst an
 (`update-policy.js`): beim Start und beim Zurückkehren in den Vordergrund,
-höchstens alle 30 Minuten (`UPDATE_CHECK_INTERVAL_MS`), und auf Knopfdruck im
+höchstens alle 30 Minuten (`UPDATE_CHECK_INTERVAL_MS`), und auf Knopfdruck auf der
 Seite „Über die App“ der Einstellungen („Nach Updates suchen“; Zustände wird geprüft / aktuell /
 Update verfügbar / offline). Ein wartendes Update zeigt auch die Zeile „Über die App“ der Übersicht („Neue Version bereit“). Ein neuer Worker wartet, bis die Seite ihn
 freigibt (`SKIP_WAITING`) — nie mitten in einer Eingabe.
