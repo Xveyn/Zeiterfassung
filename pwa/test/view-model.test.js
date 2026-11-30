@@ -746,10 +746,12 @@ test('a relay error is shown with the state', () => {
   assert.match(pushModel({ state: 'on', lastError: 'Der Relay ist nicht erreichbar.', desktopReady: true }).text, /nicht erreichbar/);
 });
 
-test('switched on but the desktop sends no reminders yet: the text says what is missing', () => {
+test('switched on but the desktop sends no reminders yet: a separate hint says what is missing', () => {
   const model = pushModel({ state: 'on', lastError: null, desktopReady: false });
-  assert.match(model.text, /Desktop/);
-  assert.doesNotMatch(pushModel({ state: 'on', lastError: null, desktopReady: true }).text, /Desktop-App/);
+  assert.match(model.hint, /Der Desktop sendet noch keine Erinnerungen/);
+  assert.doesNotMatch(model.text, /sendet noch keine/);
+  assert.equal(pushModel({ state: 'on', lastError: null, desktopReady: true }).hint, '');
+  assert.equal(pushModel({ state: 'off', lastError: null, desktopReady: false }).hint, '');
 });
 
 test('the push model offers the test only when on and the secret exists', () => {

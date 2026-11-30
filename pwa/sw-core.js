@@ -28,6 +28,7 @@ export const PRECACHE = [
   './qr-decode.js',
   './unpair.js',
   './view-model.js',
+  './settings-overview.js',
   './messages.js',
   './sync-policy.js',
   './update-policy.js',

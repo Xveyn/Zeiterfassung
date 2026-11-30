@@ -878,9 +878,9 @@ const PUSH_LABELS = { enable: 'Benachrichtigungen erlauben', disable: 'Ausschalt
 export function pushModel({ state, lastError, desktopReady, canTest = false }) {
   const { text, action } = describeState(state, lastError);
   const hint = state === 'on' && !desktopReady
-    ? ' Der Desktop sendet noch keine Erinnerungen für das Handy: dort „Auch aufs Handy senden“ einschalten und die Desktop-App aktualisieren.'
+    ? 'Der Desktop sendet noch keine Erinnerungen für das Handy: dort „Auch aufs Handy senden“ einschalten und die Desktop-App aktualisieren.'
     : '';
-  return { text: `${text}${hint}`, action, actionLabel: action ? PUSH_LABELS[action] : '', canTest: state === 'on' && canTest,
+  return { text, hint, action, actionLabel: action ? PUSH_LABELS[action] : '', canTest: state === 'on' && canTest,
     // Schalter: Stellung und ob er sich umlegen lässt (gesperrt/nicht unterstützt: nur der Text).
     on: state === 'on', toggle: action !== null };
 }
