@@ -250,9 +250,9 @@ test('a second tap while a page loads opens nothing, and a failed load leaves th
 test('nothing opens over the lock or next to closed settings (Review Focus 4)', () => {
   assert.match(settingsSource(), /if \(!model \|\| !dialog\.open\) return;/);
   const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
-  const open = /async openSettings\(\) \{[\s\S]*?\n  \}\n/.exec(app)[0];
+  const open = /async openSettings\(\) \{[\s\S]*?\n {2}\}\n/.exec(app)[0];
   assert.ok(open.indexOf('await this.settingsOverviewNow()') < open.indexOf('if (this.locked) return;'));
-  assert.match(/async settingsPageModel\(id\) \{[\s\S]*?\n  \}\n/.exec(app)[0], /if \(this\.locked\) return null;/);
+  assert.match(/async settingsPageModel\(id\) \{[\s\S]*?\n {2}\}\n/.exec(app)[0], /if \(this\.locked\) return null;/);
 });
 
 test('rebuilding after a page closed checks the dialog after the wait and keeps only the newest result', () => {
