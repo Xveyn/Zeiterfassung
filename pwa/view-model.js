@@ -557,7 +557,7 @@ export function focusKeyToRestore({ activeKey, inRoot, isBody, last }) {
 
 // --- Seite „Verbindung“ ---------------------------------------------------------------------------
 
-/** Hinweis für den Seite „Verbindung“ der Einstellungen, wenn der Desktop älter ist als diese Seite: er schickt weder
+/** Hinweis für die Seite „Verbindung“ der Einstellungen, wenn der Desktop älter ist als diese Seite: er schickt weder
  *  `desktop` noch `defaults` (#288). Erkannt wird das an den fehlenden Feldern, nicht an einer Version
  *  (Feature-Erkennung, s. pwa/CLAUDE.md „Kompatibilität“). Vor dem ersten Abgleich weiß man nichts. */
 export function desktopHint(meta) {

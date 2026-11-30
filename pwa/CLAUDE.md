@@ -520,7 +520,7 @@ Reservierung vorbelegt ist und nur ihre Lage abweicht. Die Regeln stehen DOM-fre
 
 ## Einstellungen › Kategorien: Anzeige (#461)
 
-- **Leiste „Änderungen nicht gespeichert“** oben auf der Seite, mit dem Knopf „Speichern“ (er sitzt nicht mehr unten neben „+ Kategorie“);
+- **Leiste „Änderungen nicht gespeichert“** oben auf der Seite, mit dem Knopf „Speichern“;
   sie erscheint, sobald der Stand vom gespeicherten abweicht, und verschwindet nach dem Speichern. Ungültige Eingaben lassen den
   Knopf gesperrt, die Meldung steht darunter. `display: flex` überstimmt `hidden`: `.dirty[hidden]` ist eigens geregelt.
 - **`timesSummary`** (`categories.js`): „pro Wochentag“-Kategorien zeigen ihre Zeiten, gruppiert nach gleichen Zeiten
@@ -689,7 +689,7 @@ den Desktop (Desktop-Seite: #311, `src/CLAUDE.md`).
   Fassung — **außer** der Block wurde seit dem Senden erneut geändert („während
   des Requests geändert“, Vergleich über `settingsVersion`): dann bleibt er
   dirty und geht im nächsten Abgleich hinaus. Hat sich der Stand seit dem
-  Öffnen des Reiters durch einen Abgleich geändert, warnt der Dialog wie bei
+  Öffnen der Seite durch einen Abgleich geändert, warnt der Dialog wie bei
   den Tagen („inzwischen aktualisiert … nochmaliges Speichern überschreibt“).
 - **`422` je Block.** `Einstellung <Schlüssel>: …` setzt `SyncError.setting`
   und markiert nur den Block (`markSettingsError`), keinen Tag; er wird erst
@@ -723,8 +723,8 @@ den Desktop (Desktop-Seite: #311, `src/CLAUDE.md`).
 Erinnerungen kommen als Web-Push **auch ohne laufenden Desktop**. Der Weg: die PWA berechnet ihren
 Zeitplan und ersetzt ihn beim **Push-Relay** (`relay/`, ein Cloudflare Worker); der Relay sendet zur
 Fälligkeit an den Push-Dienst des Browsers, der Service Worker zeigt die Benachrichtigung. Der Relay
-ist nie Voraussetzung: ohne ihn läuft alles wie vorher, ein Fehler bleibt ein Hinweis im Reiter
-„Verbindung“.
+ist nie Voraussetzung: ohne ihn läuft alles wie vorher, ein Fehler bleibt ein Hinweis auf der Seite
+„Benachrichtigungen“.
 
 - **`reminders-plan.js`** — `planReminders` baut den Plan aus Reservierungen, Ist-Zeiten und dem
   `reminders`-Block des Desktops: je Reservierungs-Slot „vor Ende“ bei `max(start, Ende − N)` und
@@ -806,13 +806,13 @@ Schalter zeigt „aus“ (er steht nur bei `on` auf an), wie nach einem bewusste
   ist, stößt `registerServiceWorker` einen Durchgang an. Scheitert `subscribe()`, steht `Benachrichtigungen erneuern`
   im Debug-Protokoll, und es bleibt beim Hinweis „Erneut erlauben“.
 - **Die offene Seite zieht nach:** Die Einstellungen berechnen den Zustand beim Öffnen. Nach jedem Planer-Durchgang
-  bekommen die Übersicht und eine offene Seite „Benachrichtigungen“ den aktuellen Zustand (`watchPush`, `App.notifyPushWatchers`) und zeichnet
+  bekommen die Übersicht und eine offene Seite „Benachrichtigungen“ den aktuellen Zustand (`watchPush`, `App.notifyPushWatchers`) und zeichnen
   Schalter und Text neu, wenn er sich geändert hat; während eines eigenen Klicks gewinnt dessen Ergebnis, und das
   Ergebnis einer Testbenachrichtigung bleibt stehen, solange sich der Zustand nicht ändert. Weil das Modell beim
   Öffnen vor einer Wartezeit von bis zu 1 s entsteht, folgt nach dem Aufbau des Dialogs einmal ein Nachziehen. Ein
   Tipp kurz nach einem Umspringen im Hintergrund (`PUSH_SWITCH_SETTLE_MS`, 800 ms) galt dem alten Stand und wird
   verworfen: sonst schaltete er ein eben erneuertes Abo gleich wieder aus. Die „Minute“ bis „an“, die am Handy nach
-  „Reparieren“ zu sehen war, war der stehengebliebene Reiter; der Worker selbst ist nach Sekunden bereit.
+  „Reparieren“ zu sehen war, war die stehengebliebene Seite; der Worker selbst ist nach Sekunden bereit.
 - **Anmelden an einer Stelle:** `push_endpoint` in der Meta ist der Endpoint, den der Relay zuletzt angenommen hat
   (gesetzt von `enablePush` und `syncPushPlan`, geleert von `disablePush`). Weicht das Abo im Browser davon ab
   (erneuert, oder eine Anmeldung scheiterte), meldet `syncPushPlan` es zuerst mit dem vorhandenen Relay-Geheimnis
@@ -841,7 +841,7 @@ in `docs/datenschutz.md`, Abschnitt 11 (die Zusage zu den Geheimnissen in Abschn
   von `log-store.js`), nicht in der der Einträge: der Service Worker liest sie dort. Aufgeräumt wird beim Start und
   beim Schreiben, zusätzlich höchstens `MAX_ENTRIES` (500), älteste zuerst.
 - **Schreiben wirft nie.** Bei einem Speicherfehler (kein IndexedDB, privates Fenster) wechselt der Kern auf ein
-  Array im Speicher, der Reiter sagt es. `clear()` versucht auch in diesem Modus, den Speicher zu leeren
+  Array im Speicher, die Seite sagt es. `clear()` versucht auch in diesem Modus, den Speicher zu leeren
   (best effort).
 - **Der Service Worker schreibt nur Fehler** und ist ein eigener, einzeln rückbaubarer Schritt: Chrome holt bei
   jeder Update-Prüfung **alle** statischen Imports des Modul-Workers neu, jede weitere Datei im Import-Graphen von
@@ -849,12 +849,12 @@ in `docs/datenschutz.md`, Abschnitt 11 (die Zusage zu den Geheimnissen in Abschn
   Positivliste der Imports von `sw.js` in `test/log-contexts.test.js` (`sw-core`, `push-blob`, `diagnose`,
   `push-message`, `debug-log`, `log-store`; `log-scrub` kommt über `debug-log`). Wer einen Import ergänzt,
   begründet ihn dort.
-- **Laden und Export.** Die Seite „Debug-Protokoll“ lädt seine Daten erst, wenn er gezeigt wird (`handlers.loadDebug`, bei
+- **Laden und Export.** Die Seite „Debug-Protokoll“ lädt ihre Daten erst, wenn sie gezeigt wird (`handlers.loadDebug`, bei
   jedem Zeigen neu); der Dialog öffnet ohne Wartezeit. `collectDebugEnv` fragt alles nebeneinander ab, je Abfrage
   höchstens 2 s (`capped`). Den Export-Text baut die App vorab (beim Laden, Löschen, Haltezeit-Wechsel), damit
   Kopieren und Teilen ohne Wartepunkt vor dem Aufruf von Zwischenablage bzw. `navigator.share` laufen — Safari
   verwirft sonst die Nutzergeste. Der Zwischenablage-Ersatz hängt sein Textfeld in den offenen Dialog.
-- **Löschen und Export.** „Löschen“ fragt über `confirmDialog` nach und leert sofort (`clear()` liefert `false`, wenn der Speicher nicht geleert werden konnte; der Reiter meldet dann „Löschen fehlgeschlagen.“). Export ist Text (Zustand,
+- **Löschen und Export.** „Löschen“ fragt über `confirmDialog` nach und leert sofort (`clear()` liefert `false`, wenn der Speicher nicht geleert werden konnte; die Seite meldet dann „Löschen fehlgeschlagen.“). Export ist Text (Zustand,
   dann eine Zeile je Eintrag); „Teilen“ nimmt die Web-Share-API mit Datei, sonst Download, „Kopieren“ die
   Zwischenablage mit Fallback (`deliverExport`).
 - **Bekannte Grenzen.** Bei mehreren Paketen summiert die Zusammenfassung nur `sent`, `received`,
@@ -1333,5 +1333,5 @@ startet ohne Krankheits-Store, wie ein Desktop ohne Krankheitstage (ohne `sick_d
 
 Der Dev-Server legt Kategorien mit Standardzeiten an (Projekt mit festen
 Zeiten, Intern ohne Eintrag, Support als `per_day`) und nennt die Einstellungen
-der Antwort `writable_settings`; damit lässt sich der Seite „Kategorien“ samt
+der Antwort `writable_settings`; damit lässt sich die Seite „Kategorien“ samt
 Rückweg zum Desktop ausprobieren.
