@@ -29,6 +29,7 @@ export const PRECACHE = [
   './unpair.js',
   './view-model.js',
   './settings-overview.js',
+  './symbols.js',
   './messages.js',
   './sync-policy.js',
   './update-policy.js',

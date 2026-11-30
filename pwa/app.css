@@ -13,6 +13,8 @@
   --muted: #a8a8ba;
   --ok: #4ade80;
   --warn: #fbbf24;
+  --icon: #c9d3ee;               /* Linien-Symbol auf der Kachel (--weekend) der Einstellungs-Übersicht */
+  --info: #60a5fa;               /* blaue Zeile und Punkt; kein Rot für Zustände */
   --sick: #4c1d3d;              /* Krankheitstag wie am Desktop (SICK_BG); Text und Markierungen erreichen dort 4,5:1 */
   --sick-text: #f472b6;         /* „krank“ auf --sick (SICK_ACCENT) */
   --gutter: 16px;
@@ -75,7 +77,7 @@ button.option.active { background: var(--accent); color: #fff; font-weight: 600;
 .hint { padding: 10px 12px; border-radius: 8px; margin: 0 0 8px; background: var(--cell); border-left: 4px solid var(--muted); overflow-wrap: anywhere; }
 .hint.error { border-color: var(--accent); }
 .hint.warn { border-color: var(--warn); }
-.hint.info { border-color: #60a5fa; }
+.hint.info { border-color: var(--info); }
 .hint .actions { margin-top: 6px; display: flex; gap: 8px; flex-wrap: wrap; }
 /* Auf der Karte des Hinweises hätte ein normaler Knopf dieselbe Fläche (--cell) und läse sich als Text: umrandet, kein
    Hauptknopf (es wird gelöscht, mit Rückfrage). */
