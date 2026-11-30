@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  SETTINGS_TABS, categoriesModel, categoryRemovalText, categoryRenameHint, settingsTabLabel, retentionLabel,
+  categoriesModel, categoryRemovalText, categoryRenameHint, retentionLabel,
   WEEKDAYS, dayTitle, normalizeNoteDisplay, categoryDisplay, categoryLabel, categoryOptions, conflictsModel, dayChanged, editLock, reservationLock, editorRows, focusKeyToRestore, hintKey, hintsModel, desktopHint, localTime, nextRow, olderModel, pickCategory, rowsToSlots, slotText,
   reachedAfterSyncError, unpairDialogModel, statusModel, localDateDe, validateRows, weekModel, windowRow, reservationRows, reservationRowsToSlots, validateReservationRows,
 } from '../view-model.js';
@@ -669,11 +669,6 @@ test('the week nets the pause of reservations in "Noch ausstehend"', () => {
 });
 
 // --- Einstellungen / Kategorien -----------------------------------------------------------------------
-
-test('the settings tabs are connection, categories, updates, debug, in that order, with German labels', () => {
-  assert.deepEqual(SETTINGS_TABS, ['connection', 'categories', 'updates', 'debug']);
-  assert.deepEqual(SETTINGS_TABS.map(settingsTabLabel), ['Verbindung', 'Kategorien', 'Updates', 'Debug']);
-});
 
 test('retention labels use singular for one day', () => {
   assert.deepEqual([1, 7, 30].map(retentionLabel), ['1 Tag', '7 Tage', '30 Tage']);

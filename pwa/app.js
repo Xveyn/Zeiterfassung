@@ -33,6 +33,7 @@ import {
   iosInstallHint, isSetupPhase, localDateDe, pairingAfterBack, reservationRowsToSlots, daySave, noteChoices, setupModel, statusModel, reachedAfterSyncError, unpairDialogModel, validateReservationRows, validateRows, weekModel,
   canReportSick, editorStartTab, reservationLock, sickDialogModel, sickRemovalText, sickSaveResult,
 } from './view-model.js';
+import { settingsOverview } from './settings-overview.js';
 import { BUILD, CACHE_PREFIX } from './sw-core.js';
 import { describeRepair, repairServiceWorker } from './sw-repair.js';
 import { createUnpairRunner } from './unpair.js';
@@ -55,6 +56,9 @@ const SWIPE_CLICK_GUARD_MS = 400;
 // Fehler des Relays, bei denen ein späterer Versuch helfen kann (kein Netz, Störung, Drossel).
 const RETRYABLE_RELAY_ERRORS = new Set(['offline', 'server', 'rate_limited']);
 const PUSH_JOB_WAIT_MS = 3000;          // so lange wartet das Trennen auf einen laufenden Zeitplan-Versand
+
+/** Vergleichswert der Kategorien (Namen und Standardzeiten) einer Meta. */
+const categoriesSignature = (meta) => blockSignature(meta.categories, meta.defaults?.category_times ?? {});
 
 class App {
   constructor(root, store, client, initialHash = location.hash,
@@ -92,7 +96,8 @@ class App {
     this.saveTimer = null;
     // Sendet den Zeitplan der Erinnerungen sofort bei jedem Auslöser, nie doppelt, und holt Verpasstes nach (#507).
     this.pushScheduler = createPushScheduler({ run: () => this.sendPushPlan() });
-    this.pushWatchers = new Set();       // offener Reiter „Verbindung“: bekommt nach jedem Planer-Durchgang den Zustand
+    this.pushWatchers = new Set();       // offene Einstellungen: bekommen nach jedem Planer-Durchgang den Zustand
+    this.categoriesBaseline = null;      // Kategorien beim Öffnen ihrer Seite: Speichern erkennt so einen Abgleich dazwischen
     this.lockElement = null;               // die Sperre (#490) liegt als Dialog über allem
     this.lockSlot = createSessionSlot(() => sessionStorage, LOCK_LEFT_KEY);
     this.lockCtl = createLockController({
@@ -424,8 +429,8 @@ class App {
   }
 
   /** Ein Durchgang für den Planer: Plan rechnen und, wenn er sich geändert hat, verschlüsselt an den Relay schicken.
-   *  Scheitert der Relay, bleibt es ein Hinweis im Reiter (Speichern und Abgleich laufen unabhängig davon), und der
-   *  Planer wiederholt, wenn ein neuer Versuch helfen kann. */
+   *  Scheitert der Relay, bleibt es ein Hinweis unter „Benachrichtigungen“ (Speichern und Abgleich laufen unabhängig
+   *  davon), und der Planer wiederholt, wenn ein neuer Versuch helfen kann. */
   async sendPushPlan() {
     if (this.unpairing) return 'skipped';
     try {
@@ -433,7 +438,7 @@ class App {
       if (state === 'needs_resubscribe' && !this.pushRenewTried && navigator.onLine !== false) {
         // Nur mit aktivem Worker (`ready` höchstens 2 s, sonst hinge der Planer) und höchstens einmal, bis die App
         // wieder online kommt: verlangt ein Browser doch eine Geste, bliebe es sonst bei einem Fehler je Auslöser.
-        // Danach gilt der Hinweis im Reiter „Verbindung“ („Erneut erlauben“).
+        // Danach gilt der Hinweis auf der Seite „Benachrichtigungen“ („Erneut erlauben“).
         const registration = await capped(() => navigator.serviceWorker.ready);
         if (registration) {
           this.pushRenewTried = true;
@@ -461,12 +466,12 @@ class App {
       this.pushError = error instanceof RelayError ? error.message : withDetail('Der Zeitplan für die Benachrichtigungen ließ sich nicht senden.', error);
       return error instanceof RelayError && RETRYABLE_RELAY_ERRORS.has(error.kind) ? 'retry' : 'failed';
     } finally {
-      void this.notifyPushWatchers();               // ein offener Reiter „Verbindung“ zieht nach
+      void this.notifyPushWatchers();               // offene Einstellungen ziehen nach
     }
   }
 
-  /** Meldet einem offenen Reiter „Verbindung“ den aktuellen Zustand der Benachrichtigungen (etwa ein im Hintergrund neu
-   *  angelegtes Abo). Wirft nie. */
+  /** Meldet offenen Einstellungen (Übersicht, Seite „Benachrichtigungen“) den aktuellen Zustand der Benachrichtigungen
+   *  (etwa ein im Hintergrund neu angelegtes Abo). Wirft nie. */
   async notifyPushWatchers() {
     if (this.pushWatchers.size === 0) return;
     try {
@@ -693,9 +698,9 @@ class App {
     return { browser: browserKind(navigator.userAgent, navigator.userAgentData), address, transport, standalone };
   }
 
-  /** Parameter für `describeEnvironment` (Debug-Reiter). Jede Abfrage für sich und alle nebeneinander: scheitert oder
-   *  fehlt eine, ist sie `null`, nie eine Ausnahme; jede wartet höchstens 2 s (`capped`), die Gesamtdauer liegt also
-   *  ebenfalls bei etwa 2 s. Vom Gerät nur `platformVersion` — das Modell steht nie im Bericht. */
+  /** Parameter für `describeEnvironment` (Seite „Debug-Protokoll“). Jede Abfrage für sich und alle nebeneinander:
+   *  scheitert oder fehlt eine, ist sie `null`, nie eine Ausnahme; jede wartet höchstens 2 s (`capped`), die Gesamtdauer
+   *  liegt also ebenfalls bei etwa 2 s. Vom Gerät nur `platformVersion` — das Modell steht nie im Bericht. */
   async collectDebugEnv() {
     const known = (lookup) => capped(lookup).then((value) => value ?? null);
     const registrationLookup = capped(() => navigator.serviceWorker.getRegistration());
@@ -779,7 +784,7 @@ class App {
     this.debugExport = { text, file: new File([text], 'zeiterfassung-debug.txt', { type: 'text/plain' }) };
   }
 
-  /** Modell des Debug-Reiters, beim Zeigen des Reiters geladen. Wirft nie: scheitert etwas, bleibt der Block leer. */
+  /** Modell der Seite „Debug-Protokoll“, bei jedem Öffnen geladen. Wirft nie: scheitert etwas, bleibt der Block leer. */
   async loadDebug() {
     let info = [{ label: 'Zustand', value: 'unbekannt' }];
     let entries = [];
@@ -789,7 +794,7 @@ class App {
       entries = await this.debugLog.entries();
       retention = await this.debugLog.retentionDays();
     } catch {
-      // Der Reiter zeigt, was er hat; kopiert wird dann ebenfalls nur das.
+      // Die Seite zeigt, was sie hat; kopiert wird dann ebenfalls nur das.
     }
     this.debugInfo = info;
     this.buildDebugExport(info, entries);
@@ -853,37 +858,15 @@ class App {
     });
   }
 
-  async openSettings(initialTab = 'connection') {
-    const meta = this.store.getMeta();
-    const push = await this.pushModelNow();
+  async openSettings() {
     // Höchstens kurz: ein Browser, der die Abfrage nicht beantwortet, soll die Einstellungen (Neu koppeln, Updates) nicht sperren.
     await Promise.race([this.lockSupportNow(), new Promise((resolve) => setTimeout(resolve, 1000))]);
+    const overview = await this.settingsOverviewNow();
     if (this.locked) return;              // während des Wartens gesperrt: ein Dialog läge über der Sperre
     const returnKey = focusState(this.root).activeKey;
-    const signature = (m) => blockSignature(m.categories, m.defaults?.category_times ?? {});
-    let baseline = signature(meta);   // Stand beim Öffnen: Speichern prüft, ob der Abgleich ihn inzwischen geändert hat
-    const dialog = settingsDialog({
-      tab: initialTab,
-      connection: {
-        desktopName: meta.desktop_name,
-        desktop: meta.desktop,
-        window: { days: meta.window_days, max: meta.window_max, wish: meta.window_wish, ahead: meta.window_ahead },
-        hint: desktopHint(meta),
-        address: connectionLabel(meta),
-        transport: meta.transport,
-        persistent: this.persistent,
-        tokenUntil: localDateDe(meta.token_expires_at),
-        online: this.online, lastSyncAt: meta.server_time,
-        push,
-        lock: this.lockModelNow(),
-        shift: { step: normalizeShiftStep(meta.shift_step_minutes), options: shiftOptions() },
-        notes: meta.slot_notes ? { display: normalizeNoteDisplay(meta.note_display), options: NOTE_DISPLAY_OPTIONS } : null,
-      },
-      updates: { build: BUILD, update: { state: this.updateState, detail: this.updateDetail, auto: Boolean(meta.auto_update) } },
-      categories: categoriesModel({
-        categories: meta.categories, defaults: meta.defaults, writable: meta.settings_writable, edit: meta.categories_edit,
-      }),
-    }, {
+    const dialog = settingsDialog(overview, {
+      overview: () => this.settingsOverviewNow(),
+      load: (id) => this.settingsPageModel(id),
       loadDebug: () => this.loadDebug(),
       copyDebug: () => this.copyDebug(),
       shareDebug: () => this.shareDebug(),
@@ -926,9 +909,9 @@ class App {
         this.maybeApplyUpdate();
       },
       saveCategories: async (rows) => {
-        const current = signature(this.store.getMeta());
-        if (current !== baseline) {
-          baseline = current;   // bewusst gewarnt: das nächste Speichern überschreibt
+        const current = categoriesSignature(this.store.getMeta());
+        if (current !== this.categoriesBaseline) {
+          this.categoriesBaseline = current;   // bewusst gewarnt: das nächste Speichern überschreibt
           return 'Die Kategorien wurden inzwischen aktualisiert (Abgleich). Nochmaliges Speichern überschreibt die neuere Fassung.';
         }
         try {
@@ -936,15 +919,83 @@ class App {
         } catch (error) {
           return String(error?.message ?? error);
         }
-        baseline = signature(this.store.getMeta());
+        this.categoriesBaseline = categoriesSignature(this.store.getMeta());
         this.render();
         this.scheduleSyncAfterSave();
         return null;
       },
     });
     dialog.addEventListener('close', () => { focusByKey(this.root, returnKey); });
-    // `push` entstand vor dem Warten auf `lockSupportNow`: hat der Planer inzwischen erneuert, zieht der Reiter gleich nach.
+    // Die Übersicht entstand vor dem Aufbau des Dialogs: hat der Planer inzwischen erneuert, zieht sie gleich nach.
     void this.notifyPushWatchers();
+  }
+
+  /** Die Übersicht der Einstellungen aus dem Stand von jetzt (`settingsOverview`). */
+  async settingsOverviewNow() {
+    const meta = this.store.getMeta();
+    const lock = this.lockModelNow();
+    const categories = categoriesModel({
+      categories: meta.categories, defaults: meta.defaults, writable: meta.settings_writable, edit: meta.categories_edit,
+    });
+    return settingsOverview({
+      card: {
+        online: this.online, failed: Boolean(this.lastError), desktopName: meta.desktop_name, lastSyncAt: meta.server_time,
+        tokenUntil: localDateDe(meta.token_expires_at),
+      },
+      push: { state: await this.pushState(), lastError: this.pushError, desktopReady: Boolean(meta.reminders) },
+      controls: { notes: meta.slot_notes ? normalizeNoteDisplay(meta.note_display) : null, shiftStep: meta.shift_step_minutes },
+      security: { lockAvailable: lock.available, lockOn: lock.on, persistent: this.persistent },
+      categories: { count: categories.rows.length, writable: Boolean(meta.settings_writable), error: meta.categories_edit?.error ?? null },
+      connection: { desktopName: meta.desktop_name, transport: meta.transport, outdated: desktopHint(meta) !== '' },
+      about: { build: BUILD, updateState: this.updateState, updateReady: this.updateReady },
+    });
+  }
+
+  /** Modell einer Seite der Einstellungen, frisch beim Öffnen. `null` heißt: nichts öffnen, denn gesperrt läge die Seite
+   *  über der Sperre (auch nach dem Warten auf den Zustand der Benachrichtigungen geprüft). */
+  async settingsPageModel(id) {
+    if (this.locked) return null;
+    const meta = this.store.getMeta();
+    switch (id) {
+      case 'push': {
+        const push = await this.pushModelNow();
+        if (this.locked) return null;
+        return { push };
+      }
+      case 'controls':
+        return {
+          shift: { step: normalizeShiftStep(meta.shift_step_minutes), options: shiftOptions() },
+          notes: meta.slot_notes ? { display: normalizeNoteDisplay(meta.note_display), options: NOTE_DISPLAY_OPTIONS } : null,
+        };
+      case 'security':
+        return { lock: this.lockModelNow(), persistent: this.persistent };
+      case 'categories':
+        // Stand beim Öffnen: Speichern prüft, ob ein Abgleich ihn inzwischen geändert hat.
+        this.categoriesBaseline = categoriesSignature(meta);
+        return categoriesModel({
+          categories: meta.categories, defaults: meta.defaults, writable: meta.settings_writable, edit: meta.categories_edit,
+        });
+      case 'connection':
+        return {
+          // Dieselbe Eingabe wie die Statuskarte der Übersicht (`settingsOverviewNow`).
+          card: {
+            online: this.online, failed: Boolean(this.lastError), desktopName: meta.desktop_name, lastSyncAt: meta.server_time,
+            tokenUntil: localDateDe(meta.token_expires_at),
+          },
+          desktop: meta.desktop,
+          hint: desktopHint(meta),
+          address: connectionLabel(meta),
+          transport: meta.transport,
+          persistent: this.persistent,
+          window: { days: meta.window_days, max: meta.window_max, wish: meta.window_wish, ahead: meta.window_ahead },
+        };
+      case 'about':
+        return { build: BUILD, update: { state: this.updateState, detail: this.updateDetail, auto: Boolean(meta.auto_update) } };
+      case 'debug':
+        return {};
+      default:
+        return null;
+    }
   }
 
   /** Alle gespeicherten Tage in der Form von `Store.getDay` (Vorschläge der Notiz). */

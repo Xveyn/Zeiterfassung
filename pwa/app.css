@@ -162,12 +162,16 @@ label.check[hidden] { display: none; }
 .tabs button { flex: 1; min-width: 0; padding-left: 4px; padding-right: 4px; }
 .tabs button[aria-selected="true"] { background: var(--accent); color: #fff; font-weight: 600; }
 
-/* Einstellungen (Reiter wie im Tages-Editor: .tabs) */
-/* Vier Reiter müssen bei 280 px in den Dialog passen (#363): kleinere Schrift als im Tages-Editor, und die Breite
-   richtet sich nach dem Text (`flex: 1 1 auto`) statt gleicher Boxen, sonst ist „Verbindung“ breiter als seine Box. */
-.settings-dialog .tabs { gap: 4px; }
-.settings-dialog .tabs button { font-size: .85rem; flex: 1 1 auto; }
-.settings-dialog, .category-edit-dialog { max-height: 90vh; overflow-y: auto; }
+/* Einstellungen (#577): Übersicht und jede Seite sind ein eigener Dialog mit Kopfzeile, scrollendem Körper und fester Höhe.
+   Breit sind beide gleich groß, so deckt eine Seite die Übersicht genau ab (der Fuß „Schließen“ der Übersicht hängt deshalb
+   nicht am Innenabstand des Dialogs). */
+.settings-dialog { padding: 0; overflow: hidden; height: min(640px, 90vh); }
+.settings-dialog[open] { display: flex; flex-direction: column; }
+.settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--gutter); }
+.settings-dialog > .buttons { position: static; margin: 0; padding: 8px var(--gutter) var(--gutter); }
+.settings-page::backdrop { background: transparent; }
+.settings-body > :first-child, .settings-body > :first-child > h3:first-child { margin-top: 0; }
+.category-edit-dialog { max-height: 90vh; overflow-y: auto; }
 .settings-dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 12px; }
 .settings-dialog dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 /* Schmale Handys: Beschriftung über dem Wert, sonst bricht der Wert Zeichen für Zeichen um. */
@@ -175,10 +179,8 @@ label.check[hidden] { display: none; }
   .settings-dialog dl { grid-template-columns: 1fr; gap: 0; }
   .settings-dialog dt { margin-top: 8px; font-size: .85rem; }
 }
-/* Sehr schmal: die vier Reiter behalten ihren vollen Text, und Abbrechen/Speichern bleiben in einer Zeile. */
+/* Sehr schmal: Abbrechen/Speichern bleiben in einer Zeile. */
 @media (max-width: 340px) {
-  .settings-dialog .tabs { gap: 2px; }
-  .settings-dialog .tabs button { font-size: .7rem; padding-left: 2px; padding-right: 2px; }
   dialog .buttons button { padding: 0 12px; }
   /* Volle Breite (der Browser-Standard deckelt <dialog> schmaler) und weniger Rand im Slot: die Zeitfelder behalten ~98 px. */
   dialog { max-width: calc(100vw - 24px); }
@@ -256,9 +258,11 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 .dirty button { min-height: 36px; }
 main .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 
-/* Einstellungen › Verbindung (#461): Zustandskarte, Schalter, eingeklappte Technik. */
+/* Einstellungen (#461): Zustandskarte, Schalter, eingeklappte Technik. In der Übersicht ist die Karte ein Knopf. */
 .status-card { background: var(--cell); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
-.status-card .name { font-weight: 600; margin: 4px 0; overflow-wrap: anywhere; }
+button.status-card { display: flex; flex-direction: column; align-items: flex-start; width: 100%; text-align: left; }
+.status-card .name { display: block; font-weight: 600; margin: 4px 0; overflow-wrap: anywhere; }
+.status-card .detail { display: block; overflow-wrap: anywhere; }
 .pill { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: .8rem; }
 .pill.ok { background: #14351f; color: var(--ok); }
 .pill.warn { background: #3a2f10; color: var(--warn); }
@@ -268,32 +272,53 @@ input.switch-input::after { content: ""; position: absolute; top: 3px; left: 3px
 input.switch-input:checked { background: var(--ok); }
 input.switch-input:checked::after { left: 23px; }
 input.switch-input:disabled { opacity: .5; cursor: default; }
-details.tech { background: var(--cell); border-radius: 8px; padding: 0 12px; margin-bottom: 12px; }
+details.tech { background: var(--cell); border-radius: 8px; padding: 0 12px; margin: 12px 0; }
 details.tech summary { min-height: var(--tap); display: flex; align-items: center; cursor: pointer; }
 details.tech dl { margin-top: 0; }
 .push p.push-state { margin: 4px 0 8px; font-size: .9rem; }
 
-/* Einstellungen auf dem Handy (#461): der Dialog füllt den Schirm, oben ‹ und Titel, der Inhalt scrollt. Auf breiten
-   Bildschirmen bleibt es ein Dialog; die Kopfzeile zeigt dort nur den Titel. */
-.settings-head { display: flex; align-items: center; gap: 4px; }
-.settings-head h2 { flex: 1; }
+/* Kopfzeile der Einstellungen: ‹ und Titel. Auf Seiten steht ‹ immer (ein Tablet hat kein Escape), in der Übersicht nur
+   schmal; breit schließt sie „Schließen“ unten. */
+.settings-head { display: flex; align-items: center; gap: 4px; flex: none; min-height: 60px; padding: 8px 8px 8px var(--gutter); border-bottom: 1px solid #2a3a5a; background: #101a30; }
+.settings-head h2 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .settings-head .back { display: none; min-width: var(--tap); padding: 0; font-size: 1.3rem; }
+.settings-page .settings-head { padding-left: 8px; }
+.settings-page .settings-head .back { display: block; }
+/* Einstellungen auf dem Handy (#461): Übersicht und Seiten füllen den Schirm. */
 @media (max-width: 600px) {
-  .settings-dialog { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; padding: 0; overflow: hidden; }
-  .settings-dialog[open] { display: flex; flex-direction: column; }
-  .settings-head { flex: none; padding: 8px; border-bottom: 1px solid #2a3a5a; background: #101a30; }
-  .settings-head h2 { margin: 0; }
+  .settings-dialog { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
+  .settings-head { padding-left: 8px; }
   .settings-head .back { display: block; }
-  .settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--gutter); }
   .settings-dialog > .buttons { display: none; }
 }
+
+/* Übersicht der Einstellungen (#577): Gruppen, Zeilen mit Symbol-Kachel, Titel, Zustand und ›. Ein Punkt an der Kachel und
+   die Farbe der Zustandszeile zeigen, wo etwas zu tun ist (gelb) oder eine neue Version wartet (blau); Rot nie. */
+.group-label { margin: 20px 0 8px; font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.settings-list { list-style: none; margin: 0; padding: 0; }
+.settings-list li + li { margin-top: 6px; }
+.settings-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--tap); padding: 8px 12px; background: var(--cell); text-align: left; }
+.settings-row .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* Ein Titel, der bei 280 px nicht passt, wird lieber getrennt als mitten im Wort umbrochen (wo der Browser trennen kann). */
+.settings-row .title { min-width: 0; font-weight: 600; -webkit-hyphens: auto; hyphens: auto; overflow-wrap: anywhere; }
+.settings-row > .title { flex: 1; }
+.settings-row .status { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.settings-row .status.warn { color: var(--warn); }
+.settings-row .status.info { color: var(--info); }
+.settings-row .chev { flex: none; color: var(--muted); font-size: 1.3rem; line-height: 1; }
+.tile { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: var(--weekend); color: var(--icon); }
+.tile .symbol { width: 17px; height: 17px; }
+.tile.warn::after, .tile.info::after { content: ""; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--cell); }
+.tile.warn::after { background: var(--warn); }
+.tile.info::after { background: var(--info); }
+.problems { margin: 16px 0 12px; }
 
 /* Die Sperre (#490) deckt den ganzen Bildschirm. `display` gilt nur im offenen Zustand: sonst überstimmte es das Verborgene
    des geschlossenen Dialogs. */
 .lock-dialog { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
 .lock-dialog[open] { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .lock-dialog > .buttons { position: static; justify-content: center; margin: 12px 0 0; padding: 0; background: none; }
-.lock, .shift, .notes-setting { margin-top: 16px; }
+.lock, .shift, .notes-setting, .storage { margin-top: 16px; }
 .lock select { display: block; margin: 4px 0 8px; }
 /* `display: flex` (`dialog .buttons`) überstimmt das `hidden` der Knopfgruppen. */
 .lock .buttons[hidden] { display: none; }

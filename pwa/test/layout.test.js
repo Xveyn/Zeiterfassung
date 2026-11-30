@@ -36,10 +36,6 @@ test('the settings list stacks label above value on narrow screens', () => {
   assert.ok(Number(media[1]) >= 400, 'die Grenze liegt unter den gängigen Handybreiten');
 });
 
-test('the settings tabs shrink their text on very narrow screens instead of being cut off', () => {
-  assert.match(css, /@media \(max-width: \d+px\)\s*\{[^@]*?\.settings-dialog \.tabs button\s*\{[^}]*font-size/);
-});
-
 test('hints break long unbroken text such as an address instead of running out of the card', () => {
   assert.match(rule('.hint'), /overflow-wrap:\s*anywhere/);
 });
@@ -108,11 +104,12 @@ test('the privacy notice is linked from the pairing screen and the connection ta
   assert.match(views, /import \{ PRIVACY_URL \} from '\.\/relay-client\.js'/);
   assert.match(views, /href: PRIVACY_URL, target: '_blank', rel: 'noopener noreferrer'/);
   assert.match(readFileSync(new URL('../relay-client.js', import.meta.url), 'utf8'), /export const PRIVACY_URL = '\.\/datenschutz\.html';/);
-  // Beide Stellen rufen den Helfer: der Koppel-Bildschirm und der Reiter Verbindung.
+  // Alle Stellen rufen den Helfer: der Koppel-Bildschirm und die Seiten der Einstellungen.
   const pair = /export function pairView[\s\S]*?\n\}\r?\n/.exec(views)[0];
-  const connection = /function connectionPanel[\s\S]*?\n\}\r?\n/.exec(views)[0];
   assert.match(pair, /privacyLink\(\)/);
-  assert.match(connection, /privacyLink\(\)/);
+  for (const name of ['pushPage', 'connectionPage', 'aboutPage']) {
+    assert.match(new RegExp(`function ${name}[\\s\\S]*?\\n\\}\\r?\\n`).exec(views)[0], /privacyLink\(\)/, name);
+  }
 });
 
 test('links in the web app use the accent colour, not the browser default', () => {
@@ -157,14 +154,6 @@ test('the push switch is a real checkbox with role switch, fixed size, and does 
   assert.match(views, /h\('label', \{ class: 'switch', for: 'push-toggle' \}/);   // das Label macht die ganze Zeile antippbar
 });
 
-test('technical details are folded away; the state card and the storage notice come first', () => {
-  const panel = /function connectionPanel[\s\S]*?\n\}\r?\n/.exec(views)[0];
-  assert.ok(panel.indexOf("class: 'status-card'") < panel.indexOf('notice,'));
-  assert.ok(panel.indexOf('notice,') < panel.indexOf('pushSection(push, handlers)'));
-  assert.ok(panel.indexOf("h('details', { class: 'tech' }") > panel.indexOf('pushSection(push, handlers)'));
-  assert.match(panel, /h\('summary', \{\}, 'Technische Details'\)/);
-});
-
 test('the storage notice never hands null to the native replaceChildren (it would print “null”)', () => {
   assert.match(views, /replaceChildren\(\.\.\.\[h\('div', \{\}, model\.text\)[^\]]*\]\.filter\(Boolean\)\)/);
 });
@@ -173,10 +162,12 @@ test('on phones the settings dialog fills the screen with a header and a scrolli
   const media = /@media \(max-width: 600px\) \{([\s\S]*?)\n\}/.exec(css.slice(css.indexOf('Einstellungen auf dem Handy')));
   assert.ok(media, 'Media-Query für schmale Bildschirme fehlt');
   assert.match(media[1], /\.settings-dialog \{[^}]*width: 100vw[^}]*height: 100dvh/);
-  assert.match(media[1], /\.settings-dialog\[open\] \{ display: flex/);       // nur offen: `display` überstimmt sonst das Verborgene des geschlossenen Dialogs
-  assert.match(media[1], /\.settings-body \{[^}]*overflow-y: auto/);
   assert.match(media[1], /\.settings-dialog > \.buttons \{ display: none; \}/);
-  assert.match(css, /\.settings-head \.back \{ display: none;/);               // breit: kein ‹
+  // Kopfzeile, scrollender Körper und Flex gelten auf allen Breiten (Übersicht und Seiten sind breit gleich groß).
+  assert.match(css, /\.settings-dialog\[open\] \{ display: flex/);            // nur offen: `display` überstimmt sonst das Verborgene des geschlossenen Dialogs
+  assert.doesNotMatch(media[1], /\.settings-dialog\[open\]/);
+  assert.match(rule('.settings-body'), /overflow-y: auto/);
+  assert.match(css, /\.settings-head \.back \{ display: none;/);               // breit: kein ‹ in der Übersicht
   assert.match(views, /h\('div', \{ class: 'settings-head' \}/);
   assert.match(views, /'aria-label': 'Zurück', 'data-focus': 'settings-back'/);
 });
@@ -221,13 +212,75 @@ test('the lock dialog covers the whole screen on every width', () => {
   assert.match(rule('.lock-dialog[open]'), /display:\s*flex/);       // nur offen: `display` überstimmt sonst das Verborgene des geschlossenen Dialogs
 });
 
-test('the settings dialog still asks before it closes with unsaved categories, also for the back gesture (cancel event)', () => {
-  const settings = /export function settingsDialog[\s\S]*?\n\}\r?\n/.exec(views)[0];
-  assert.match(settings, /dialog\.addEventListener\('cancel', \(event\) => \{\s*\n\s*if \(!cats\.dirty\(\)\) return;\s*\n\s*event\.preventDefault\(\);\s*\n\s*closeThen\(\);/);
+// --- Einstellungen: Übersicht und Seiten (#577) ---------------------------------------------------------
+
+const settingsSource = () => /export function settingsDialog[\s\S]*?\n\}\r?\n/.exec(views)[0];
+const fn = (name) => new RegExp(`function ${name}[\\s\\S]*?\\n\\}\\r?\\n`).exec(views)?.[0] ?? assert.fail(`${name} fehlt`);
+
+test('the connection page starts with the state card; technical details are folded away; unpairing comes last', () => {
+  const page = fn('connectionPage');
+  const card = page.indexOf('settingsCard(model.card)');
+  assert.ok(card >= 0, 'Statuskarte fehlt');
+  assert.ok(card < page.indexOf("h('details', { class: 'tech' }"));
+  assert.ok(page.indexOf("h('details', { class: 'tech' }") < page.indexOf('unpairSection('));
+  assert.match(page, /h\('summary', \{\}, 'Technische Details'\)/);
 });
 
-test('the settings dialog starts with focus on the active tab, not on the back button in the header', () => {
-  assert.match(views, /tabs\[initial\]\.autofocus = true;/);
+test('every settings page opens through openDialog, starts on its own heading and has a back button on every width', () => {
+  const page = fn('settingsPage');
+  assert.match(page, /openDialog\(page\)/);
+  assert.match(page, /id: `settings-page-title-\$\{id\}`/);
+  assert.match(page, /tabindex: -1/);
+  assert.match(css, /\.settings-page \.settings-head \.back \{ display: block; \}/);
+  assert.match(css, /\.settings-page::backdrop \{ background: transparent; \}/);
+});
+
+test('a page with something unsaved asks before it goes back (categories, half-enabled lock)', () => {
+  assert.match(fn('settingsPage'), /addEventListener\('cancel', \(event\) => \{\s*\n\s*if \(!guard\?\.dirty\(\)\) return;\s*\n\s*event\.preventDefault\(\);/);
+  assert.match(views, /guard: \{ dirty, ask: \{ title: 'Änderungen verwerfen\?'/);
+  assert.match(views, /guard: \{ dirty: lockPart\.pending, ask: \{ title: 'Sperre nicht eingeschaltet'/);
+});
+
+test('a second tap while a page loads opens nothing, and a failed load leaves the rows usable (Review Focus 2)', () => {
+  const source = settingsSource();
+  assert.match(source, /if \(opening\) return;/);
+  assert.match(source, /finally \{ opening = false; \}/);
+});
+
+test('nothing opens over the lock or next to closed settings (Review Focus 4)', () => {
+  assert.match(settingsSource(), /if \(!model \|\| !dialog\.open\) return;/);
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  const open = /async openSettings\(\) \{[\s\S]*?\n  \}\n/.exec(app)[0];
+  assert.ok(open.indexOf('await this.settingsOverviewNow()') < open.indexOf('if (this.locked) return;'));
+  assert.match(/async settingsPageModel\(id\) \{[\s\S]*?\n  \}\n/.exec(app)[0], /if \(this\.locked\) return null;/);
+});
+
+test('rebuilding after a page closed checks the dialog after the wait and keeps only the newest result', () => {
+  assert.match(settingsSource(), /if \(!dialog\.open \|\| mine !== latest\) return;/);
+});
+
+test('the overview follows the push state while open and stops when closed', () => {
+  const source = settingsSource();
+  assert.match(source, /handlers\.watchPush\?\.\(/);
+  assert.match(source, /dialog\.addEventListener\('close', \(\) => \{[^}]*stop/);
+});
+
+test('closeAll closes the pages from the top down before the overview', () => {
+  assert.match(settingsSource(), /for \(const page of \[\.\.\.pages\]\.reverse\(\)\) page\.close\(\);\s*\n\s*dialog\.close\(\);/);
+});
+
+test('the overview rows carry symbol, status and the attention class; long values wrap (Review Focus 5)', () => {
+  assert.match(settingsSource(), /symbol\(row\.symbol\)/);
+  assert.match(settingsSource(), /'data-focus': `settings-row-\$\{row\.id\}`/);
+  assert.match(settingsSource(), /autofocus/);
+  assert.match(rule('.settings-row .status'), /overflow-wrap:\s*anywhere/);
+  assert.match(rule('.tile.warn::after'), /background:\s*var\(--warn\)/);
+  assert.match(rule('.tile.info::after'), /background:\s*var\(--info\)/);
+});
+
+test('the wide close button of the overview does not rely on the dialog padding', () => {
+  assert.match(rule('.settings-dialog > .buttons'), /position:\s*static/);
+  assert.match(rule('.category-edit-dialog'), /max-height:\s*90vh/);
 });
 
 // --- Übergänge (#461) ------------------------------------------------------------------------------------------
@@ -296,20 +349,6 @@ test('hover colours only apply where hovering exists; on touch a tap leaves :hov
   assert.ok(block, 'Block für Geräte mit Hover fehlt');
   assert.match(block[1], /button:hover \{ background: var\(--cell-hover\); \}/);
   assert.match(block[1], /button\.primary:hover \{ background: var\(--accent-hover\); \}/);
-});
-
-test('the four settings tabs are sized by their text, not in equal boxes (Verbindung is wider than Debug)', () => {
-  // Der Fehler: `.tabs button { flex: 1 }` macht alle Reiter gleich breit; bei vier Reitern auf 280 px ist die Box
-  // schmaler als „Verbindung“, der Text läuft in den Nachbarn.
-  assert.match(rule('.settings-dialog .tabs'), /gap:\s*[0-4]px/);
-  assert.match(rule('.settings-dialog .tabs button'), /flex:\s*1 1 auto/);
-});
-
-test('below 340 px the settings tabs get a smaller font and a tighter gap', () => {
-  const media = /@media \(max-width: 340px\) \{\n([\s\S]*?)\n\}/.exec(css);
-  assert.ok(media, 'keine Regel für sehr schmale Breiten');
-  assert.match(media[1], /\.settings-dialog \.tabs button\s*\{[^}]*font-size:\s*\.7rem/);
-  assert.match(media[1], /\.settings-dialog \.tabs\s*\{[^}]*gap:\s*[0-3]px/);
 });
 
 // --- Einrichtungs-Screen (#496) ---------------------------------------------------------------------

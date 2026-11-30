@@ -3,7 +3,8 @@
 // sich ohne Browser testen ließe — die steckt in `view-model.js`. Jede Funktion bekommt ihre
 // Handler als Parameter; nichts hier kennt den Store oder das Netz.
 import { DEFAULT_RETENTION_DAYS, RETENTION_CHOICES, formatEntry } from './debug-log.js';
-import { focusByKey, h } from './dom.js';
+import { focusByKey, focusState, h } from './dom.js';
+import { logFailure } from './diagnose.js';
 import { MAX_CATEGORY_LENGTH, TIME_STEP_MINUTES, formatMinutes, snapPause, snapTime } from './minutes.js';
 import { mayStartShift, shiftLabel, shiftWindow, stepsForDistance } from './shift-policy.js';
 import { updateStatusText } from './update-policy.js';
@@ -12,10 +13,12 @@ import { createDialogHistory } from './dialog-history.js';
 import { PRIVACY_URL } from './relay-client.js';
 import { RESERVATION_CALENDAR_NOTE } from './messages.js';
 import { MAX_NAME_LENGTH, blockSignature, moveRow, rowsToBlock, timesSummary, validateCategoryRows } from './categories.js';
+import { PAGE_TITLES, settingsCard } from './settings-overview.js';
+import { symbol } from './symbols.js';
 import {
-  QUICK_END_MINUTES, QUICK_PAUSES, SETTINGS_TABS, addToTime, categoryDisplay, categoryOptions, categoryRemovalText,
-  categoryRenameHint, connectionSummary, dayNetMinutes, editorTitle, hintKey, nextRow, noteListModel, pickCategory, pairFields, rowNetMinutes, rowProblems,
-  retentionLabel, settingsTabLabel, storageNotice, windowRow,
+  QUICK_END_MINUTES, QUICK_PAUSES, addToTime, categoryDisplay, categoryOptions, categoryRemovalText,
+  categoryRenameHint, dayNetMinutes, editorTitle, hintKey, nextRow, noteListModel, pickCategory, pairFields, rowNetMinutes, rowProblems,
+  retentionLabel, storageNotice, windowRow,
 } from './view-model.js';
 
 const button = (label, onclick, className = '', extra = {}) =>
@@ -748,72 +751,38 @@ export function conflictsDialog(conflicts, handlers) {
 
 // --- Einstellungen -----------------------------------------------------------------------------------
 
-/** Reiter „Verbindung“: Stand der Kopplung und des Desktops, Verlauf, Neu koppeln. */
-function connectionPanel({ desktopName, desktop, hint = '', address, transport = 'lan', persistent, tokenUntil, window: windowInfo, push, lock, shift, notes,
-  online = true, lastSyncAt = '' }, { closeThen, handlers }) {
-  const windowState = windowRow(windowInfo);
-  const resetWindow = button('Auf 90 Tage zurücksetzen', () => closeThen(() => handlers.resetWindow()), '', { 'data-focus': 'reset-window' });
-  resetWindow.hidden = !windowState.canReset;
-  const summary = connectionSummary({ online, desktopName, lastSyncAt, tokenUntil });
-  const notice = h('div', { class: 'hint warn', role: 'status', 'data-focus': 'storage-notice' });
-  const showNotice = (refused) => {
-    const model = storageNotice(persistent, { refused });
-    notice.hidden = !model;
-    if (!model) return;
-    const ask = model.action && button('Dauerhaft sichern', async () => {
-      ask.disabled = true;
-      persistent = await handlers.persist();
-      showNotice(!persistent);
-    }, 'link', { 'data-focus': 'persist' });
-    // Nativ `replaceChildren` macht aus `null` den Text „null“: nur echte Knoten übergeben.
-    notice.replaceChildren(...[h('div', {}, model.text), ask ? h('div', { class: 'actions' }, ask) : null].filter(Boolean));
-  };
-  showNotice(false);
-  return h('div', {},
-    h('section', { class: 'status-card' },
-      h('span', { class: `pill ${summary.kind}` }, `● ${summary.pill}`),
-      h('div', { class: 'name' }, summary.name),
-      h('div', { class: 'muted' }, summary.detail)),
-    notice,
-    hint && h('p', { class: 'hint warn', role: 'status' }, hint),
-    pushSection(push, handlers),
-    lock && lockSection(lock, handlers),
-    shift && shiftSection(shift, handlers),
-    notes && notesSection(notes, handlers),
-    h('p', { class: 'muted' }, 'Relay und Benachrichtigungen: ', privacyLink(), '.'),
-    h('details', { class: 'tech' },
-      h('summary', {}, 'Technische Details'),
-      h('dl', {},
-        h('dt', { class: 'muted' }, 'Desktop-Version'), h('dd', {}, desktop?.version || '—'),
-        h('dt', { class: 'muted' }, 'Plattform'), h('dd', {}, desktop?.platform || '—'),
-        h('dt', { class: 'muted' }, transport === 'relay' ? 'Verbindung' : 'Adresse'), h('dd', {}, address || '—'),
-        h('dt', { class: 'muted' }, 'Dauerhafter Speicher'), h('dd', {}, persistent === null ? 'unbekannt' : persistent ? 'ja' : 'nein'),
-        h('dt', { class: 'muted' }, 'Verlauf'), h('dd', {}, windowState.text, ' ', resetWindow))),
-    h('div', { class: 'buttons' },
-      button('QR neu scannen / Neu koppeln', () => closeThen(() => handlers.pair()), '', { 'data-focus': 'pair' })),
-    unpairSection({ closeThen, handlers }));
+/** Inhalt der Statuskarte (`settingsCard`): in der Übersicht ein Knopf, auf der Seite „Verbindung“ ein Abschnitt. Nur
+ *  `span`, weil ein Knopf keine Blockelemente enthalten darf; untereinander stehen sie per CSS. */
+function statusCardParts(card) {
+  return [
+    h('span', { class: `pill ${card.kind}` }, `● ${card.pill}`),
+    h('span', { class: 'name' }, card.name),
+    h('span', { class: 'muted detail' }, card.detail),
+  ];
 }
 
 /** Abschnitt „Trennen“ (#499): öffnet nur die Rückfrage, löscht nichts. Der Knopf ist kein Hauptknopf (rot umrandet,
  *  nicht gefüllt), damit er nicht neben „Neu koppeln“ zum Antippen einlädt. */
-function unpairSection({ closeThen, handlers }) {
+function unpairSection({ closeAll, handlers }) {
   return h('section', { class: 'unpair' },
     h('h3', {}, 'Trennen'),
     h('p', { class: 'muted' }, 'Meldet dieses Handy am Desktop ab und löscht alle Daten auf dem Handy.'),
-    button('Trennen und lokale Daten löschen', () => closeThen(() => handlers.unpair()), 'unpair-open', { 'data-focus': 'unpair-open' }));
+    button('Trennen und lokale Daten löschen', () => closeAll(() => handlers.unpair()), 'unpair-open', { 'data-focus': 'unpair-open' }));
 }
 
 /** So lange nach einem Umspringen im Hintergrund gilt ein Tipp auf den Schalter dem alten Stand. */
 const PUSH_SWITCH_SETTLE_MS = 800;
 
-/** Abschnitt „Benachrichtigungen“: ein Schalter mit Statuszeile. Der Schalter ruft `handlers.setPush(on)` (in der
- *  Klick-Geste: die Erlaubnis verlangt sie) und bekommt den neuen Zustand zurück; gesperrt oder nicht
- *  unterstützt ist er ausgegraut, und der Text sagt warum. */
+/** Inhalt der Seite „Benachrichtigungen“: ein Schalter mit Statuszeile, darunter der Hinweis, wenn der Desktop noch keine
+ *  Erinnerungen sendet. Der Schalter ruft `handlers.setPush(on)` (in der Klick-Geste: die Erlaubnis verlangt sie) und
+ *  bekommt den neuen Zustand zurück; gesperrt oder nicht unterstützt ist er ausgegraut, und der Text sagt warum. */
 function pushSection(model, handlers) {
   let current = model;
   let busy = false;                       // ein eigener Klick läuft: sein Ergebnis gewinnt
   let movedAt = -Infinity;                // wann der Schalter zuletzt im Hintergrund umsprang
   const text = h('p', { role: 'status', class: 'push-state muted' }, model.text);
+  const hint = h('p', { class: 'hint warn', role: 'status' }, model.hint);
+  hint.hidden = !model.hint;
   const test = button('Testbenachrichtigung senden', async () => {
     test.disabled = true;
     text.textContent = 'Sendet …';
@@ -826,6 +795,8 @@ function pushSection(model, handlers) {
     toggle.checked = next.on;
     toggle.disabled = !next.toggle;
     text.textContent = next.text;
+    hint.textContent = next.hint;
+    hint.hidden = !next.hint;
     test.hidden = !next.canTest;
   };
   const toggle = h('input', { id: 'push-toggle', type: 'checkbox', role: 'switch', class: 'switch-input', checked: model.on,
@@ -845,27 +816,27 @@ function pushSection(model, handlers) {
         busy = false;
       }
     } });
-  // Ändert sich der Zustand im Hintergrund (ein verlorenes Abo neu angelegt, ein Fehler des Relays), zieht der offene
-  // Reiter nach, aber nur bei einem anderen Zustand: das Ergebnis einer Testbenachrichtigung bleibt sonst stehen. Nach dem
+  // Ändert sich der Zustand im Hintergrund (ein verlorenes Abo neu angelegt, ein Fehler des Relays), zieht die offene
+  // Seite nach, aber nur bei einem anderen Zustand: das Ergebnis einer Testbenachrichtigung bleibt sonst stehen. Nach dem
   // Schließen ist der Abschnitt nicht mehr im Dokument und meldet sich beim nächsten Mal ab.
   const stop = handlers.watchPush?.((next) => {
     if (!toggle.isConnected) { stop?.(); return; }
     if (busy) return;
     if (next.on !== current.on || next.toggle !== current.toggle || next.text !== current.text
-      || next.canTest !== current.canTest) {
+      || next.hint !== current.hint || next.canTest !== current.canTest) {
       if (next.on !== current.on) movedAt = Date.now();
       apply(next);
     }
   });
   return h('section', { class: 'push' },
-    h('h3', {}, 'Benachrichtigungen'),
     h('label', { class: 'switch', for: 'push-toggle' }, h('span', {}, 'Erinnerungen auf diesem Handy'), toggle),
-    text, test);
+    text, hint, test);
 }
 
 /** Abschnitt „Sperre“ (#490): Schalter, Frist und der Hinweis, dass es eine Komfort-Sperre ist. Einschalten legt den Passkey an
  *  und verlangt danach eine Probe-Entsperrung mit frischer Nutzergeste, erst dann gilt die Sperre: Safari verlangt eine Geste
- *  je Abfrage, und eine Sperre, die sich nicht öffnen lässt, wäre eine Falle. Ausschalten verlangt ebenfalls die Entsperrung. */
+ *  je Abfrage, und eine Sperre, die sich nicht öffnen lässt, wäre eine Falle. Ausschalten verlangt ebenfalls die Entsperrung.
+ *  Liefert `{ element, pending }`; `pending()` heißt: Passkey angelegt, die Probe steht noch aus. */
 function lockSection(initial, handlers) {
   let model = initial;
   let pendingId = null;
@@ -932,11 +903,12 @@ function lockSection(initial, handlers) {
     delay.focus();
   });
   show(model);
-  return h('section', { class: 'lock' },
+  const element = h('section', { class: 'lock' },
     h('h3', {}, 'Sperre'),
     h('label', { class: 'switch', for: 'lock-toggle' }, h('span', {}, 'App mit Geräte-Entsperrung sperren'), toggle),
     h('label', { for: 'lock-delay' }, 'Sperren'), delay,
     note, status, message, pending);
+  return { element, pending: () => pendingId !== null };
 }
 
 /** Abschnitt „Zeiten verschieben“ (#500): Schrittweite des Wischs auf den Zeitfeldern des Tages-Editors, oder aus. */
@@ -1009,45 +981,9 @@ export function lockDialog(handlers) {
   return dialog;
 }
 
-/** Reiter „Updates“: Version der Handy-App, Suche, Neuladen, automatisches Einspielen. */
-function updatesPanel({ build, update }, { guard, handlers }) {
-  const updateStatus = h('dd', { role: 'status' }, updateStatusText(update.state, update.detail));
-  const apply = button('Jetzt neu laden', () => guard(() => handlers.applyUpdate()), 'primary', { 'data-focus': 'apply-update' });
-  apply.hidden = update.state !== 'available';
-  const check = button('Nach Updates suchen', async () => {
-    check.disabled = true;
-    updateStatus.textContent = updateStatusText('checking');
-    const { state, detail } = await handlers.checkUpdate();
-    updateStatus.textContent = updateStatusText(state, detail);
-    apply.hidden = state !== 'available';
-    check.disabled = false;
-  }, '', { 'data-focus': 'check-update' });
-  // Meldet die Suche einen Fehler wie „ServiceWorker cannot be started“, richtet das den Worker neu ein (#390).
-  const repair = button('Reparieren', async () => {
-    repair.disabled = true;
-    check.disabled = true;
-    updateStatus.textContent = 'Wird repariert …';
-    const result = await handlers.repairUpdates();
-    if (result.ok) return;                       // die Seite lädt neu
-    updateStatus.textContent = result.text;
-    repair.disabled = false;
-    check.disabled = false;
-  }, '', { 'data-focus': 'repair-sw' });
-  repair.hidden = update.state === 'unsupported';
-  const auto = h('input', { id: 'auto-update', type: 'checkbox', checked: update.auto,
-    onchange: () => handlers.setAutoUpdate(auto.checked) });
-  return h('div', {},
-    h('dl', {},
-      h('dt', { class: 'muted' }, 'Handy-App'), h('dd', {}, build),
-      h('dt', { class: 'muted' }, 'Updates'), updateStatus),
-    h('div', { class: 'buttons' }, check, apply, repair),
-    h('p', { class: 'muted' }, 'Meldet die Suche einen Fehler wie „ServiceWorker cannot be started“, hilft „Reparieren“: der Service Worker wird neu eingerichtet und die Seite lädt neu. Einträge und Kopplung bleiben erhalten. Braucht eine Internetverbindung.'),
-    h('label', { class: 'check', for: 'auto-update' }, auto, ' Updates automatisch einspielen'));
-}
-
-/** Reiter „Debug“: technischer Zustand, Protokoll (neueste zuerst), Haltezeit, Kopieren/Teilen/Löschen.
- *  Die Daten kommen erst beim Zeigen des Reiters über `handlers.loadDebug()` (jedes Zeigen liest neu: ein Fehler,
- *  der bei offenem Dialog entstand, soll dort stehen). Nach Löschen und Haltezeit-Wechsel liest
+/** Inhalt der Seite „Debug-Protokoll“: technischer Zustand, Protokoll (neueste zuerst), Haltezeit, Kopieren/Teilen/Löschen.
+ *  Die Daten kommen erst beim Öffnen der Seite über `load()` → `handlers.loadDebug()` (jedes Öffnen liest neu: ein Fehler,
+ *  der bei offenen Einstellungen entstand, soll dort stehen). Nach Löschen und Haltezeit-Wechsel liest
  *  `handlers.refreshDebug()` die Liste neu. Liefert `{ element, load }`. */
 function debugPanel({ handlers }) {
   const info = h('dl', {});
@@ -1148,9 +1084,9 @@ const signatureOf = (rows) => {
 };
 const emptyCategoryRow = () => ({ name: '', mode: 'general', start: '', end: '', pause: '', raw: null });
 
-/** Reiter „Kategorien“. Hält die Zeilen als eigenen Zustand (eine Kopie des Modells): jede Änderung
+/** Inhalt der Seite „Kategorien“. Hält die Zeilen als eigenen Zustand (eine Kopie des Modells): jede Änderung
  *  bleibt hier, bis „Speichern“ sie an `handlers.saveCategories(rows)` gibt (liefert `null` oder eine
- *  Meldung). `dirty()` sagt dem Dialog, ob beim Schließen nachgefragt werden muss. */
+ *  Meldung). `dirty()` sagt der Seite, ob beim Zurückgehen nachgefragt werden muss. */
 function categoriesPanel(model, handlers) {
   let rows = model.rows.map(({ summary, ...row }) => ({ ...row, raw: row.raw && structuredClone(row.raw) }));
   let saved = signatureOf(rows);
@@ -1232,59 +1168,270 @@ function categoriesPanel(model, handlers) {
   return { element, dirty };
 }
 
-/** Einstellungen mit vier Reitern (Verbindung / Kategorien / Updates / Debug). Die Bereiche werden nur
- *  verborgen, nicht neu gebaut: Eingaben überstehen den Reiterwechsel. Schließen mit ungespeicherten
- *  Kategorien fragt nach. */
-export function settingsDialog({ tab = 'connection', connection, updates, categories }, handlers) {
-  const dialog = h('dialog', { 'aria-labelledby': 'settings-title', class: 'settings-dialog' });
-  let cats = null;
-  const guard = (then) => {
-    if (!cats?.dirty()) { then(); return; }
-    confirmDialog({ title: 'Änderungen verwerfen?', text: 'Die Änderungen an den Kategorien sind noch nicht gespeichert.',
-      confirmLabel: 'Verwerfen' }, then);
+/** Eine Seite der Einstellungen: ein eigener Dialog über der Übersicht (über `openDialog`, also mit Verlaufseintrag), mit
+ *  Kopfzeile (‹ und Titel) und scrollendem Körper, ohne Fußknöpfe. ‹, Escape und Zurück-Geste lösen dasselbe abbrechbare
+ *  `cancel` aus; ist etwas ungespeichert (`guard.dirty()`), fragt die Seite erst nach (`guard.ask`). Der Anfangsfokus liegt
+ *  auf der Überschrift, nicht auf ‹: Vorlesen beginnt beim Titel, und ein Enter schließt die Seite nicht versehentlich.
+ *  Nach dem Schließen zieht die Übersicht nach und fokussiert `returnKey`. */
+function settingsPage({ id, title, content, guard = null }, { pages, refresh, returnKey }) {
+  const page = h('dialog', { 'aria-labelledby': `settings-page-title-${id}`, class: 'settings-dialog settings-page' });
+  const back = () => {
+    const cancel = new Event('cancel', { cancelable: true });
+    page.dispatchEvent(cancel);
+    if (!cancel.defaultPrevented) page.close();
   };
-  const closeThen = (then = () => {}) => guard(() => { dialog.close(); then(); });
-  cats = categoriesPanel(categories, handlers);
-  const debug = debugPanel({ handlers });
-  const panels = {
-    connection: connectionPanel(connection, { closeThen, handlers }),
-    categories: cats.element,
-    updates: updatesPanel(updates, { guard, handlers }),
-    debug: debug.element,
-  };
-  const tabs = Object.fromEntries(SETTINGS_TABS.map((key) => [key,
-    h('button', { type: 'button', role: 'tab', id: `settings-tab-${key}`, 'aria-controls': `settings-panel-${key}`,
-      'data-focus': `settings-tab-${key}`, onclick: () => show(key) }, settingsTabLabel(key))]));
-  for (const key of SETTINGS_TABS) {
-    panels[key].setAttribute('role', 'tabpanel');
-    panels[key].id = `settings-panel-${key}`;
-    panels[key].setAttribute('aria-labelledby', `settings-tab-${key}`);
-  }
-  const show = (key) => {
-    for (const other of SETTINGS_TABS) {
-      panels[other].hidden = other !== key;
-      tabs[other].setAttribute('aria-selected', String(other === key));
-    }
-    if (key === 'debug') void debug.load();      // jedes Zeigen liest neu
-  };
-  // Escape schließt einen Dialog von sich aus; mit ungespeicherten Kategorien erst nachfragen.
-  dialog.addEventListener('cancel', (event) => {
-    if (!cats.dirty()) return;
+  page.addEventListener('cancel', (event) => {
+    if (!guard?.dirty()) return;
     event.preventDefault();
-    closeThen();
+    confirmDialog(guard.ask, () => page.close());
   });
-  // Kopfzeile mit ‹ (auf schmalen Bildschirmen füllt der Dialog den Schirm, dort ersetzt sie „Schließen“ unten); der Inhalt scrollt.
+  page.addEventListener('close', () => {
+    const index = pages.indexOf(page);
+    if (index !== -1) pages.splice(index, 1);
+    void refresh(returnKey);
+  });
+  page.append(
+    h('div', { class: 'settings-head' },
+      button('‹', back, 'back', { 'aria-label': 'Zurück', 'data-focus': 'page-back' }),
+      h('h2', { id: `settings-page-title-${id}`, tabindex: -1, autofocus: true }, title)),
+    h('div', { class: 'settings-body' }, content));
+  pages.push(page);
+  return openDialog(page);
+}
+
+/** Seite „Benachrichtigungen“: Schalter, Zustand, Hinweis und Test; darunter, was dabei über den Relay läuft. */
+function pushPage({ push }, ctx) {
+  settingsPage({ id: 'push', title: PAGE_TITLES.push, content: [
+    pushSection(push, ctx.handlers),
+    h('p', { class: 'muted' }, 'Erinnerungen laufen über den Relay, auch wenn der Desktop aus ist. Was er verarbeitet: ', privacyLink(), '.'),
+  ] }, ctx);
+}
+
+/** Seite „Bedienung“: wo die Wochenliste Notizen zeigt (nur mit `slot_notes`) und die Schrittweite des Wischens. */
+function controlsPage({ shift, notes }, ctx) {
+  settingsPage({ id: 'controls', title: PAGE_TITLES.controls, content: [
+    notes && notesSection(notes, ctx.handlers),
+    shiftSection(shift, ctx.handlers),
+  ] }, ctx);
+}
+
+/** Seite „Sicherheit & Speicher“: die Sperre und ob der Browser die Daten dauerhaft sichert. Wer mit angelegtem, aber noch
+ *  nicht bestätigtem Passkey zurückgeht, wird gefragt: ohne die Probe bleibt die Sperre aus. */
+function securityPage({ lock, persistent: initial }, ctx) {
+  const { handlers } = ctx;
+  const lockPart = lockSection(lock, handlers);
+  let persistent = initial;
+  const stored = h('dd', {});
+  const notice = h('div', { class: 'hint warn', role: 'status', 'data-focus': 'storage-notice' });
+  const showNotice = (refused) => {
+    stored.textContent = persistent === true ? 'ja' : persistent === false ? 'nein' : 'unbekannt';
+    const model = storageNotice(persistent, { refused });
+    notice.hidden = !model;
+    if (!model) return;
+    const ask = model.action && button('Dauerhaft sichern', async () => {
+      ask.disabled = true;
+      persistent = await handlers.persist();
+      showNotice(!persistent);
+    }, 'link', { 'data-focus': 'persist' });
+    // Nativ `replaceChildren` macht aus `null` den Text „null“: nur echte Knoten übergeben.
+    notice.replaceChildren(...[h('div', {}, model.text), ask ? h('div', { class: 'actions' }, ask) : null].filter(Boolean));
+  };
+  showNotice(false);
+  settingsPage({
+    id: 'security', title: PAGE_TITLES.security,
+    content: [
+      lockPart.element,
+      h('section', { class: 'storage' },
+        h('h3', {}, 'Speicher'),
+        h('dl', {}, h('dt', { class: 'muted' }, 'Dauerhafter Speicher'), stored),
+        notice),
+    ],
+    guard: { dirty: lockPart.pending, ask: { title: 'Sperre nicht eingeschaltet',
+      text: 'Der Passkey ist angelegt, die Entsperrung aber noch nicht bestätigt. Ohne Bestätigung bleibt die Sperre aus.',
+      confirmLabel: 'Trotzdem zurück' } },
+  }, ctx);
+}
+
+/** Seite „Kategorien“: Zurückgehen mit ungespeicherten Änderungen fragt nach. */
+function categoriesPage(model, ctx) {
+  const { element, dirty } = categoriesPanel(model, ctx.handlers);
+  settingsPage({
+    id: 'categories', title: PAGE_TITLES.categories, content: element,
+    guard: { dirty, ask: { title: 'Änderungen verwerfen?', text: 'Die Änderungen an den Kategorien sind noch nicht gespeichert.',
+      confirmLabel: 'Verwerfen' } },
+  }, ctx);
+}
+
+/** Seite „Verbindung“: Zustand der Kopplung und des Desktops, Neu koppeln, eingeklappt die Technik, unten „Trennen“. Neu
+ *  koppeln, Trennen und „Auf 90 Tage zurücksetzen“ verlassen die Einstellungen (`closeAll`). */
+function connectionPage(model, ctx) {
+  const { handlers, closeAll } = ctx;
+  const card = settingsCard(model.card);
+  const { desktop, transport, address, persistent } = model;
+  const windowState = windowRow(model.window);
+  const resetWindow = button('Auf 90 Tage zurücksetzen', () => closeAll(() => handlers.resetWindow()), '', { 'data-focus': 'reset-window' });
+  resetWindow.hidden = !windowState.canReset;
+  settingsPage({ id: 'connection', title: PAGE_TITLES.connection, content: [
+    h('section', { class: 'status-card' }, statusCardParts(card)),
+    model.hint ? h('p', { class: 'hint warn', role: 'status' }, model.hint) : null,
+    transport === 'relay' && h('p', { class: 'muted' }, 'Der Abgleich läuft verschlüsselt über den Relay. Was er verarbeitet: ', privacyLink(), '.'),
+    h('div', { class: 'buttons' },
+      button('QR neu scannen / Neu koppeln', () => closeAll(() => handlers.pair()), '', { 'data-focus': 'pair' })),
+    h('details', { class: 'tech' },
+      h('summary', {}, 'Technische Details'),
+      h('dl', {},
+        h('dt', { class: 'muted' }, 'Desktop-Version'), h('dd', {}, desktop?.version || '—'),
+        h('dt', { class: 'muted' }, 'Plattform'), h('dd', {}, desktop?.platform || '—'),
+        h('dt', { class: 'muted' }, transport === 'relay' ? 'Verbindung' : 'Adresse'), h('dd', {}, address || '—'),
+        h('dt', { class: 'muted' }, 'Dauerhafter Speicher'), h('dd', {}, persistent === null ? 'unbekannt' : persistent ? 'ja' : 'nein'),
+        h('dt', { class: 'muted' }, 'Verlauf'), h('dd', {}, windowState.text, ' ', resetWindow))),
+    unpairSection({ closeAll, handlers }),
+  ] }, ctx);
+}
+
+/** Seite „Über die App“: Version, Updates, „Probleme“ (Reparieren, Debug-Protokoll) und der Datenschutz-Link. „Jetzt neu
+ *  laden“ schließt vorher alle Einstellungen; „Reparieren“ nicht: gelingt es, lädt die App selbst neu, scheitert es, muss
+ *  der Text hier stehen. */
+function aboutPage({ build, update }, ctx) {
+  const { handlers, closeAll, open } = ctx;
+  const updateStatus = h('dd', { role: 'status' }, updateStatusText(update.state, update.detail));
+  const apply = button('Jetzt neu laden', () => closeAll(() => handlers.applyUpdate()), 'primary', { 'data-focus': 'apply-update' });
+  const ready = h('p', { class: 'hint info', role: 'status' }, h('span', {}, 'Neue Version verfügbar.'), h('span', { class: 'actions' }, apply));
+  ready.hidden = update.state !== 'available';
+  const check = button('Nach Updates suchen', async () => {
+    check.disabled = true;
+    updateStatus.textContent = updateStatusText('checking');
+    const { state, detail } = await handlers.checkUpdate();
+    updateStatus.textContent = updateStatusText(state, detail);
+    ready.hidden = state !== 'available';
+    check.disabled = false;
+  }, '', { 'data-focus': 'check-update' });
+  // Meldet die Suche einen Fehler wie „ServiceWorker cannot be started“, richtet das den Worker neu ein (#390).
+  const repair = button('Reparieren', async () => {
+    repair.disabled = true;
+    check.disabled = true;
+    updateStatus.textContent = 'Wird repariert …';
+    const result = await handlers.repairUpdates();
+    if (result.ok) return;                       // die Seite lädt neu
+    updateStatus.textContent = result.text;
+    repair.disabled = false;
+    check.disabled = false;
+  }, '', { 'data-focus': 'repair-sw' });
+  repair.hidden = update.state === 'unsupported';
+  const auto = h('input', { id: 'auto-update', type: 'checkbox', checked: update.auto,
+    onchange: () => handlers.setAutoUpdate(auto.checked) });
+  settingsPage({ id: 'about', title: PAGE_TITLES.about, content: [
+    ready,
+    h('dl', {},
+      h('dt', { class: 'muted' }, 'Handy-App'), h('dd', {}, build),
+      h('dt', { class: 'muted' }, 'Updates'), updateStatus),
+    h('div', { class: 'buttons' }, check),
+    h('label', { class: 'check', for: 'auto-update' }, auto, ' Updates automatisch einspielen'),
+    h('section', { class: 'problems' },
+      h('h3', {}, 'Probleme'),
+      h('div', { class: 'buttons' }, repair),
+      h('p', { class: 'muted' }, 'Meldet die Suche einen Fehler wie „ServiceWorker cannot be started“, hilft „Reparieren“: der Service Worker wird neu eingerichtet und die Seite lädt neu. Einträge und Kopplung bleiben erhalten. Braucht eine Internetverbindung.'),
+      button([h('span', { class: 'title' }, 'Debug-Protokoll'), h('span', { class: 'chev', 'aria-hidden': 'true' }, '›')],
+        () => void open('debug', 'about-debug'), 'settings-row', { 'data-focus': 'about-debug' })),
+    h('p', { class: 'muted' }, privacyLink()),
+  ] }, ctx);
+}
+
+/** Seite „Debug-Protokoll“ (dritte Ebene, aus „Über die App“): liest bei jedem Öffnen neu. */
+function debugPage(_model, ctx) {
+  const debug = debugPanel({ handlers: ctx.handlers });
+  settingsPage({ id: 'debug', title: PAGE_TITLES.debug, content: debug.element }, ctx);
+  void debug.load();
+}
+
+const PAGES = {
+  push: pushPage, controls: controlsPage, security: securityPage, categories: categoriesPage,
+  connection: connectionPage, about: aboutPage, debug: debugPage,
+};
+
+/** Was die Übersicht zeigt: ändert es sich nicht, bleibt sie stehen (Fokus, Vorlesen). */
+const overviewKey = (overview) =>
+  JSON.stringify([overview.card, overview.groups.map((group) => group.rows.map((row) => [row.status, row.attention]))]);
+
+/** Die Einstellungen als Übersicht (Modell aus `settingsOverview`): Statuskarte und Zeilen in Gruppen, jede Zeile öffnet ihre
+ *  Seite als eigenen Dialog darüber (`settingsPage`). `handlers.load(id)` liefert das Modell einer Seite frisch (`null`:
+ *  nichts öffnen, etwa gesperrt), `handlers.overview()` die Übersicht. Nachgezogen wird nach dem Schließen jeder Seite und
+ *  bei jeder Änderung der Benachrichtigungen (`watchPush`). */
+export function settingsDialog(overview, handlers) {
+  const dialog = h('dialog', { 'aria-labelledby': 'settings-title', class: 'settings-dialog' });
+  const body = h('div', { class: 'settings-body' });
+  const pages = [];                // offene Seiten über der Übersicht, die oberste zuletzt
+  let shown = overview;
+  let opening = false;             // eine Seite lädt: ein zweiter Tipp öffnet keine zweite
+  let latest = 0;                  // nur das neueste Nachziehen zeichnet
+  let focusLater = null;           // ein neueres Nachziehen übernimmt den Rückfokus eines verworfenen
+
+  const closeAll = (then = () => {}) => {
+    for (const page of [...pages].reverse()) page.close();
+    dialog.close();
+    then();
+  };
+  const refresh = async (focusKey = null) => {
+    const mine = ++latest;
+    if (focusKey) focusLater = focusKey;
+    let next;
+    try {
+      next = await handlers.overview();
+    } catch (error) {
+      logFailure('Einstellungen nachziehen', error);
+      if (mine === latest) focusLater = null;
+      return;
+    }
+    if (!dialog.open || mine !== latest) return;
+    if (overviewKey(next) !== overviewKey(shown)) {
+      const { activeKey, inRoot } = focusState(body);
+      shown = next;
+      body.replaceChildren(...build(next));
+      if (inRoot) focusByKey(body, activeKey);
+    }
+    // Liegt noch eine Seite darüber (Debug geschlossen, „Über die App“ offen), gehört ihr der Fokus.
+    if (focusLater && pages.length === 0) focusByKey(body, focusLater);
+    focusLater = null;
+  };
+  const open = async (id, returnKey) => {
+    if (opening) return;
+    opening = true;
+    try {
+      const model = await handlers.load(id);
+      if (!model || !dialog.open) return;
+      PAGES[id](model, { ...context, returnKey });
+    } catch (error) {
+      logFailure('Einstellungen öffnen', error);
+    } finally { opening = false; }
+  };
+  const context = { handlers, pages, refresh, open, closeAll };
+
+  const rowItem = (row, first) => {
+    const mark = row.attention ? ` ${row.attention}` : '';
+    return h('li', {}, button([
+      h('span', { class: `tile${mark}` }, symbol(row.symbol)),
+      h('span', { class: 'text' }, h('span', { class: 'title' }, row.title), h('span', { class: `status${mark}` }, row.status)),
+      h('span', { class: 'chev', 'aria-hidden': 'true' }, '›'),
+    ], () => void open(row.id, `settings-row-${row.id}`), 'settings-row', { 'data-focus': `settings-row-${row.id}`, autofocus: first }));
+  };
+  const build = (model) => [
+    button(statusCardParts(model.card), () => void open('connection', 'settings-card'), 'status-card', { 'data-focus': 'settings-card' }),
+    ...model.groups.flatMap((group, g) => [
+      h('h3', { class: 'group-label' }, group.label),
+      h('ul', { class: 'settings-list' }, group.rows.map((row, i) => rowItem(row, g === 0 && i === 0))),
+    ]),
+  ];
+  body.replaceChildren(...build(overview));
+
+  const stop = handlers.watchPush?.(() => void refresh());
+  dialog.addEventListener('close', () => { stop?.(); });
+  // Kopfzeile mit ‹ (auf schmalen Bildschirmen füllt die Übersicht den Schirm, dort ersetzt sie „Schließen“ unten).
   dialog.append(
     h('div', { class: 'settings-head' },
-      button('‹', () => closeThen(), 'back', { 'aria-label': 'Zurück', 'data-focus': 'settings-back' }),
+      button('‹', () => dialog.close(), 'back', { 'aria-label': 'Zurück', 'data-focus': 'settings-back' }),
       h('h2', { id: 'settings-title' }, 'Einstellungen')),
-    h('div', { class: 'settings-body' },
-      h('div', { class: 'tabs', role: 'tablist' }, SETTINGS_TABS.map((key) => tabs[key])),
-      ...SETTINGS_TABS.map((key) => panels[key])),
-    h('div', { class: 'buttons' }, button('Schließen', () => closeThen(), '', { 'data-focus': 'settings-close' })));
-  const initial = SETTINGS_TABS.includes(tab) ? tab : 'connection';
-  show(initial);
-  tabs[initial].autofocus = true;                 // Anfangsfokus auf den Reiter, nicht auf das ‹ in der Kopfzeile
+    body,
+    h('div', { class: 'buttons' }, button('Schließen', () => dialog.close(), '', { 'data-focus': 'settings-close' })));
   return openDialog(dialog);
 }
 

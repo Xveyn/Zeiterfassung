@@ -81,7 +81,20 @@ test('every planner run tells an open settings tab the current push state', () =
 test('the push state is pushed once more after the settings dialog is built', () => {
   // Das Modell entsteht vor einer Wartezeit von bis zu 1 s; erneuert der Planer darin, käme der Beobachter zu spät.
   const open = method('async openSettings');
-  assert.ok(open.indexOf('void this.notifyPushWatchers()') > open.indexOf('settingsDialog({'));
+  assert.ok(open.indexOf('void this.notifyPushWatchers()') > open.indexOf('settingsDialog('));
+});
+
+test('the settings get fresh models from the app: overview and every page on demand', () => {
+  const open = method('async openSettings');
+  assert.match(open, /overview: \(\) => this\.settingsOverviewNow\(\)/);
+  assert.match(open, /load: \(id\) => this\.settingsPageModel\(id\)/);
+  assert.match(method('async settingsOverviewNow'), /failed: Boolean\(this\.lastError\)/);
+  assert.match(method('async settingsOverviewNow'), /updateReady: this\.updateReady/);
+});
+
+test('saving categories compares against the state when the categories page opened', () => {
+  assert.match(method('async settingsPageModel'), /this\.categoriesBaseline = /);
+  assert.match(method('async openSettings'), /current !== this\.categoriesBaseline/);
 });
 
 test('a tap right after the switch moved in the background is not taken as the opposite wish', () => {
