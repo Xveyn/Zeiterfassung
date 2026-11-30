@@ -124,8 +124,12 @@ test('the box „Neue Version verfügbar“ follows the overview: it shows whene
 test('„Jetzt neu laden“ marks the update as requested, so the closing dialogs do not start it a second time', () => {
   // `closeAll` schließt die Einstellungen vor dem Neuladen; der `close`-Lauscher ruft `maybeApplyUpdate`, und der darf
   // mit eingeschaltetem Auto-Update kein zweites `reloadForUpdate` starten.
-  assert.match(method('async openSettings'), /applyUpdate: \(\) => \{ this\.applyRequested = true; return this\.reloadForUpdate\(\); \}/);
+  assert.match(method('async openSettings'), /applyUpdate: async \(\) => \{\s*this\.applyRequested = true;\s*try \{\s*await this\.reloadForUpdate\(\);/);
   assert.match(method('maybeApplyUpdate'), /requested: this\.applyRequested/);
+});
+
+test('a failing reload releases the update request and is logged', () => {
+  assert.match(method('async openSettings'), /catch \(error\) \{\s*this\.applyRequested = false;[^}]*logFailure\('Update einspielen', error\);/);
 });
 
 test('an update reload waits until the history steps of closed dialogs have arrived', () => {

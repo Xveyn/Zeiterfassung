@@ -1396,7 +1396,7 @@ export function settingsDialog(overview, handlers) {
       if (inRoot) focusByKey(body, activeKey);
     }
     // Liegt noch eine Seite darüber (Debug geschlossen, „Über die App“ offen), gehört ihr der Fokus.
-    if (focusLater && pages.length === 0) focusByKey(body, focusLater);
+    if (focusLater) focusByKey(pages.length === 0 ? body : pages.at(-1), focusLater);
     focusLater = null;
   };
   const open = async (id, returnKey) => {

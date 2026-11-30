@@ -583,3 +583,8 @@ test('the week shows sick hours as an own line under the worked time, only when 
   assert.ok(total > 0 && sick > total);
   assert.match(css, /\.total\.pending, \.total\.sick \{/);
 });
+
+test('after a page closes, focus goes to the page still above the overview, else to the overview', () => {
+  const settings = settingsSource();
+  assert.match(settings, /focusByKey\(pages\.length === 0 \? body : pages\.at\(-1\), focusLater\)/);
+});

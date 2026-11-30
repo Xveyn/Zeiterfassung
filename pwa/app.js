@@ -904,7 +904,15 @@ class App {
         return display;
       },
       // Als angefordert merken: das Schließen der Einstellungen ruft `maybeApplyUpdate`, das sonst ein zweites Mal einspielte.
-      applyUpdate: () => { this.applyRequested = true; return this.reloadForUpdate(); },
+      applyUpdate: async () => {
+        this.applyRequested = true;
+        try {
+          await this.reloadForUpdate();
+        } catch (error) {
+          this.applyRequested = false;   // sonst bliebe das Auto-Update bis zum nächsten Laden gesperrt
+          logFailure('Update einspielen', error);
+        }
+      },
       setAutoUpdate: async (on) => {
         await this.store.setMeta({ auto_update: on });
         this.maybeApplyUpdate();

@@ -86,3 +86,8 @@ test('foreign or missing data never throws and falls back to plain words', () =>
   assert.equal(row(o, 'connection').status, 'Desktop · im WLAN');
   assert.match(row(o, 'about').status, /nicht geprüft/);
 });
+
+test('a null sub-object counts as missing', () => {
+  const o = settingsOverview({ push: null, controls: null, security: null, categories: null, connection: null, about: null, card: null });
+  assert.equal(row(o, 'push').status, 'Aus');
+});

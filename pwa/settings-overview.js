@@ -85,7 +85,7 @@ export function settingsOverview(input = {}) {
   const groups = Object.entries(SETTINGS_GROUPS).map(([key, label]) => ({
     label,
     rows: SETTINGS_ROWS.filter((r) => r.group === key).map((r) => {
-      const { status, attention } = BUILDERS[r.id](input?.[r.id]);
+      const { status, attention } = BUILDERS[r.id](input?.[r.id] ?? {});
       return { id: r.id, title: r.title, symbol: r.symbol, status, attention };
     }),
   }));
