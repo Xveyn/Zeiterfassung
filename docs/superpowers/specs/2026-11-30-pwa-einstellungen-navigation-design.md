@@ -203,7 +203,7 @@ DOM-frei und in `test/view-model.test.js` getestet), das je Zeile `id`, `title`,
 | `pwa/messages.js` `TOO_LARGE_ANSWER`, `DESKTOP_SILENT`, Zeitüberschreitung („Einstellungen → Verbindung“ für Verlauf bzw. Neu koppeln) | bleiben richtig, beides steht weiter unter Verbindung |
 | Kommentare und Docstrings in `pwa/*.js`, die „Reiter …“ sagen | auf die Unterseite umstellen |
 | `pwa/CLAUDE.md`: „Einstellungen und Kategorien“, „Einstellungen › Verbindung (#461)“, „Zurück-Geste und Vollbild-Einstellungen“, Benachrichtigungen, Debug, Updates, „Entwickeln und prüfen“ (prüft „alle vier Reiter“) | neu beschreiben |
-| Screenshots: `handy-verbindung-v1.30.0.png` | ersetzen durch die Übersicht und eine Unterseite (`…---VERSION--.png`, Regeln in `docs/screenshots/README.md`) |
+| Screenshots: `handy-verbindung-v1.30.0.png`, `handy-kategorien-v1.30.0.png` (zeigen die Reiter) | ersetzen durch die Übersicht und die Seite „Kategorien“ (`…-v--VERSION--.png`, Regeln in `docs/screenshots/README.md`); die README-Tabelle behält vier Zellen |
 
 **Bekannte Lücke:** Der Desktop-Text in `phone_hint` kommt erst mit dem nächsten Desktop-Release beim Nutzer
 an, die PWA sofort nach dem Merge. Bis dahin verweist ein älterer Desktop auf „Einstellungen → Verbindung“;
