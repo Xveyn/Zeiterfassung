@@ -100,7 +100,7 @@ test('a day whose reservation is done shows no planned list', () => {
   assert.match(views, /day\.reservation\?\.slots\.length > 0/);
 });
 
-test('the privacy notice is linked from the pairing screen and the connection tab, opening safely in a new tab', () => {
+test('the privacy notice is linked from the pairing screen and the notifications, connection and about pages, opening safely in a new tab', () => {
   assert.match(views, /import \{ PRIVACY_URL \} from '\.\/relay-client\.js'/);
   assert.match(views, /href: PRIVACY_URL, target: '_blank', rel: 'noopener noreferrer'/);
   assert.match(readFileSync(new URL('../relay-client.js', import.meta.url), 'utf8'), /export const PRIVACY_URL = '\.\/datenschutz\.html';/);

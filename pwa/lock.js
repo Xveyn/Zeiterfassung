@@ -269,7 +269,7 @@ export const lockErrorText = (reason) => ERROR_TEXTS[reason] ?? ERROR_TEXTS.fail
 
 const NOTE = 'Sperrt die Oberfläche der App, bis du das Gerät entsperrst (Fingerabdruck, Gesicht oder Geräte-PIN, je nach Handy). Die gespeicherten Daten werden dadurch nicht verschlüsselt oder geschützt.';
 
-/** Was der Abschnitt „Sperre“ im Reiter „Verbindung“ zeigt. */
+/** Was der Abschnitt „Sperre“ auf der Seite „Sicherheit & Speicher“ zeigt. */
 export function lockModel({ meta, support, busy = false }) {
   const stored = meta ?? {};
   const available = support?.available === true;

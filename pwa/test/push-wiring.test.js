@@ -68,7 +68,7 @@ test('the debug report names the switch of the reminders', () => {
   assert.match(method('async collectDebugEnv'), /pushEnabled: /);
 });
 
-test('every planner run tells an open settings tab the current push state', () => {
+test('every planner run tells an open notifications page the current push state', () => {
   const send = method('async sendPushPlan');
   assert.match(send, /finally \{\s*void this\.notifyPushWatchers\(\);/);
   assert.match(method('async openSettings'), /watchPush: \(fn\) =>/);

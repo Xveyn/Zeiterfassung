@@ -853,6 +853,11 @@ def test_phone_hint_always_says_where_the_permission_is_given():
         assert "Handy-App" in tr.phone_hint(count)
 
 
+def test_phone_hint_points_to_the_notifications_page_of_the_web_app():
+    assert "(Einstellungen → Benachrichtigungen)" in tr.phone_hint(1)
+    assert "Verbindung" not in tr.phone_hint(1)
+
+
 # --- Testbenachrichtigung (#340) -----------------------------------------------------------------
 
 @pytest.mark.parametrize("kind", ["ok", "no_secret", "no_subscription", "gone", "too_soon", "rate_limited",

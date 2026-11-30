@@ -371,7 +371,7 @@ class App {
       // Erreicht heißt: der Desktop hat geantwortet, oder der Relay hat die Anfrage angenommen und nur der Desktop
       // schweigt (`desktop_silent`): dann läge die Abmeldung in der Box. Alles andere (Relay oder Desktop nicht
       // erreichbar, Fehler am Handy) lässt sie verloren gehen. Der Grund des Scheiterns bleibt unprotokolliert: der
-      // Abgleich läuft hier am normalen Weg (Reiter, Debug-Protokoll) vorbei, die Rückfrage braucht nur „erreicht oder nicht“.
+      // Abgleich läuft hier am normalen Weg (Seite „Verbindung“, Debug-Protokoll) vorbei, die Rückfrage braucht nur „erreicht oder nicht“.
       let reached = true;
       try {
         const result = await this.client.sync();

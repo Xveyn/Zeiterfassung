@@ -95,14 +95,14 @@ Was sich beim Aufnehmen ändert, ohne dass es im Bild stehen soll:
   Authenticator vor dem Laden (CDP `WebAuthn.addVirtualAuthenticator` mit `transport: 'internal'` und
   `hasUserVerification`) macht daraus „Sperre aus“ wie auf einem Handy mit Bildschirmsperre.
 - **Build-Kennung:** der Dev-Server stempelt `dev-<Hash>`; in der Zeile „Über die App“ der Übersicht vor der Aufnahme
-  durch die Kennung ersetzen, die Pages für den aufgenommenen Stand zeigte (`N/X.Y.Z (sha)`, `scripts/pwa_stamp.py`).
+  durch die Kennung ersetzen, die `scripts/pwa_stamp.py` für den aufgenommenen Stand bildet (`N/X.Y.Z (sha)`).
 - **Scrollleiste:** `html { scrollbar-gutter: stable }` hält in einem Desktop-Browser rechts 15 Pixel frei, die
   Kopfzeile der Einstellungen endet dann vor dem Bildrand. Ein Browser-Kontext mit `isMobile: true` (überlagernde
   Leisten wie am Handy) vermeidet das.
 - **Fokusrahmen:** ein Dialog setzt beim Öffnen den Fokus auf den ersten Knopf, im Bild steht dann ein gelber
   Rahmen. Per eingeschleustem CSS ausblenden (`:focus, :focus-visible { outline: none !important }`); `blur()` am
   fokussierten Knopf lässt den Screenshot in Playwright hängen.
-- **Desktop-Name:** der Dev-Server nennt den Desktop „Desktop (Dev)“; im Reiter „Verbindung“ vor der Aufnahme durch
+- **Desktop-Name:** der Dev-Server nennt den Desktop „Desktop (Dev)“; auf der Seite „Verbindung“ vor der Aufnahme durch
   „Arbeitsrechner“ ersetzen. Die LAN-Adresse steht nur unter „Technische Details“ (eingeklappt, also nicht im Bild);
   wer sie aufklappt, ersetzt sie durch eine Beispiel-Adresse.
 - **Service Worker:** Worker und Caches vor dem Koppeln abmelden/leeren, sonst zeigt der Browser eine ältere Fassung der Seite.

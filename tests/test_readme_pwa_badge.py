@@ -38,4 +38,4 @@ def test_readme_explains_the_label_where_the_badge_stands() -> None:
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     after = text[text.index("img.shields.io/badge/dynamic/json"):][:1500]
     assert "N/X.Y.Z" in after
-    assert "Einstellungen → Updates" in after
+    assert "Einstellungen → Über die App" in after

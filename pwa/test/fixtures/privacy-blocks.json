@@ -1165,7 +1165,7 @@
    "kind": "paragraph",
    "segments": [
     {
-     "text": "Die Web-App führt ein kleines Protokoll für die Fehlersuche (Einstellungen › Debug). Es liegt nur auf dem Handy, im Speicher des Browsers (eigene IndexedDB-Datenbank, getrennt von den Einträgen), und wird nirgendwohin gesendet: es verlässt das Gerät nur, wenn der Nutzer es kopiert oder teilt.",
+     "text": "Die Web-App führt ein kleines Protokoll für die Fehlersuche (Einstellungen › Über die App › Debug-Protokoll). Es liegt nur auf dem Handy, im Speicher des Browsers (eigene IndexedDB-Datenbank, getrennt von den Einträgen), und wird nirgendwohin gesendet: es verlässt das Gerät nur, wenn der Nutzer es kopiert oder teilt.",
      "style": "plain",
      "url": null
     }
@@ -1198,7 +1198,7 @@
    "kind": "paragraph",
    "segments": [
     {
-     "text": "Einträge werden nach 1, 7 oder 30 Tagen gelöscht (Standard 7 Tage), höchstens 500 bleiben erhalten. Im Reiter „Debug“ lässt sich das Protokoll jederzeit sofort löschen.",
+     "text": "Einträge werden nach 1, 7 oder 30 Tagen gelöscht (Standard 7 Tage), höchstens 500 bleiben erhalten. Auf der Seite „Debug-Protokoll“ lässt sich das Protokoll jederzeit sofort löschen.",
      "style": "plain",
      "url": null
     }

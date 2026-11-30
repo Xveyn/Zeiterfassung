@@ -1072,7 +1072,7 @@ test('the editor title names the type only where both exist', () => {
   assert.equal(editorTitle('07.11.2026', 'work', true), '07.11.2026 · Arbeitszeit');
 });
 
-// --- Einstellungen › Verbindung (#461) -------------------------------------------------------------
+// --- Einstellungen › Seiten (#461) -------------------------------------------------------------
 
 import { connectionSummary, storageNotice } from '../view-model.js';
 
