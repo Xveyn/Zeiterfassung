@@ -875,7 +875,7 @@ class App {
       refreshDebug: () => this.refreshDebug(),
       pair: () => { this.screen = 'pair'; this.render(); },
       repairUpdates: () => this.repairServiceWorker(),
-      checkUpdate: async () => ({ state: await this.checkForUpdate('manual'), detail: this.updateDetail }),
+      checkUpdate: async () => ({ state: await this.checkForUpdate('manual'), detail: this.updateDetail, ready: this.updateReady }),
       resetWindow: () => this.resetWindow(),
       testPush: () => this.sendTestPush(),
       persist: () => this.askPersistentStorage(),
@@ -903,7 +903,8 @@ class App {
         this.render();
         return display;
       },
-      applyUpdate: () => this.reloadForUpdate(),
+      // Als angefordert merken: das Schließen der Einstellungen ruft `maybeApplyUpdate`, das sonst ein zweites Mal einspielte.
+      applyUpdate: () => { this.applyRequested = true; return this.reloadForUpdate(); },
       setAutoUpdate: async (on) => {
         await this.store.setMeta({ auto_update: on });
         this.maybeApplyUpdate();
@@ -990,7 +991,10 @@ class App {
           window: { days: meta.window_days, max: meta.window_max, wish: meta.window_wish, ahead: meta.window_ahead },
         };
       case 'about':
-        return { build: BUILD, update: { state: this.updateState, detail: this.updateDetail, auto: Boolean(meta.auto_update) } };
+        return {
+          build: BUILD,
+          update: { state: this.updateState, detail: this.updateDetail, auto: Boolean(meta.auto_update), ready: this.updateReady },
+        };
       case 'debug':
         return {};
       default:

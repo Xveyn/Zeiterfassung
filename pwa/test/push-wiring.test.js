@@ -109,3 +109,21 @@ test('unpairing stops the scheduler before the data is wiped', () => {
   const run = source.indexOf('const result = await runner();');
   assert.ok(stop !== -1 && run !== -1 && stop < run);
 });
+
+test('the box „Neue Version verfügbar“ follows the overview: it shows whenever an update is ready, also after a failed check', () => {
+  // Die Zeile der Übersicht wird blau bei `updateState === 'available' || updateReady`; eine gescheiterte Suche setzt
+  // `updateState` auf 'error', lässt `updateReady` aber stehen. Der Kasten mit „Jetzt neu laden“ muss dann trotzdem da sein.
+  assert.match(method('async settingsPageModel'), /case 'about':[\s\S]*?update: \{[^}]*ready: this\.updateReady/);
+  assert.match(method('async openSettings'), /checkUpdate: async \(\) => \(\{[^}]*ready: this\.updateReady/);
+  const views = readFileSync(new URL('../views.js', import.meta.url), 'utf8');
+  const about = /function aboutPage[\s\S]*?\n\}\r?\n/.exec(views)[0];
+  assert.match(about, /ready\.hidden = !\(update\.state === 'available' \|\| update\.ready\);/);
+  assert.match(about, /ready\.hidden = !\(next\.state === 'available' \|\| next\.ready\);/);
+});
+
+test('„Jetzt neu laden“ marks the update as requested, so the closing dialogs do not start it a second time', () => {
+  // `closeAll` schließt die Einstellungen vor dem Neuladen; der `close`-Lauscher ruft `maybeApplyUpdate`, und der darf
+  // mit eingeschaltetem Auto-Update kein zweites `reloadForUpdate` starten.
+  assert.match(method('async openSettings'), /applyUpdate: \(\) => \{ this\.applyRequested = true; return this\.reloadForUpdate\(\); \}/);
+  assert.match(method('maybeApplyUpdate'), /requested: this\.applyRequested/);
+});

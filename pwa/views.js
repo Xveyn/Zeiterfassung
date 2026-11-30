@@ -1297,13 +1297,14 @@ function aboutPage({ build, update }, ctx) {
   const updateStatus = h('dd', { role: 'status' }, updateStatusText(update.state, update.detail));
   const apply = button('Jetzt neu laden', () => closeAll(() => handlers.applyUpdate()), 'primary', { 'data-focus': 'apply-update' });
   const ready = h('p', { class: 'hint info', role: 'status' }, h('span', {}, 'Neue Version verfügbar.'), h('span', { class: 'actions' }, apply));
-  ready.hidden = update.state !== 'available';
+  // Wie die Zeile der Übersicht: ein wartendes Update bleibt bereit, auch wenn eine spätere Suche scheiterte.
+  ready.hidden = !(update.state === 'available' || update.ready);
   const check = button('Nach Updates suchen', async () => {
     check.disabled = true;
     updateStatus.textContent = updateStatusText('checking');
-    const { state, detail } = await handlers.checkUpdate();
-    updateStatus.textContent = updateStatusText(state, detail);
-    ready.hidden = state !== 'available';
+    const next = await handlers.checkUpdate();
+    updateStatus.textContent = updateStatusText(next.state, next.detail);
+    ready.hidden = !(next.state === 'available' || next.ready);
     check.disabled = false;
   }, '', { 'data-focus': 'check-update' });
   // Meldet die Suche einen Fehler wie „ServiceWorker cannot be started“, richtet das den Worker neu ein (#390).
