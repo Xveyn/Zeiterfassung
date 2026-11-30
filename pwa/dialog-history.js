@@ -25,6 +25,18 @@ export function createDialogHistory({ history, addPopListener, now = Date.now, s
     for (const resolve of done) resolve();
   };
 
+  /** Erfüllt sich, sobald kein eigenes `history.back()` mehr aussteht, auch keins, das ein eben geschlossener Dialog erst
+   *  noch auslöst; spätestens nach der Ablaufzeit. Wer gleich nach dem Schließen neu lädt, wartet hierauf: einen noch
+   *  ausstehenden Verlaufsschritt nimmt Chrome vor und verwirft dafür das Neuladen. */
+  const settled = () => {
+    selfBack = selfBack.filter((expires) => expires > now());
+    if (idle()) return Promise.resolve();
+    return new Promise((resolve) => {
+      waiting.push(resolve);
+      setTimer(resolve, SELF_BACK_TTL_MS);
+    });
+  };
+
   addPopListener(() => {
     selfBack = selfBack.filter((expires) => expires > now());
     if (selfBack.length > 0) { selfBack.shift(); release(); return; }
@@ -51,16 +63,6 @@ export function createDialogHistory({ history, addPopListener, now = Date.now, s
         history.back();
       }, { once: true });
     },
-    /** Erfüllt sich, sobald kein eigenes `history.back()` mehr aussteht, auch keins, das ein eben geschlossener Dialog
-     *  erst noch auslöst; spätestens nach der Ablaufzeit. Wer gleich nach dem Schließen neu lädt, wartet hierauf: einen
-     *  noch ausstehenden Verlaufsschritt nimmt Chrome vor und verwirft dafür das Neuladen. */
-    settled() {
-      selfBack = selfBack.filter((expires) => expires > now());
-      if (idle()) return Promise.resolve();
-      return new Promise((resolve) => {
-        waiting.push(resolve);
-        setTimer(resolve, SELF_BACK_TTL_MS);
-      });
-    },
+    settled,
   };
 }

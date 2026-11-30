@@ -219,7 +219,7 @@ function openDialog(dialog) {
 
 /** Erfüllt sich, wenn die Verlaufsschritte geschlossener Dialoge angekommen sind (`dialog-history.js`, `settled`). */
 export function historySettled() {
-  return dialogHistory ? dialogHistory.settled() : Promise.resolve();
+  return dialogHistory === null ? Promise.resolve() : dialogHistory.settled();
 }
 
 /** Fußzeile eines Dialogs mit „Löschen“: das Löschen links, „Abbrechen“ und der Hauptknopf rechts als **eine** Gruppe.

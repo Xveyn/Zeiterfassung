@@ -136,5 +136,5 @@ test('an update reload waits until the history steps of closed dialogs have arri
   assert.ok(wait < reload.indexOf('getRegistration'));
   assert.match(source, /import \{[^}]*\bhistorySettled\b[^}]*\} from '\.\/views\.js';/);
   const views = readFileSync(new URL('../views.js', import.meta.url), 'utf8');
-  assert.match(views, /export function historySettled\(\) \{\n {2}return dialogHistory \? dialogHistory\.settled\(\) : Promise\.resolve\(\);\n\}/);
+  assert.match(views, /export function historySettled\(\) \{\n {2}return dialogHistory === null \? Promise\.resolve\(\) : dialogHistory\.settled\(\);\n\}/);
 });
