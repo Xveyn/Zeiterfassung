@@ -68,7 +68,7 @@ test('the debug report names the switch of the reminders', () => {
   assert.match(method('async collectDebugEnv'), /pushEnabled: /);
 });
 
-test('every planner run tells an open settings tab the current push state', () => {
+test('every planner run tells an open notifications page the current push state', () => {
   const send = method('async sendPushPlan');
   assert.match(send, /finally \{\s*void this\.notifyPushWatchers\(\);/);
   assert.match(method('async openSettings'), /watchPush: \(fn\) =>/);
@@ -81,7 +81,20 @@ test('every planner run tells an open settings tab the current push state', () =
 test('the push state is pushed once more after the settings dialog is built', () => {
   // Das Modell entsteht vor einer Wartezeit von bis zu 1 s; erneuert der Planer darin, käme der Beobachter zu spät.
   const open = method('async openSettings');
-  assert.ok(open.indexOf('void this.notifyPushWatchers()') > open.indexOf('settingsDialog({'));
+  assert.ok(open.indexOf('void this.notifyPushWatchers()') > open.indexOf('settingsDialog('));
+});
+
+test('the settings get fresh models from the app: overview and every page on demand', () => {
+  const open = method('async openSettings');
+  assert.match(open, /overview: \(\) => this\.settingsOverviewNow\(\)/);
+  assert.match(open, /load: \(id\) => this\.settingsPageModel\(id\)/);
+  assert.match(method('async settingsOverviewNow'), /failed: Boolean\(this\.lastError\)/);
+  assert.match(method('async settingsOverviewNow'), /updateReady: this\.updateReady/);
+});
+
+test('saving categories compares against the state when the categories page opened', () => {
+  assert.match(method('async settingsPageModel'), /this\.categoriesBaseline = /);
+  assert.match(method('async openSettings'), /current !== this\.categoriesBaseline/);
 });
 
 test('a tap right after the switch moved in the background is not taken as the opposite wish', () => {
@@ -95,4 +108,37 @@ test('unpairing stops the scheduler before the data is wiped', () => {
   const stop = source.indexOf('this.pushScheduler.stop()');
   const run = source.indexOf('const result = await runner();');
   assert.ok(stop !== -1 && run !== -1 && stop < run);
+});
+
+test('the box „Neue Version verfügbar“ follows the overview: it shows whenever an update is ready, also after a failed check', () => {
+  // Die Zeile der Übersicht wird blau bei `updateState === 'available' || updateReady`; eine gescheiterte Suche setzt
+  // `updateState` auf 'error', lässt `updateReady` aber stehen. Der Kasten mit „Jetzt neu laden“ muss dann trotzdem da sein.
+  assert.match(method('async settingsPageModel'), /case 'about':[\s\S]*?update: \{[^}]*ready: this\.updateReady/);
+  assert.match(method('async openSettings'), /checkUpdate: async \(\) => \(\{[^}]*ready: this\.updateReady/);
+  const views = readFileSync(new URL('../views.js', import.meta.url), 'utf8');
+  const about = /function aboutPage[\s\S]*?\n\}\r?\n/.exec(views)[0];
+  assert.match(about, /ready\.hidden = !\(update\.state === 'available' \|\| update\.ready\);/);
+  assert.match(about, /ready\.hidden = !\(next\.state === 'available' \|\| next\.ready\);/);
+});
+
+test('„Jetzt neu laden“ marks the update as requested, so the closing dialogs do not start it a second time', () => {
+  // `closeAll` schließt die Einstellungen vor dem Neuladen; der `close`-Lauscher ruft `maybeApplyUpdate`, und der darf
+  // mit eingeschaltetem Auto-Update kein zweites `reloadForUpdate` starten.
+  assert.match(method('async openSettings'), /applyUpdate: async \(\) => \{\s*this\.applyRequested = true;\s*try \{\s*await this\.reloadForUpdate\(\);/);
+  assert.match(method('maybeApplyUpdate'), /requested: this\.applyRequested/);
+});
+
+test('a failing reload releases the update request and is logged', () => {
+  assert.match(method('async openSettings'), /catch \(error\) \{\s*this\.applyRequested = false;[^}]*logFailure\('Update einspielen', error\);/);
+});
+
+test('an update reload waits until the history steps of closed dialogs have arrived', () => {
+  // „Jetzt neu laden“ schließt vorher alle Einstellungen (zwei `history.back()`); ein Neuladen davor verwirft Chrome.
+  const reload = method('async reloadForUpdate');
+  const wait = reload.indexOf('await historySettled();');
+  assert.notEqual(wait, -1, 'reloadForUpdate wartet nicht auf den Verlauf');
+  assert.ok(wait < reload.indexOf('getRegistration'));
+  assert.match(source, /import \{[^}]*\bhistorySettled\b[^}]*\} from '\.\/views\.js';/);
+  const views = readFileSync(new URL('../views.js', import.meta.url), 'utf8');
+  assert.match(views, /export function historySettled\(\) \{\n {2}return dialogHistory === null \? Promise\.resolve\(\) : dialogHistory\.settled\(\);\n\}/);
 });

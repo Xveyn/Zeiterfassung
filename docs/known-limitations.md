@@ -588,7 +588,7 @@ Augenhöhe mit den anderen beiden Plattformen.
   Desktop danach erreicht — das entscheidet der Browser (Safari und Firefox: s. o.). Die Taste
   „QR-Code scannen“ erscheint nur, wenn der Browser `getUserMedia` anbietet; eine alte, noch
   gecachte Fassung der Web-App (vor #326) zeigt sie in Safari nicht — „Neu laden“ in den
-  Einstellungen → Updates holt den neuen Stand.
+  Einstellungen → Über die App holt den neuen Stand.
 - **Lokaler Speicher kann verloren gehen.** Löscht du die Website-Daten oder räumt Android
   bei Platzmangel auf, sind nicht übertragene Einträge weg. Die Web-App bittet um
   dauerhaften Speicher, zeigt einen Zähler „n Änderungen nicht übertragen" und warnt, wenn
@@ -677,7 +677,7 @@ Augenhöhe mit den anderen beiden Plattformen.
 
 ## App-Sperre der Web-App (#490): bekannte Grenzen
 
-Die Web-App lässt sich mit der Geräte-Entsperrung sperren (Einstellungen → Verbindung, Abschnitt „Sperre“).
+Die Web-App lässt sich mit der Geräte-Entsperrung sperren (Einstellungen → Sicherheit & Speicher, Abschnitt „Sperre“).
 
 - **Eine Komfort-Sperre, kein Schutz der gespeicherten Daten.** Sie verdeckt die Oberfläche. Die Daten
   liegen weiter im Speicher des Browsers, und zwar **unverschlüsselt**: die Verschlüsselung des lokalen
@@ -751,7 +751,7 @@ wird derselbe Mechanismus erwartet, ist aber nicht ausprobiert. Für iPhone und 
 ein Cloudflare Worker): das Handy legt die verschlüsselte Anfrage dort ab, der Desktop holt sie ab und legt
 die Antwort ab. Verschlüsselung, Zähler und Abgleich sind dieselben wie im WLAN; neu ist nur der Transport.
 Spec: `docs/superpowers/specs/2026-11-02-ios-relay-abgleich-design.md`; Datenflüsse im Einzelnen und Kontakt
-für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm und unter Einstellungen → Verbindung, der Desktop zeigt es unter Einstellungen → App).
+für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm und unter Einstellungen → Benachrichtigungen und Über die App, der Desktop zeigt es unter Einstellungen → App).
 
 - **Was der Relay sieht:** Pfad, Statuscode, Zähler, Nonce, Feldnamen, Größe, Zeitpunkte, die IP-Adresse
   und das Gerätetoken im Klartext. **Nie** Einträge, Kategorien, Namen oder Einstellungen: sie liegen

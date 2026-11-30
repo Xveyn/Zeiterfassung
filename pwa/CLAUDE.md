@@ -87,7 +87,7 @@ ES-Module flach im Ordner:
   `http://<LAN-IP>`?). Nur dazu, die Meldung „Desktop nicht erreichbar“ **nach** einem Fehlschlag um die
   wahrscheinliche Ursache und den Test `http://<Adresse>/v1/ping` zu ergänzen (#275, `messages.describeError(error,
   { browser, address })`); ein `fetch`-Fehler verrät den Grund nicht, vorab gewarnt wird nie.
-- `sw-repair.js` — „Reparieren“ im Reiter „Updates“ (#390): den Service Worker neu einrichten, wenn Chrome ihn
+- `sw-repair.js` — „Reparieren“ auf der Seite „Über die App“ (#390): den Service Worker neu einrichten, wenn Chrome ihn
   nicht starten kann („ServiceWorker cannot be started“). `repairServiceWorker` prüft **zuerst** (online, `sw.js`
   abrufbar — sonst wird nichts verändert, denn ein abgemeldeter Worker ohne Cache heißt: offline startet die
   Web-App nicht mehr), meldet dann alle Registrierungen ab, löscht nur die eigenen Caches (`zeiterfassung-pwa-*`)
@@ -118,7 +118,11 @@ ES-Module flach im Ordner:
   Elemente **nur** über `createElement` und Textknoten (ein Test verbietet
   `innerHTML` & Co.; Namen, Kategorien und Fehlertexte sind Fremddaten).
 - `dialog-history.js` — hängt jeden Dialog an den Browser-Verlauf, die Zurück-Geste schließt den obersten
-  (s. „Zurück-Geste und Vollbild-Einstellungen“).
+  (s. „Zurück-Geste und Vollbild-Einstellungen“). `settled()` (in `views.js` als `historySettled()`) wartet, bis die eigenen
+  `history.back()` gelaufen sind, höchstens 1 s; `reloadForUpdate` braucht es vor dem Neuladen.
+- `settings-overview.js` — Modell der Einstellungs-Übersicht, DOM-frei: `SETTINGS_ROWS` (die sechs Seiten in zwei Gruppen),
+  `PAGE_TITLES`, `settingsCard`, `settingsOverview` (Zeilen mit Statustext und Markierung `warn`/`info`). `symbols.js` — die
+  Symbole der Zeilen (SVG über `createElementNS`).
 - `datenschutz.html`, `privacy-view.js`, `privacy-doc.js` — die Datenschutzseite der Web-App: `privacy-doc.js`
   zerlegt `docs/datenschutz.md` (Gegenstück zu `src/privacy_doc.py`), `privacy-view.js` baut die Seite
   (s. „Datenschutzseite“).
@@ -241,7 +245,7 @@ Desktop) ist seltener, kommt aber vor. Sieben Regeln:
    Zahl kommt im Klartext und ist nur ein Hinweis, kein Beleg. Fehlt sie
    (Desktop vor dieser Änderung), bleibt der allgemeine Text.
 7. **Ein älterer Desktop wird angezeigt.** Schickt er weder `desktop` noch
-   `defaults`, sagt der Reiter „Verbindung“ der Einstellungen das (`desktopHint`).
+   `defaults`, sagt die Seite „Verbindung“ der Einstellungen das (`desktopHint`).
 
 ## Reservierungen
 
@@ -472,7 +476,7 @@ Jeder Ist-Zeit-Slot kann eine einzeilige Notiz tragen (Feld `notiz`, Regeln in `
   nur die Liste. Gespeichert wird ausschließlich über `daySave` (`view-model.js`), dort sitzt die Regel für `notes_known`;
   `noteListModel`/`noteChoices` bauen die Liste.
 - **Anzeige:** Wochenliste und Konfliktversionen zeigen die Notiz (`slotEntry`, `span.slot-note`). Einstellung `note_display`
-  (`line` = eigene Zeile, Vorgabe; `inline` = hinter der Kategorie), gerätelokal, in Einstellungen › Verbindung, Abschnitt
+  (`line` = eigene Zeile, Vorgabe; `inline` = hinter der Kategorie), gerätelokal, in Einstellungen › Bedienung, Abschnitt
   „Notizen“, nur mit `slot_notes`.
 - **Desktop-Downgrade** (oder neu gekoppelt an einen älteren Desktop): die erste Antwort ohne `slot_notes` ersetzt jeden Tag
   im Fenster durch den Stand ohne `notiz`, die Notizen verschwinden vom Handy; nur Datensätze, die sie nicht ersetzt (lokal
@@ -505,7 +509,7 @@ Reservierung vorbelegt ist und nur ihre Lage abweicht. Die Regeln stehen DOM-fre
 - **Hinweiszeile** unter den Zeitfeldern („↔ Ziehen verschiebt beide Zeiten“, `--muted`), beim Ziehen die Verschiebung
   („+20 min“, `--text`); für Screenreader verborgen, die Felder bleiben der barrierefreie Weg. `test/contrast.test.js`
   hält die Farben fest.
-- **Einstellung** im Reiter „Verbindung“, Abschnitt „Zeiten verschieben“ (unter der Sperre): Aus, 5, 10, 15, 30 oder
+- **Einstellung** auf der Seite „Bedienung“ (Einstellungen › Bedienung), Abschnitt „Zeiten verschieben“: Aus, 5, 10, 15, 30 oder
   60 Minuten je Schritt, Standard 10. Meta `shift_step_minutes` (0 = aus), gerätelokal, kein Abgleich; alles andere als
   ein angebotener Wert gilt als 10. Bei „Aus“ fehlen Hinweiszeile und `touch-action`.
 - **Geprüft** in Node (`test/shift-policy.test.js`) und in Chromium mit Touch-Emulation gegen den Dev-Server (CDP
@@ -516,7 +520,7 @@ Reservierung vorbelegt ist und nur ihre Lage abweicht. Die Regeln stehen DOM-fre
 
 ## Einstellungen › Kategorien: Anzeige (#461)
 
-- **Leiste „Änderungen nicht gespeichert“** oben im Reiter, mit dem Knopf „Speichern“ (er sitzt nicht mehr unten neben „+ Kategorie“);
+- **Leiste „Änderungen nicht gespeichert“** oben auf der Seite, mit dem Knopf „Speichern“;
   sie erscheint, sobald der Stand vom gespeicherten abweicht, und verschwindet nach dem Speichern. Ungültige Eingaben lassen den
   Knopf gesperrt, die Meldung steht darunter. `display: flex` überstimmt `hidden`: `.dirty[hidden]` ist eigens geregelt.
 - **`timesSummary`** (`categories.js`): „pro Wochentag“-Kategorien zeigen ihre Zeiten, gruppiert nach gleichen Zeiten
@@ -525,17 +529,26 @@ Reservierung vorbelegt ist und nur ihre Lage abweicht. Die Regeln stehen DOM-fre
   Zeiten heißt „Keine Standardzeiten“ (früher „—“).
 - Buttons außerhalb von Dialogen (Koppel-Seite) haben einen Abstand (`main .buttons`).
 
-## Einstellungen › Verbindung (#461)
+## Einstellungen › Seiten (#461, #577)
 
-Der Reiter beginnt mit dem Zustand (`connectionSummary`: „● Verbunden“/„● Offline“, Desktopname, wann zuletzt abgeglichen,
-Kopplung gültig bis), dann folgen der Speicher-Hinweis, die Benachrichtigungen, der Datenschutz-Link und, **eingeklappt**
-(`<details>`), die „Technischen Details“ (Desktop-Version, Plattform, Adresse, Speicher, Verlauf).
+Jede Seite öffnet aus der Übersicht (s. „Einstellungen und Kategorien“). Inhalt je Seite:
 
-- **Speicher-Hinweis** (`storageNotice`): dieselbe Quelle und derselbe Text wie in der Wochenansicht (`hintsModel`), mit
-  „Dauerhaft sichern“ (`handlers.persist` → `App.askPersistentStorage`); nach einer Ablehnung steht der Text ohne Knopf da.
-- **Benachrichtigungen sind ein Schalter** (`<input type="checkbox" role="switch">`, `pushModel.on`/`toggle`), kein Knopf
-  „erlauben/ausschalten“ mehr; gesperrt oder nicht unterstützt ist er ausgegraut, die Statuszeile sagt warum. Die Erlaubnis
-  verlangt weiter eine Klick-Geste: der Schalter ruft `setPush` im `change`-Ereignis.
+- **Benachrichtigungen:** der Schalter (`<input type="checkbox" role="switch">`, `pushModel.on`/`toggle`), die Statuszeile, die
+  Testbenachrichtigung, der Hinweiskasten (`pushModel().hint`, `p.hint.warn` in `pushSection`), der Datenschutz-Link. Gesperrt oder nicht unterstützt ist der Schalter ausgegraut, die Statuszeile sagt
+  warum. Die Erlaubnis verlangt eine Klick-Geste: der Schalter ruft `setPush` im `change`-Ereignis.
+- **Bedienung:** „Zeiten verschieben“ (Schrittweite) und, nur mit `slot_notes`, „Notizen“ (`note_display`).
+- **Sicherheit & Speicher:** „Sperre“ (App-Sperre) und „Speicher“ (`storageNotice`: dieselbe Quelle und derselbe Text wie in der
+  Wochenansicht, `hintsModel`, mit „Dauerhaft sichern“, `handlers.persist` → `App.askPersistentStorage`; nach einer Ablehnung
+  steht der Text ohne Knopf da).
+- **Kategorien:** s. „Einstellungen und Kategorien“.
+- **Verbindung:** der Zustand (`connectionSummary`: „● Verbunden“/„● Offline“/„Abgleich fehlgeschlagen“ (`settingsCard`; offline geht vor), Desktopname, wann zuletzt abgeglichen, Kopplung
+  gültig bis), der Hinweis zum älteren Desktop, „Neu koppeln“, **eingeklappt** (`<details>`) die „Technischen Details“
+  (Desktop-Version, Plattform, Adresse, Speicher, Verlauf) und „Trennen“.
+- **Über die App:** Build-Kennung, „Nach Updates suchen“, „Updates automatisch einspielen“, „Reparieren“, der Eintrag
+  „Debug-Protokoll“ (dritte Ebene) und der Datenschutz-Link.
+
+Dazu gilt:
+
 - **Native `replaceChildren` macht aus `null` den Text „null“** (anders als `h()`): nur echte Knoten übergeben.
 - **Zeitpunkte in Ortszeit (#541):** UTC-Zeitpunkte des Desktops (`server_time`, `token_expires_at`, `modified_at` der
   Konfliktversionen) zeigt die PWA in der Zone des Geräts (`localTime`, `localDateDe` in `view-model.js`); ein Zeitpunkt
@@ -555,10 +568,21 @@ Kopplung gültig bis), dann folgen der Speicher-Hinweis, die Benachrichtigungen,
   Kategorien nach; bleibt der Dialog offen, ist der Verlaufseintrag schon wieder da (er wird *vor* dem `cancel` zurückgestellt),
   die nächste Geste fragt erneut. Eigene `history.back()` zählt das Modul mit Ablaufzeit mit, damit ihr `popstate` nicht als Geste gilt
   und ein ausbleibendes nie die nächste echte verschluckt.
-- **Schmale Bildschirme (≤ 600 px):** der Einstellungen-Dialog füllt den Schirm (`100dvh`), oben eine feste Kopfzeile mit ‹ und
-  Titel, der Inhalt (`.settings-body`) scrollt, „Schließen“ unten entfällt. Breit bleibt es ein Dialog (‹ verborgen).
+- **Seiten sind gestapelte Dialoge:** die Übersicht ist ein Dialog, jede Seite (und das Debug-Protokoll darüber) ein eigener
+  Dialog obendrauf, jeder mit eigenem Verlaufseintrag. Zurück-Geste und ‹ schließen die oberste Seite; ‹ steht auf Seiten auf allen
+  Breiten, auf der Übersicht nur schmal. `closeAll` (aus `settingsDialog`) schließt Seiten und Übersicht in einem Zug, für alles,
+  was danach einen eigenen Dialog oder das Neuladen braucht („Neu koppeln“, „Trennen“, „Jetzt neu laden“).
+- **Schmale Bildschirme (≤ 600 px):** Übersicht und Seiten füllen den Schirm (`100dvh`), oben eine feste Kopfzeile mit ‹ und
+  Titel, der Inhalt (`.settings-body`) scrollt, „Schließen“ unten entfällt. Breit sind es Dialoge fester Höhe, die Seite deckt die
+  Übersicht genau ab, „Schließen“ steht im Dialog, auf der Übersicht ist ‹ verborgen.
+- **Neuladen nach `history.back()` (`historySettled`).** `dialog.close()` feuert `close` als eigene Aufgabe, der Verlaufsschritt
+  (`history.back()`) läuft also erst danach. Chrome führte ein noch ausstehendes `history.back()` **nach** `location.reload()`
+  aus und verwarf das Neuladen. `closeAll` (`views.js`) schließt deshalb alle Seiten, und `reloadForUpdate` wartet auf `historySettled()` (`settled()` aus
+  `dialog-history.js`: erfüllt, sobald keine eigenen `history.back()` mehr ausstehen, höchstens 1 s), erst dann lädt die Seite neu.
 - **Grenzen:** auf iOS noch nicht geprüft (die Wischgeste vom Rand löst dort `history.back()` aus, wie in Safari üblich).
-  Nach einem Neuladen mit offenem Dialog bleibt dessen Verlaufseintrag stehen, die erste Zurück-Geste bewirkt dann nichts.
+  Nach einem Neuladen mit offenem Dialog bleibt dessen Verlaufseintrag stehen, die erste Zurück-Geste bewirkt dann nichts. Gemessen
+  in Chromium: nach „Jetzt neu laden“ bleiben **0** solcher toten Einträge, nach einem gelungenen „Reparieren“ **2** (Übersicht
+  und „Über die App“ bleiben offen, während die Seite sich selbst neu lädt).
 - **Testen im Browser:** `element.click()` aus `evaluate` ist keine Nutzeraktion (Chrome behandelt die Verlaufseinträge dann
   anders); für Zurück-Szenarien echte Klicks (`locator.click()`) und `page.goBack()` benutzen.
 
@@ -634,15 +658,17 @@ Hauptknopf („QR-Code scannen“) und, grau hinter `<details>` „Andere Mögli
 
 ## Einstellungen und Kategorien
 
-Der Button unten links heißt „Einstellungen“. `settingsDialog` (ersetzt den
-früheren Verbindungsdialog) hat vier Reiter (`role="tablist"`): **Verbindung**
-(Desktop, Adresse, Kopplung, Speicher, Verlauf, Hinweis zum älteren Desktop,
-„Neu koppeln“), **Kategorien**, **Updates** (Version, „Nach Updates suchen“,
-automatisch einspielen) und **Debug** (Zustand, Protokoll, s. „Debug-Protokoll“). Der Dialog hält den
-Zustand jedes Reiters selbst; ein
-Wechsel verliert keine Eingaben.
+Der Button unten links heißt „Einstellungen“. `settingsDialog` zeigt eine **Übersicht**
+(`settings-overview.js`): oben die Zustandskarte (`settingsCard`), darunter in zwei Gruppen eine Zeile je Seite mit
+Statustext. „Dieses Handy“: **Benachrichtigungen**, **Bedienung**, **Sicherheit & Speicher**; „Mit dem Desktop“:
+**Kategorien**, **Verbindung**, **Über die App** (mit **Debug-Protokoll** als dritter Ebene). Jede Zeile öffnet ihre Seite als
+eigenen Dialog über der Übersicht (`settingsPage`, Inhalt je Seite s. „Einstellungen › Seiten“); `handlers.load(id)` liefert
+das Modell frisch beim Öffnen. Eine Zeile mit Markierung (`warn`/`info`, z. B. Abo abgelaufen, neue Version bereit) zeigt es
+als Hinweis am Symbol, die Übersicht zieht nach dem Schließen jeder Seite und bei jeder Änderung der Benachrichtigungen nach
+und zeichnet nur neu, wenn sich Statustexte oder Markierungen ändern (`overviewKey`; Fokus und Vorlesen bleiben stehen).
+Der Zustand jeder Seite (Eingaben der Kategorien) liegt in ihrem Dialog; solange er offen ist, geht nichts verloren.
 
-**Kategorien-Reiter.** Eine Zeile je Kategorie (Name, Kurzfassung der Zeiten),
+**Seite „Kategorien“.** Eine Zeile je Kategorie (Name, Kurzfassung der Zeiten),
 Hoch/Runter zum Sortieren, Antippen öffnet `categoryEditDialog` (Name, Start,
 Ende, Pause; leere Zeitfelder heißen „globaler Standard“), „+ Kategorie“, Löschen
 mit Nachfrage. Das Handy schreibt `categories` und `category_times` zurück an
@@ -663,7 +689,7 @@ den Desktop (Desktop-Seite: #311, `src/CLAUDE.md`).
   Fassung — **außer** der Block wurde seit dem Senden erneut geändert („während
   des Requests geändert“, Vergleich über `settingsVersion`): dann bleibt er
   dirty und geht im nächsten Abgleich hinaus. Hat sich der Stand seit dem
-  Öffnen des Reiters durch einen Abgleich geändert, warnt der Dialog wie bei
+  Öffnen der Seite durch einen Abgleich geändert, warnt der Dialog wie bei
   den Tagen („inzwischen aktualisiert … nochmaliges Speichern überschreibt“).
 - **`422` je Block.** `Einstellung <Schlüssel>: …` setzt `SyncError.setting`
   und markiert nur den Block (`markSettingsError`), keinen Tag; er wird erst
@@ -697,8 +723,8 @@ den Desktop (Desktop-Seite: #311, `src/CLAUDE.md`).
 Erinnerungen kommen als Web-Push **auch ohne laufenden Desktop**. Der Weg: die PWA berechnet ihren
 Zeitplan und ersetzt ihn beim **Push-Relay** (`relay/`, ein Cloudflare Worker); der Relay sendet zur
 Fälligkeit an den Push-Dienst des Browsers, der Service Worker zeigt die Benachrichtigung. Der Relay
-ist nie Voraussetzung: ohne ihn läuft alles wie vorher, ein Fehler bleibt ein Hinweis im Reiter
-„Verbindung“.
+ist nie Voraussetzung: ohne ihn läuft alles wie vorher, ein Fehler bleibt ein Hinweis auf der Seite
+„Benachrichtigungen“.
 
 - **`reminders-plan.js`** — `planReminders` baut den Plan aus Reservierungen, Ist-Zeiten und dem
   `reminders`-Block des Desktops: je Reservierungs-Slot „vor Ende“ bei `max(start, Ende − N)` und
@@ -724,7 +750,7 @@ ist nie Voraussetzung: ohne ihn läuft alles wie vorher, ein Fehler bleibt ein H
   Buchstaben-Platzhalter aus der Domain `xveyn.github.io`, nicht belegt); Firefox auf Android zeigt
   ohne `icon` gar kein Logo (geprüft 2026-11-09). Lösungen und das Verhalten in Safari stehen in #357. Ein monochromes `badge` steuert nur das kleine
   Statusleisten-Icon.
-- **`relay-client.js`** — `RELAY_URL`, `PRIVACY_URL` (`./datenschutz.html`, die eigene Datenschutzseite; Link im Koppel-Bildschirm und im Reiter Verbindung, s. „Datenschutzseite“), `PRIVACY_SOURCE_URL` (das Dokument im Projekt, Ersatz der Seite; dieselbe Adresse wie `privacy_doc.PRIVACY_DOC_URL` am Desktop, ein Test hält beide zusammen; Kontakt über GitHub, s. Abschnitt 6 des Dokuments), `VAPID_PUBLIC` (nie wechseln, alle Abos hängen daran), die drei
+- **`relay-client.js`** — `RELAY_URL`, `PRIVACY_URL` (`./datenschutz.html`, die eigene Datenschutzseite; Link im Koppel-Bildschirm und auf den Seiten Benachrichtigungen, Verbindung und Über die App, s. „Datenschutzseite“), `PRIVACY_SOURCE_URL` (das Dokument im Projekt, Ersatz der Seite; dieselbe Adresse wie `privacy_doc.PRIVACY_DOC_URL` am Desktop, ein Test hält beide zusammen; Kontakt über GitHub, s. Abschnitt 6 des Dokuments), `VAPID_PUBLIC` (nie wechseln, alle Abos hängen daran), die drei
   Aufrufe und `syncSchedule` (bei `409 no_subscription` einmal neu anmelden und wiederholen). Das
   Geheimnis dieses Handys (`relay_secret` in der Meta) ist Identität und Bearer und steht in keinem
   Fehlertext.
@@ -763,8 +789,8 @@ der alte Plan am Relay stehen. Vertrag: `test/fixtures/reminders-contract.json` 
 `tests/test_mobile_contract.py`) und das Beispiel `reminders` in `sync-response.json`; eingefroren sind
 `compat/*-pre-reminders.json`.
 
-**Berechtigung ist pro Gerät** und braucht eine Nutzergeste (Schalter „Erinnerungen auf diesem Handy“ im
-Reiter „Verbindung“, die Erlaubnis wird im `change`-Ereignis angefragt). Ausschalten meldet das Abo ab und löscht
+**Berechtigung ist pro Gerät** und braucht eine Nutzergeste (Schalter „Erinnerungen auf diesem Handy“ auf der
+Seite „Benachrichtigungen“, die Erlaubnis wird im `change`-Ereignis angefragt). Ausschalten meldet das Abo ab und löscht
 das Objekt am Relay.
 
 **Ein verlorenes Abo legt die App still neu an.** Das Abo hängt an der Registrierung des Service Workers:
@@ -779,14 +805,14 @@ Schalter zeigt „aus“ (er steht nur bei `on` auf an), wie nach einem bewusste
   wieder `online` meldet. Nach „Reparieren“ installiert sich der neue Worker erst nach dem Neuladen; sobald er bereit
   ist, stößt `registerServiceWorker` einen Durchgang an. Scheitert `subscribe()`, steht `Benachrichtigungen erneuern`
   im Debug-Protokoll, und es bleibt beim Hinweis „Erneut erlauben“.
-- **Der offene Reiter zieht nach:** Die Einstellungen berechnen den Zustand beim Öffnen. Nach jedem Planer-Durchgang
-  bekommt ein offener Reiter „Verbindung“ den aktuellen Zustand (`watchPush`, `App.notifyPushWatchers`) und zeichnet
+- **Die offene Seite zieht nach:** Die Einstellungen berechnen den Zustand beim Öffnen. Nach jedem Planer-Durchgang
+  bekommen die Übersicht und eine offene Seite „Benachrichtigungen“ den aktuellen Zustand (`watchPush`, `App.notifyPushWatchers`) und zeichnen
   Schalter und Text neu, wenn er sich geändert hat; während eines eigenen Klicks gewinnt dessen Ergebnis, und das
   Ergebnis einer Testbenachrichtigung bleibt stehen, solange sich der Zustand nicht ändert. Weil das Modell beim
   Öffnen vor einer Wartezeit von bis zu 1 s entsteht, folgt nach dem Aufbau des Dialogs einmal ein Nachziehen. Ein
   Tipp kurz nach einem Umspringen im Hintergrund (`PUSH_SWITCH_SETTLE_MS`, 800 ms) galt dem alten Stand und wird
   verworfen: sonst schaltete er ein eben erneuertes Abo gleich wieder aus. Die „Minute“ bis „an“, die am Handy nach
-  „Reparieren“ zu sehen war, war der stehengebliebene Reiter; der Worker selbst ist nach Sekunden bereit.
+  „Reparieren“ zu sehen war, war die stehengebliebene Seite; der Worker selbst ist nach Sekunden bereit.
 - **Anmelden an einer Stelle:** `push_endpoint` in der Meta ist der Endpoint, den der Relay zuletzt angenommen hat
   (gesetzt von `enablePush` und `syncPushPlan`, geleert von `disablePush`). Weicht das Abo im Browser davon ab
   (erneuert, oder eine Anmeldung scheiterte), meldet `syncPushPlan` es zuerst mit dem vorhandenen Relay-Geheimnis
@@ -798,7 +824,7 @@ Schalter zeigt „aus“ (er steht nur bei `on` auf an), wie nach einem bewusste
 
 ## Debug-Protokoll (#477)
 
-Reiter „Debug“ (vierter in den Einstellungen): technischer Zustand, Protokoll der letzten Fehler und Abgleiche,
+Seite „Debug-Protokoll“ (dritte Ebene unter „Über die App“): technischer Zustand, Protokoll der letzten Fehler und Abgleiche,
 Kopieren, Teilen als Datei, Löschen, Haltezeit. Nichts davon verlässt das Gerät von selbst; die Aussage dazu steht
 in `docs/datenschutz.md`, Abschnitt 11 (die Zusage zu den Geheimnissen in Abschnitt 9 bleibt wahr).
 
@@ -815,7 +841,7 @@ in `docs/datenschutz.md`, Abschnitt 11 (die Zusage zu den Geheimnissen in Abschn
   von `log-store.js`), nicht in der der Einträge: der Service Worker liest sie dort. Aufgeräumt wird beim Start und
   beim Schreiben, zusätzlich höchstens `MAX_ENTRIES` (500), älteste zuerst.
 - **Schreiben wirft nie.** Bei einem Speicherfehler (kein IndexedDB, privates Fenster) wechselt der Kern auf ein
-  Array im Speicher, der Reiter sagt es. `clear()` versucht auch in diesem Modus, den Speicher zu leeren
+  Array im Speicher, die Seite sagt es. `clear()` versucht auch in diesem Modus, den Speicher zu leeren
   (best effort).
 - **Der Service Worker schreibt nur Fehler** und ist ein eigener, einzeln rückbaubarer Schritt: Chrome holt bei
   jeder Update-Prüfung **alle** statischen Imports des Modul-Workers neu, jede weitere Datei im Import-Graphen von
@@ -823,12 +849,12 @@ in `docs/datenschutz.md`, Abschnitt 11 (die Zusage zu den Geheimnissen in Abschn
   Positivliste der Imports von `sw.js` in `test/log-contexts.test.js` (`sw-core`, `push-blob`, `diagnose`,
   `push-message`, `debug-log`, `log-store`; `log-scrub` kommt über `debug-log`). Wer einen Import ergänzt,
   begründet ihn dort.
-- **Laden und Export.** Der Debug-Reiter lädt seine Daten erst, wenn er gezeigt wird (`handlers.loadDebug`, bei
+- **Laden und Export.** Die Seite „Debug-Protokoll“ lädt ihre Daten erst, wenn sie gezeigt wird (`handlers.loadDebug`, bei
   jedem Zeigen neu); der Dialog öffnet ohne Wartezeit. `collectDebugEnv` fragt alles nebeneinander ab, je Abfrage
   höchstens 2 s (`capped`). Den Export-Text baut die App vorab (beim Laden, Löschen, Haltezeit-Wechsel), damit
   Kopieren und Teilen ohne Wartepunkt vor dem Aufruf von Zwischenablage bzw. `navigator.share` laufen — Safari
   verwirft sonst die Nutzergeste. Der Zwischenablage-Ersatz hängt sein Textfeld in den offenen Dialog.
-- **Löschen und Export.** „Löschen“ fragt über `confirmDialog` nach und leert sofort (`clear()` liefert `false`, wenn der Speicher nicht geleert werden konnte; der Reiter meldet dann „Löschen fehlgeschlagen.“). Export ist Text (Zustand,
+- **Löschen und Export.** „Löschen“ fragt über `confirmDialog` nach und leert sofort (`clear()` liefert `false`, wenn der Speicher nicht geleert werden konnte; die Seite meldet dann „Löschen fehlgeschlagen.“). Export ist Text (Zustand,
   dann eine Zeile je Eintrag); „Teilen“ nimmt die Web-Share-API mit Datei, sonst Download, „Kopieren“ die
   Zwischenablage mit Fallback (`deliverExport`).
 - **Bekannte Grenzen.** Bei mehreren Paketen summiert die Zusammenfassung nur `sent`, `received`,
@@ -863,7 +889,7 @@ das, was fehlt).
   löst das Zurückkehren keinen Abgleich aus; das Entsperren holt ihn nach. Ein erfolgreiches Entsperren löscht die Verlassen-Zeit: zeigt der
   Browser während der Abfrage `hidden` und danach `visible`, sperrte „Sofort“ sonst gleich wieder.
 - **Nichts öffnet sich über der Sperre.** Ein später geöffneter modaler Dialog läge über ihr. Deshalb merkt `openDay` den Tag vor, und
-  `openSettings` bricht nach seinem `await` ab, wenn inzwischen gesperrt ist (Fenster: Klick auf „Einstellungen“ und im selben Zug Verlassen
+  `openSettings` bricht nach seinem `await` ab, wenn inzwischen gesperrt ist; ebenso liefert `settingsPageModel` gesperrt `null`, und `open` in `views.js` öffnet dann keine Seite (Fenster: Klick auf „Einstellungen“ und im selben Zug Verlassen
   und Zurückkehren). Wer künftig nach einem `await` einen Dialog öffnet, prüft `this.locked` ebenso.
 - **Hängt die Abfrage,** beendet `unlockWithCredential` sie nach 65 s als „abgebrochen“ (ein Browser, der `timeout` ignoriert, ließe sonst
   „Entsperren“ deaktiviert und den Notausgang unsichtbar). Die Einstellungen warten höchstens 1 s auf die Frage, ob das Gerät die Sperre anbietet
@@ -894,7 +920,7 @@ das, was fehlt).
 
 ## Trennen und lokale Daten löschen (#499)
 
-Im Reiter „Verbindung“ gibt es unten den Abschnitt „Trennen“ (`unpairSection`, `views.js`); der Knopf öffnet nur die
+Auf der Seite „Verbindung“ gibt es unten den Abschnitt „Trennen“ (`unpairSection`, `views.js`); der Knopf öffnet nur die
 Rückfrage (`unpairDialog`), nichts wird sofort gelöscht. Spec: `docs/superpowers/specs/2026-11-09-pwa-trennen-design.md`.
 
 - **Rückfrage.** Beim Öffnen läuft **immer** ein Abgleich (`client.sync()`, ein laufender wird abgewartet): im WLAN ist er
@@ -1058,7 +1084,7 @@ ins Mengenbudget (`fit_window` rechnet nur nach hinten, vorn sind es höchstens 
 (Randtag `heute + 14` gehört dem Desktop, wie der Wochenanfang des Fensters). Ein Tag dahinter ist
 „außerhalb des Fensters“ und abgedunkelt; sonst sehen Einträge nach heute aus wie alle anderen. **Ältere
 Desktops** schicken das Feld nicht: die Grenze bleibt heute + 1 wie bisher (Feature-Erkennung, eingefroren
-als `compat/sync-response-pre-ahead.json`). Der Reiter „Verbindung“ nennt es in der Zeile „Verlauf“
+als `compat/sync-response-pre-ahead.json`). Die Seite „Verbindung“ nennt es in der Zeile „Verlauf“
 („… , dazu 14 Tage voraus“). Reservierungen haben ihr eigenes Fenster (365 Tage) und sind unberührt.
 
 Die PWA sieht standardmäßig die letzten 90 Tage (Standardfenster **90 Tage**,
@@ -1076,7 +1102,7 @@ Desktop deckelt:**
 - Die PWA kennt die Stufen **90 / 180 / 365** Tage (`WINDOW_STEPS`). „Ältere Zeiten
   laden“ erscheint, wenn der Wochenanfang vor dem Fenster liegt, und wählt die
   kleinste Stufe, die die Woche abdeckt, höchstens `window_max_days`. Das
-  Wunschfenster bleibt auf dem Handy; der Reiter „Verbindung“ zeigt es in der
+  Wunschfenster bleibt auf dem Handy; die Seite „Verbindung“ zeigt es in der
   Zeile „Verlauf“ mit „Auf 90 Tage zurücksetzen“.
 - **Fehlt `window_max_days`** (älterer Desktop), ändert die PWA ihr Fenster nie
   und erklärt das, statt einen wirkungslosen Knopf zu zeigen (Feature-Erkennung).
@@ -1125,10 +1151,15 @@ Antwort“ heute als Löschen); dafür gibt es kein offenes Issue (#250 ist abge
 Der Browser prüft `sw.js` von sich aus nur bei einer Navigation und höchstens
 alle 24 Stunden. Die App stößt die Prüfung deshalb selbst an
 (`update-policy.js`): beim Start und beim Zurückkehren in den Vordergrund,
-höchstens alle 30 Minuten (`UPDATE_CHECK_INTERVAL_MS`), und auf Knopfdruck im
-Reiter „Updates“ der Einstellungen („Nach Updates suchen“; Zustände wird geprüft / aktuell /
-Update verfügbar / offline). Ein neuer Worker wartet, bis die Seite ihn
+höchstens alle 30 Minuten (`UPDATE_CHECK_INTERVAL_MS`), und auf Knopfdruck auf der
+Seite „Über die App“ der Einstellungen („Nach Updates suchen“; Zustände wird geprüft / aktuell /
+Update verfügbar / offline). Ein wartendes Update zeigt auch die Zeile „Über die App“ der Übersicht („Neue Version bereit“). Ein neuer Worker wartet, bis die Seite ihn
 freigibt (`SKIP_WAITING`) — nie mitten in einer Eingabe.
+
+**„Jetzt neu laden“** (Hinweis „Neue Version verfügbar“ auf der Seite „Über die App“) schließt über `closeAll` alle
+Einstellungs-Dialoge und lädt erst nach `historySettled()` neu (`reloadForUpdate`): ein noch ausstehendes `history.back()`
+der geschlossenen Dialoge lief in Chrome nach `location.reload()` und verwarf das Neuladen. Gewartet wird höchstens 1 s
+(s. „Zurück-Geste und Vollbild-Einstellungen“). „Reparieren“ lädt dagegen von selbst neu, ohne die Dialoge zu schließen.
 
 Der Worker wird mit `updateViaCache: 'none'` registriert: Update-Prüfungen holen
 auch seine importierten Module am HTTP-Cache vorbei. GitHub Pages sendet
@@ -1139,9 +1170,9 @@ Deploy mit dieser Änderung nach Updates gesucht hat, kann einmal eine neue Seit
 mit dem alten Cache-Namen des Workers behalten; seine Update-Suche meldet dann
 einen Fehler, bis der nächste Deploy es aufräumt.
 
-**Automatisch einspielen** ist ein Schalter im Reiter „Updates“ (Meta
+**Automatisch einspielen** ist ein Schalter auf der Seite „Über die App“ (Meta
 `auto_update`, gerätelokal, Standard **aus**; dann bleibt es beim Hinweis
-„Neue Version verfügbar“ mit „Neu laden“). Ist er an, spielt die PWA ein
+„Neue Version verfügbar“ mit „Jetzt neu laden“). Ist er an, spielt die PWA ein
 wartendes Update nur an einem sicheren Zeitpunkt ein (`shouldApplyUpdate`):
 kein Dialog offen (eine halbe Eingabe), kein Abgleich läuft. Beim Start
 sofort, danach beim Zurückkehren in den Vordergrund, wenn ein Dialog schließt
@@ -1274,7 +1305,7 @@ GitHub Pages site here“.
 ## Entwickeln und prüfen
 
 **Layout prüfen (Playwright gegen den Dev-Server).** Breiten von 280 bis 1024 px, dazu Querformat (667 × 375);
-Zustände: Woche, Tages-Editor mit mehreren Slots (beide Reiter), Einstellungen (alle vier Reiter), Fehlerhinweis.
+Zustände: Woche, Tages-Editor mit mehreren Slots (beide Reiter), Einstellungen (Übersicht und alle Seiten), Fehlerhinweis.
 Bei jedem Zustand prüfen: Zeitfelder breit genug für `08:00` (bei 320 px mindestens ~95 px), keine abgeschnittenen
 Reiter oder Knöpfe, kein waagerechtes Scrollen, Aktionsknöpfe der Dialoge sichtbar. Fallen, die schon Zeit kosteten:
 der Service Worker und der HTTP-Cache liefern nach einer Änderung die alte Fassung (vorher
@@ -1302,5 +1333,5 @@ startet ohne Krankheits-Store, wie ein Desktop ohne Krankheitstage (ohne `sick_d
 
 Der Dev-Server legt Kategorien mit Standardzeiten an (Projekt mit festen
 Zeiten, Intern ohne Eintrag, Support als `per_day`) und nennt die Einstellungen
-der Antwort `writable_settings`; damit lässt sich der Kategorien-Reiter samt
+der Antwort `writable_settings`; damit lässt sich die Seite „Kategorien“ samt
 Rückweg zum Desktop ausprobieren.

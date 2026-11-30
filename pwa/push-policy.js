@@ -1,5 +1,5 @@
 // pwa/push-policy.js
-// Wann die PWA den Zeitplan an den Relay schickt und was der Reiter über die Benachrichtigungen
+// Wann die PWA den Zeitplan an den Relay schickt und was die Seite „Benachrichtigungen“ über die Benachrichtigungen
 // sagt. Rein, ohne Browser-API: die Seite liest Berechtigung und Abo und fragt hier nur noch.
 export const RESEND_AFTER_MS = 12 * 60 * 60 * 1000;   // auch ein unveränderter Plan wird erneuert (hält das Objekt am Relay am Leben)
 
@@ -28,7 +28,7 @@ const TEXTS = {
   on: ['An. Erinnerungen kommen auch dann, wenn der Desktop aus ist.', 'disable'],
 };
 
-/** Text und Aktion (`enable` | `disable` | `null`) für den Reiter; ein Fehler des Relays hängt am Text. */
+/** Text und Aktion (`enable` | `disable` | `null`) für die Seite „Benachrichtigungen“; ein Fehler des Relays hängt am Text. */
 export function describeState(state, lastError) {
   const [text, action] = TEXTS[state] ?? TEXTS.off;
   return { text: lastError ? `${text} ${lastError}` : text, action };

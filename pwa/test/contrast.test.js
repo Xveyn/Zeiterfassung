@@ -110,3 +110,10 @@ test('a sick day sits on its own surface; its label „krank“ uses the sick co
   assert.ok(css.indexOf('.day.sick {') > css.indexOf('.day.filled {'));
   assert.ok(css.indexOf('.day.sick {') > css.indexOf('.day.weekend {'));
 });
+
+test('settings overview: symbol on its tile, the attention dots and the blue status line are readable', () => {
+  atLeast('icon auf weekend (Kachel)', token('icon'), token('weekend'), 3);
+  atLeast('warn-Punkt auf weekend', token('warn'), token('weekend'), 3);
+  atLeast('info-Punkt auf weekend', token('info'), token('weekend'), 3);
+  atLeast('info-Text auf cell', token('info'), token('cell'), 4.5);
+});

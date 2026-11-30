@@ -1,5 +1,5 @@
 // pwa/debug-info.js
-// Technischer Zustand für den Debug-Reiter: bereits gesammelte Parameter rein, beschriftete Zeilen raus.
+// Technischer Zustand für die Seite „Debug-Protokoll“: bereits gesammelte Parameter rein, beschriftete Zeilen raus.
 // Ohne DOM und Browser-API. Bewusst nie dabei: Gerätemodell, Gerätename, Adressen, Geräte-ID — der Text
 // wird in Fehlerberichte kopiert. Alles Fehlende heißt `unbekannt`.
 

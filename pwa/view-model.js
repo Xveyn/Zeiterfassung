@@ -555,9 +555,9 @@ export function focusKeyToRestore({ activeKey, inRoot, isBody, last }) {
   return isBody ? last : null;
 }
 
-// --- Reiter „Verbindung“ ---------------------------------------------------------------------------
+// --- Seite „Verbindung“ ---------------------------------------------------------------------------
 
-/** Hinweis für den Reiter „Verbindung“ der Einstellungen, wenn der Desktop älter ist als diese Seite: er schickt weder
+/** Hinweis für die Seite „Verbindung“ der Einstellungen, wenn der Desktop älter ist als diese Seite: er schickt weder
  *  `desktop` noch `defaults` (#288). Erkannt wird das an den fehlenden Feldern, nicht an einer Version
  *  (Feature-Erkennung, s. pwa/CLAUDE.md „Kompatibilität“). Vor dem ersten Abgleich weiß man nichts. */
 export function desktopHint(meta) {
@@ -824,7 +824,7 @@ export function sickRemovalText(block) {
   return `Die Krankheit vom ${span} wird gelöscht (beim nächsten Abgleich auch am Desktop).`;
 }
 
-/** Die Zeile „Verlauf“ im Reiter „Verbindung“. */
+/** Die Zeile „Verlauf“ auf der Seite „Verbindung“. */
 export function windowRow({ days, max, wish, ahead = null }) {
   const parts = [];
   if (Number.isInteger(wish) && wish !== days) parts.push(`gewünscht ${wish}`);
@@ -838,10 +838,7 @@ export function windowRow({ days, max, wish, ahead = null }) {
 
 // --- Einstellungen ---------------------------------------------------------------------------------
 
-export const SETTINGS_TABS = ['connection', 'categories', 'updates', 'debug'];
-const TAB_LABELS = { connection: 'Verbindung', categories: 'Kategorien', updates: 'Updates', debug: 'Debug' };
 export const retentionLabel = (days) => (days === 1 ? '1 Tag' : `${days} Tage`);
-export const settingsTabLabel = (key) => TAB_LABELS[key];
 
 export const categoryRenameHint = 'Bestehende Einträge behalten den alten Namen.';
 
@@ -849,7 +846,7 @@ export function categoryRemovalText(name) {
   return `Die Kategorie „${name}“ wird gelöscht. Bestehende Einträge behalten ihren Namen, sie erscheint nur nicht mehr in der Auswahl.`;
 }
 
-/** Der Reiter „Kategorien“: Zeilen mit Kurzfassung, ob bearbeitet werden darf (der Desktop versteht
+/** Die Seite „Kategorien“: Zeilen mit Kurzfassung, ob bearbeitet werden darf (der Desktop versteht
  *  `settings`) und der Zustand des Blocks. Ein älterer Desktop lässt die Liste lesbar, aber nicht
  *  bearbeitbar (Feature-Erkennung wie bei den Reservierungen). */
 export function categoriesModel({ categories, defaults, writable, edit }) {
@@ -873,19 +870,19 @@ export function categoriesModel({ categories, defaults, writable, edit }) {
 
 const PUSH_LABELS = { enable: 'Benachrichtigungen erlauben', disable: 'Ausschalten' };
 
-/** Anzeige des Abschnitts „Benachrichtigungen“ im Reiter Verbindung. `desktopReady` heißt: die letzte
+/** Anzeige des Abschnitts „Benachrichtigungen“ auf der Seite „Benachrichtigungen“. `desktopReady` heißt: die letzte
  *  Antwort trug einen `reminders`-Block (der Desktop kennt die Handy-Erinnerungen). */
 export function pushModel({ state, lastError, desktopReady, canTest = false }) {
   const { text, action } = describeState(state, lastError);
   const hint = state === 'on' && !desktopReady
-    ? ' Der Desktop sendet noch keine Erinnerungen für das Handy: dort „Auch aufs Handy senden“ einschalten und die Desktop-App aktualisieren.'
+    ? 'Der Desktop sendet noch keine Erinnerungen für das Handy: dort „Auch aufs Handy senden“ einschalten und die Desktop-App aktualisieren.'
     : '';
-  return { text: `${text}${hint}`, action, actionLabel: action ? PUSH_LABELS[action] : '', canTest: state === 'on' && canTest,
+  return { text, hint, action, actionLabel: action ? PUSH_LABELS[action] : '', canTest: state === 'on' && canTest,
     // Schalter: Stellung und ob er sich umlegen lässt (gesperrt/nicht unterstützt: nur der Text).
     on: state === 'on', toggle: action !== null };
 }
 
-/** Kopf des Reiters „Verbindung“: erst der Zustand, dann der Desktop und wann zuletzt abgeglichen wurde. */
+/** Kopf der Seite „Verbindung“: erst der Zustand, dann der Desktop und wann zuletzt abgeglichen wurde. */
 export function connectionSummary({ online, desktopName, lastSyncAt, tokenUntil, timeZone, now = Date.now() }) {
   const parts = [lastSyncText(lastSyncAt, timeZone, now)];
   if (tokenUntil) parts.push(`Kopplung gültig bis ${tokenUntil}`);
@@ -924,7 +921,7 @@ export function unpairDialogModel({ reached, openDays = 0, desktopUnpair = false
   };
 }
 
-/** Warnung im Reiter „Verbindung“, wenn der Browser die Daten nicht dauerhaft sichert (`persistent === false`);
+/** Warnung auf der Seite „Sicherheit & Speicher“, wenn der Browser die Daten nicht dauerhaft sichert (`persistent === false`);
  *  `refused`: die erneute Anfrage wurde abgelehnt, dann gibt es keinen Knopf mehr. */
 export function storageNotice(persistent, { refused = false } = {}) {
   if (persistent !== false) return null;

@@ -1,5 +1,5 @@
 // pwa/sw-repair.js
-// „Reparieren“ im Reiter „Updates“ (#390): den Service Worker neu einrichten, wenn Chrome ihn nicht mehr
+// „Reparieren“ auf der Seite „Über die App“ (#390): den Service Worker neu einrichten, wenn Chrome ihn nicht mehr
 // starten kann („ServiceWorker cannot be started“). Angefasst werden nur die Registrierung und die eigenen
 // Caches; Einträge und Kopplung liegen in IndexedDB und bleiben unberührt. Ohne Browser-API (die Umgebung
 // kommt als Parameter herein), getestet in test/sw-repair.test.js.

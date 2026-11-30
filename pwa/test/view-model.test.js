@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  SETTINGS_TABS, categoriesModel, categoryRemovalText, categoryRenameHint, settingsTabLabel, retentionLabel,
+  categoriesModel, categoryRemovalText, categoryRenameHint, retentionLabel,
   WEEKDAYS, dayTitle, normalizeNoteDisplay, categoryDisplay, categoryLabel, categoryOptions, conflictsModel, dayChanged, editLock, reservationLock, editorRows, focusKeyToRestore, hintKey, hintsModel, desktopHint, localTime, nextRow, olderModel, pickCategory, rowsToSlots, slotText,
   reachedAfterSyncError, unpairDialogModel, statusModel, localDateDe, validateRows, weekModel, windowRow, reservationRows, reservationRowsToSlots, validateReservationRows,
 } from '../view-model.js';
@@ -670,11 +670,6 @@ test('the week nets the pause of reservations in "Noch ausstehend"', () => {
 
 // --- Einstellungen / Kategorien -----------------------------------------------------------------------
 
-test('the settings tabs are connection, categories, updates, debug, in that order, with German labels', () => {
-  assert.deepEqual(SETTINGS_TABS, ['connection', 'categories', 'updates', 'debug']);
-  assert.deepEqual(SETTINGS_TABS.map(settingsTabLabel), ['Verbindung', 'Kategorien', 'Updates', 'Debug']);
-});
-
 test('retention labels use singular for one day', () => {
   assert.deepEqual([1, 7, 30].map(retentionLabel), ['1 Tag', '7 Tage', '30 Tage']);
 });
@@ -746,10 +741,12 @@ test('a relay error is shown with the state', () => {
   assert.match(pushModel({ state: 'on', lastError: 'Der Relay ist nicht erreichbar.', desktopReady: true }).text, /nicht erreichbar/);
 });
 
-test('switched on but the desktop sends no reminders yet: the text says what is missing', () => {
+test('switched on but the desktop sends no reminders yet: a separate hint says what is missing', () => {
   const model = pushModel({ state: 'on', lastError: null, desktopReady: false });
-  assert.match(model.text, /Desktop/);
-  assert.doesNotMatch(pushModel({ state: 'on', lastError: null, desktopReady: true }).text, /Desktop-App/);
+  assert.match(model.hint, /Der Desktop sendet noch keine Erinnerungen/);
+  assert.doesNotMatch(model.text, /sendet noch keine/);
+  assert.equal(pushModel({ state: 'on', lastError: null, desktopReady: true }).hint, '');
+  assert.equal(pushModel({ state: 'off', lastError: null, desktopReady: false }).hint, '');
 });
 
 test('the push model offers the test only when on and the secret exists', () => {
@@ -1075,7 +1072,7 @@ test('the editor title names the type only where both exist', () => {
   assert.equal(editorTitle('07.11.2026', 'work', true), '07.11.2026 · Arbeitszeit');
 });
 
-// --- Einstellungen › Verbindung (#461) -------------------------------------------------------------
+// --- Einstellungen › Seiten (#461) -------------------------------------------------------------
 
 import { connectionSummary, storageNotice } from '../view-model.js';
 

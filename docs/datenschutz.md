@@ -175,7 +175,7 @@ Metadaten wie die IP-Adresse).
 
 ## 11. Protokoll der Web-App
 
-Die Web-App führt ein kleines Protokoll für die Fehlersuche (Einstellungen › Debug). Es liegt nur auf dem Handy,
+Die Web-App führt ein kleines Protokoll für die Fehlersuche (Einstellungen › Über die App › Debug-Protokoll). Es liegt nur auf dem Handy,
 im Speicher des Browsers (eigene IndexedDB-Datenbank, getrennt von den Einträgen), und wird nirgendwohin
 gesendet: es verlässt das Gerät nur, wenn der Nutzer es kopiert oder teilt.
 
@@ -192,7 +192,7 @@ des Service Workers, Erlaubnis und Abo für Benachrichtigungen (ja/nein), Speich
 Kopplungsweg (LAN oder Relay) und Protokollversion. Gerätemodell, Gerätename, Adressen und Geräte-ID gehören nicht
 dazu. Wer das Protokoll in ein Ticket kopiert, gibt diese Angaben weiter.
 
-Einträge werden nach 1, 7 oder 30 Tagen gelöscht (Standard 7 Tage), höchstens 500 bleiben erhalten. Im Reiter „Debug“
+Einträge werden nach 1, 7 oder 30 Tagen gelöscht (Standard 7 Tage), höchstens 500 bleiben erhalten. Auf der Seite „Debug-Protokoll“
 lässt sich das Protokoll jederzeit sofort löschen.
 
 ## 12. Krankheitstage
