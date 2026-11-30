@@ -127,3 +127,14 @@ test('„Jetzt neu laden“ marks the update as requested, so the closing dialog
   assert.match(method('async openSettings'), /applyUpdate: \(\) => \{ this\.applyRequested = true; return this\.reloadForUpdate\(\); \}/);
   assert.match(method('maybeApplyUpdate'), /requested: this\.applyRequested/);
 });
+
+test('an update reload waits until the history steps of closed dialogs have arrived', () => {
+  // „Jetzt neu laden“ schließt vorher alle Einstellungen (zwei `history.back()`); ein Neuladen davor verwirft Chrome.
+  const reload = method('async reloadForUpdate');
+  const wait = reload.indexOf('await historySettled();');
+  assert.notEqual(wait, -1, 'reloadForUpdate wartet nicht auf den Verlauf');
+  assert.ok(wait < reload.indexOf('getRegistration'));
+  assert.match(source, /import \{[^}]*\bhistorySettled\b[^}]*\} from '\.\/views\.js';/);
+  const views = readFileSync(new URL('../views.js', import.meta.url), 'utf8');
+  assert.match(views, /export function historySettled\(\) \{\n {2}return dialogHistory \? dialogHistory\.settled\(\) : Promise\.resolve\(\);\n\}/);
+});

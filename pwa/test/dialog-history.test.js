@@ -30,6 +30,18 @@ function fakeDialog() {
   return dialog;
 }
 
+/** Wie im Browser: `close()` macht `open` sofort falsch, das Ereignis `close` kommt erst als eigene Aufgabe. */
+function browserDialog() {
+  const dialog = fakeDialog();
+  dialog.close = () => {
+    if (!dialog.open) return;
+    dialog.open = false;
+    dialog.closed += 1;
+    setTimeout(() => dialog.dispatchEvent(new Event('close')), 0);
+  };
+  return dialog;
+}
+
 test('opening a dialog adds one history entry and closing it by button takes it away again', async () => {
   const browser = fakeBrowser();
   const dialogs = createDialogHistory(browser);
@@ -152,4 +164,54 @@ test('a self-made back that fires no popstate does not swallow a later real gest
   await browser.settle();
   await browser.settle();
   assert.equal(second.open, false);
+});
+
+test('settled is fulfilled at once when no own back is under way', async () => {
+  const browser = fakeBrowser();
+  const dialogs = createDialogHistory(browser);
+  let done = false;
+  void dialogs.settled().then(() => { done = true; });
+  await Promise.resolve();
+  assert.equal(done, true);
+});
+
+test('settled waits for the popstate of every own back (a reload before it would be dropped by Chrome)', async () => {
+  const browser = fakeBrowser();
+  const dialogs = createDialogHistory({ ...browser, setTimer: () => {} });
+  const overview = browserDialog();
+  const page = browserDialog();
+  dialogs.attach(overview);
+  dialogs.attach(page);
+  page.close();
+  overview.close();
+  // Gleich danach (wie `closeAll(then)`): die `close`-Ereignisse und damit die eigenen `back()` stehen noch aus.
+  let done = false;
+  void dialogs.settled().then(() => { done = true; });
+  await Promise.resolve();
+  assert.equal(done, false);
+  await browser.settle();
+  assert.equal(done, false);
+  await browser.settle();
+  await browser.settle();
+  assert.equal(browser.depth(), 0);
+  assert.equal(done, true);
+});
+
+test('settled gives up after the expiry time when an own back fires no popstate', async () => {
+  const browser = fakeBrowser();
+  const timers = [];
+  const dialogs = createDialogHistory({ ...browser, setTimer: (fn, ms) => { timers.push({ fn, ms }); } });
+  const dialog = fakeDialog();
+  dialogs.attach(dialog);
+  browser.history.back = () => {};              // der Verlauf reagiert nicht (kein popstate)
+  dialog.close();
+  let done = false;
+  void dialogs.settled().then(() => { done = true; });
+  await browser.settle();
+  assert.equal(done, false);
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, 1000);
+  timers[0].fn();
+  await Promise.resolve();
+  assert.equal(done, true);
 });

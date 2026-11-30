@@ -217,6 +217,11 @@ function openDialog(dialog) {
   return dialog;
 }
 
+/** Erfüllt sich, wenn die Verlaufsschritte geschlossener Dialoge angekommen sind (`dialog-history.js`, `settled`). */
+export function historySettled() {
+  return dialogHistory ? dialogHistory.settled() : Promise.resolve();
+}
+
 /** Fußzeile eines Dialogs mit „Löschen“: das Löschen links, „Abbrechen“ und der Hauptknopf rechts als **eine** Gruppe.
  *  Passt alles nicht in eine Zeile (schmales Handy, langer Text wie „Reservierung löschen“), bricht die Gruppe als Ganzes um;
  *  sonst stünde „Speichern“ allein unter „Abbrechen“. `destructive` darf fehlen oder verborgen sein. */

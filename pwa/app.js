@@ -39,7 +39,7 @@ import { describeRepair, repairServiceWorker } from './sw-repair.js';
 import { createUnpairRunner } from './unpair.js';
 import { clear, focusByKey, focusState, h } from './dom.js';
 import {
-  conflictsDialog, confirmDialog, editorDialog, fatalView, hintsHost, pairView,
+  conflictsDialog, confirmDialog, editorDialog, fatalView, hintsHost, historySettled, pairView,
   lockDialog, patchHints, scanDialog, settingsDialog, sickDialog, statusBar, unpairDialog, vaultView, weekView,
 } from './views.js';
 import { canScan, scanForPairLink } from './scanner.js';
@@ -1298,6 +1298,9 @@ class App {
   }
 
   async reloadForUpdate() {
+    // Erst, wenn die Verlaufsschritte eben geschlossener Dialoge angekommen sind: „Jetzt neu laden“ schließt vorher alle
+    // Einstellungen, und ein noch ausstehendes `history.back()` verwirft in Chrome das Neuladen.
+    await historySettled();
     let registration = await navigator.serviceWorker.getRegistration();
     if (!registration?.waiting) {
       await this.checkForUpdate('manual');          // z. B. „Neu laden“ nach einer Protokoll-Meldung
