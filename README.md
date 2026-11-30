@@ -446,12 +446,12 @@ Im WLAN scheitert der Abgleich in Safari (in Firefox aus demselben Grund erwarte
 <tr>
 <td><img src="docs/screenshots/handy-woche-v1.30.0.png" alt="Wochenansicht der Web-App mit Notizen unter den Slots, heutigem Tag, einer Reservierung und der Zeile Noch ausstehend" width="200"></td>
 <td><img src="docs/screenshots/handy-editor-v1.30.0.png" alt="Tages-Editor der Web-App, Reiter Arbeitszeit mit Notizfeld und aufgeklappter Liste der bisherigen Notizen" width="200"></td>
-<td><img src="docs/screenshots/handy-verbindung-v1.30.0.png" alt="Einstellungen der Web-App, Reiter Verbindung mit Zustandskarte, Benachrichtigungen, App-Sperre, Zeiten verschieben, Notizen und Trennen" width="200"></td>
-<td><img src="docs/screenshots/handy-kategorien-v1.30.0.png" alt="Einstellungen der Web-App, Reiter Kategorien" width="200"></td>
+<td><img src="docs/screenshots/handy-einstellungen-v--VERSION--.png" alt="Einstellungen der Web-App als Übersicht: Zustandskarte, darunter die Gruppen Dieses Handy und Mit dem Desktop mit je einer Zeile und dem aktuellen Zustand" width="200"></td>
+<td><img src="docs/screenshots/handy-kategorien-v--VERSION--.png" alt="Einstellungen der Web-App, Seite Kategorien mit drei Kategorien und ihren Standardzeiten" width="200"></td>
 </tr>
 </table>
 
-*Die Web-App im Browser (von links): Woche mit Notizen unter den Slots, dem heutigen Tag, einer Reservierung und „Noch ausstehend“, Tages-Editor (Reiter „Arbeitszeit“ mit Notizfeld und aufgeklappter Liste der bisherigen Notizen), Einstellungen → Verbindung (mit Benachrichtigungen, App-Sperre, „Zeiten verschieben“, „Notizen“ und „Trennen“), Einstellungen → Kategorien. Aufgenommen in Chrome am Rechner mit Demo-Daten.*
+*Die Web-App im Browser (von links): Woche mit Notizen unter den Slots, dem heutigen Tag, einer Reservierung und „Noch ausstehend“, Tages-Editor (Reiter „Arbeitszeit“ mit Notizfeld und aufgeklappter Liste der bisherigen Notizen), die Einstellungen als Übersicht (Benachrichtigungen, Bedienung, Sicherheit & Speicher, Kategorien, Verbindung, Über die App; jede Zeile mit ihrem Zustand, Antippen öffnet die Seite), Einstellungen → Kategorien. Aufgenommen in Chrome am Rechner mit Demo-Daten.*
 
 ![Einstellungen am Rechner, Tab Mobil mit einem gekoppelten Demo-Handy](docs/screenshots/einstellungen-mobil-v1.30.0.png)
 

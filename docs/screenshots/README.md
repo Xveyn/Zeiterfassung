@@ -20,8 +20,8 @@ aktuelle Oberfläche zeigt oder eine drei Releases alte.
 | `einstellungen-mobil-v1.30.0.png` | Einstellungen, Tab „Mobil" mit einem gekoppelten Demo-Handy |
 | `handy-woche-v1.30.0.png` | Handy-Web-App: Woche mit Notizen als eigene Zeile, heutigem Tag, Reservierung und „Noch ausstehend" |
 | `handy-editor-v1.30.0.png` | Handy-Web-App: Tages-Editor, Reiter „Arbeitszeit" mit Notizfeld und aufgeklappter Liste; 390 × 1580 Pixel, damit der ganze Dialog im Bild steht |
-| `handy-verbindung-v1.30.0.png` | Handy-Web-App: Einstellungen → Verbindung (Zustandskarte, Benachrichtigungen, App-Sperre, Zeiten verschieben, Notizen, Trennen); 390 × 1330 Pixel, damit der ganze Reiter im Bild steht |
-| `handy-kategorien-v1.30.0.png` | Handy-Web-App: Einstellungen → Kategorien |
+| `handy-einstellungen-v--VERSION--.png` | Handy-Web-App: Einstellungen als Übersicht (Zustandskarte, Gruppen „Dieses Handy“ und „Mit dem Desktop“, je Zeile der Zustand) |
+| `handy-kategorien-v--VERSION--.png` | Handy-Web-App: Einstellungen → Kategorien |
 | `handy-einrichtung-v1.30.0.png` | Handy-Web-App: Einrichtungs-Screen vor dem Koppeln (Chrome auf Android, User-Agent per CDP gesetzt) |
 
 ## Neue Screenshots aufnehmen
@@ -89,7 +89,16 @@ stehen. Fällt heute auf Donnerstag oder Freitag, kurze Tage nehmen (wie oben): 
 Was sich beim Aufnehmen ändert, ohne dass es im Bild stehen soll:
 
 - **Speicher-Hinweis:** der Test-Browser bekommt keinen dauerhaften Speicher, die Web-App zeigt dann ihre Warnung.
-  Vor dem Laden `navigator.storage.persist` auf „gewährt“ setzen (`page.addInitScript`), dann erscheint sie nicht.
+  Vor dem Laden `navigator.storage.persist` und `navigator.storage.persisted` auf „gewährt“ setzen (`page.addInitScript`),
+  dann erscheint sie nicht, und die Übersicht der Einstellungen zeigt „Speicher dauerhaft“ ohne gelben Punkt.
+- **App-Sperre:** ohne Plattform-Authenticator zeigt die Übersicht „Sperre nicht verfügbar“. Ein virtueller
+  Authenticator vor dem Laden (CDP `WebAuthn.addVirtualAuthenticator` mit `transport: 'internal'` und
+  `hasUserVerification`) macht daraus „Sperre aus“ wie auf einem Handy mit Bildschirmsperre.
+- **Build-Kennung:** der Dev-Server stempelt `dev-<Hash>`; in der Zeile „Über die App“ der Übersicht vor der Aufnahme
+  durch die Kennung ersetzen, die Pages für den aufgenommenen Stand zeigte (`N/X.Y.Z (sha)`, `scripts/pwa_stamp.py`).
+- **Scrollleiste:** `html { scrollbar-gutter: stable }` hält in einem Desktop-Browser rechts 15 Pixel frei, die
+  Kopfzeile der Einstellungen endet dann vor dem Bildrand. Ein Browser-Kontext mit `isMobile: true` (überlagernde
+  Leisten wie am Handy) vermeidet das.
 - **Fokusrahmen:** ein Dialog setzt beim Öffnen den Fokus auf den ersten Knopf, im Bild steht dann ein gelber
   Rahmen. Per eingeschleustem CSS ausblenden (`:focus, :focus-visible { outline: none !important }`); `blur()` am
   fokussierten Knopf lässt den Screenshot in Playwright hängen.
