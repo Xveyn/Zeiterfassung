@@ -262,6 +262,14 @@ def app_updates(raw: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+# Ziele von „Über Zeiterfassung“. Die Seite „Über die App“ der Handy-App verweist auf
+# dieselben (`PROJECT_LINKS` in `pwa/settings-overview.js`); ein Test hält beide und
+# `updater.REPO` zusammen.
+PROJECT_URL = "https://github.com/Xveyn/Zeiterfassung"
+ISSUES_URL = f"{PROJECT_URL}/issues"
+CONTRIBUTING_URL = f"{PROJECT_URL}/blob/master/CONTRIBUTING.md"
+
+
 # ---- Updates -------------------------------------------------------------
 
 def update_tab_updates(raw: Mapping[str, Any]) -> dict[str, Any]:

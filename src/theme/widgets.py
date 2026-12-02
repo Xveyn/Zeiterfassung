@@ -14,7 +14,7 @@ from src.theme.palette import (
     ACCENT, ACCENT_DISABLED, ACCENT_HOVER, BG, CELL_BG, CELL_BG_HOVER,
     ENTRY_BG, TEXT, TEXT_DISABLED, TEXT_MUTED,
 )
-from src.theme.fonts import FONT, FONT_BOLD, FONT_SMALL, px
+from src.theme.fonts import FONT, FONT_BOLD, FONT_LINK, FONT_SMALL, px
 
 
 class _ToggleColors(TypedDict):
@@ -243,6 +243,18 @@ def label_button(
         w.bind("<Leave>", on_leave)
 
     return frame
+
+
+def link_label(parent, text, command, *, bg=BG):
+    """Ein Link im Fließtext: unterstrichen in ACCENT wie die Links der
+    Datenschutzhinweise, beim Überfahren ACCENT_HOVER. Ein Label statt eines
+    Knopfs, weil er in einer Textzeile steht und kein Kasten sein soll."""
+    label = tk.Label(parent, text=text, font=FONT_LINK, bg=bg, fg=ACCENT,
+                     cursor="hand2")
+    label.bind("<Button-1>", lambda _e: command())
+    label.bind("<Enter>", lambda _e: label.config(fg=ACCENT_HOVER))
+    label.bind("<Leave>", lambda _e: label.config(fg=ACCENT))
+    return label
 
 
 def primary_button(parent, text, command, font=FONT_BOLD, padx=16, pady=4):
