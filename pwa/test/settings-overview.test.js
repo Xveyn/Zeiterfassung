@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { settingsOverview, settingsCard } from '../settings-overview.js';
+import { CONTRIBUTING_URL, ISSUES_URL, PROJECT_URL, settingsOverview, settingsCard } from '../settings-overview.js';
 
 const row = (overview, id) => overview.groups.flatMap((g) => g.rows).find((r) => r.id === id);
 const pair = (r) => [r.status, r.attention];
@@ -90,4 +90,10 @@ test('foreign or missing data never throws and falls back to plain words', () =>
 test('a null sub-object counts as missing', () => {
   const o = settingsOverview({ push: null, controls: null, security: null, categories: null, connection: null, about: null, card: null });
   assert.equal(row(o, 'push').status, 'Aus');
+});
+
+test('the project links of the about page all point into the one repository', () => {
+  assert.match(PROJECT_URL, /^https:\/\/github\.com\/[^/]+\/[^/]+$/);
+  assert.equal(ISSUES_URL, `${PROJECT_URL}/issues`);
+  assert.equal(CONTRIBUTING_URL, `${PROJECT_URL}/blob/master/CONTRIBUTING.md`);
 });
