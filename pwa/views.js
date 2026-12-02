@@ -13,7 +13,7 @@ import { createDialogHistory } from './dialog-history.js';
 import { PRIVACY_URL } from './relay-client.js';
 import { RESERVATION_CALENDAR_NOTE } from './messages.js';
 import { MAX_NAME_LENGTH, blockSignature, moveRow, rowsToBlock, timesSummary, validateCategoryRows } from './categories.js';
-import { PAGE_TITLES, settingsCard } from './settings-overview.js';
+import { CONTRIBUTING_URL, ISSUES_URL, PAGE_TITLES, PROJECT_URL, settingsCard } from './settings-overview.js';
 import { symbol } from './symbols.js';
 import {
   QUICK_END_MINUTES, QUICK_PAUSES, addToTime, categoryDisplay, categoryOptions, categoryRemovalText,
@@ -81,10 +81,11 @@ export function statusBar(handlers) {
 
 // --- Koppeln ----------------------------------------------------------------------------------------
 
-/** Link auf die Datenschutzhinweise; öffnet in einem neuen Tab, damit die Web-App (und ein halb ausgefülltes
- *  Koppel-Formular) stehen bleibt. */
-const privacyLink = (label = 'Datenschutzhinweise') =>
-  h('a', { href: PRIVACY_URL, target: '_blank', rel: 'noopener noreferrer' }, label);
+/** Link, der in einem neuen Tab öffnet, damit die Web-App (und ein halb ausgefülltes Koppel-Formular) stehen bleibt. */
+const externalLink = (href, label) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label);
+
+/** Link auf die Datenschutzhinweise. */
+const privacyLink = (label = 'Datenschutzhinweise') => externalLink(PRIVACY_URL, label);
 
 /** Der Einrichtungs-Screen (#496): Logo, Titel, nummerierte Schritte, der eine rote Knopf und, grau und
  *  eingeklappt, die Nebenwege. Ein Nebenweg mit `action` ist ein Knopf, einer ohne nur ein Hinweis. */
@@ -1294,9 +1295,9 @@ function connectionPage(model, ctx) {
   ] }, ctx);
 }
 
-/** Seite „Über die App“: Version, Updates, „Probleme“ (Reparieren, Debug-Protokoll) und der Datenschutz-Link. „Jetzt neu
- *  laden“ schließt vorher alle Einstellungen; „Reparieren“ nicht: gelingt es, lädt die App selbst neu, scheitert es, muss
- *  der Text hier stehen. */
+/** Seite „Über die App“: Version, Updates, „Probleme“ (Reparieren, Debug-Protokoll), „Projekt“ (Quellcode, Issues,
+ *  Mitwirken) und der Datenschutz-Link. „Jetzt neu laden“ schließt vorher alle Einstellungen; „Reparieren“ nicht:
+ *  gelingt es, lädt die App selbst neu, scheitert es, muss der Text hier stehen. */
 function aboutPage({ build, update }, ctx) {
   const { handlers, closeAll, open } = ctx;
   const updateStatus = h('dd', { role: 'status' }, updateStatusText(update.state, update.detail));
@@ -1339,6 +1340,11 @@ function aboutPage({ build, update }, ctx) {
       h('p', { class: 'muted' }, 'Meldet die Suche einen Fehler wie „ServiceWorker cannot be started“, hilft „Reparieren“: der Service Worker wird neu eingerichtet und die Seite lädt neu. Einträge und Kopplung bleiben erhalten. Braucht eine Internetverbindung.'),
       button([h('span', { class: 'title' }, 'Debug-Protokoll'), h('span', { class: 'chev', 'aria-hidden': 'true' }, '›')],
         () => void open('debug', 'about-debug'), 'settings-row', { 'data-focus': 'about-debug' })),
+    h('section', { class: 'project' },
+      h('h3', {}, 'Projekt'),
+      h('p', {}, 'Quellcode: ', externalLink(PROJECT_URL, PROJECT_URL.replace('https://', ''))),
+      h('p', {}, 'Fehler melden oder mitmachen: ', externalLink(ISSUES_URL, 'Issues'), ' · ',
+        externalLink(CONTRIBUTING_URL, 'Mitwirken'))),
     h('p', { class: 'muted' }, privacyLink()),
   ] }, ctx);
 }

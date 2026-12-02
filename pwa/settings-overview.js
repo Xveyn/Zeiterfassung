@@ -13,6 +13,12 @@ export const SETTINGS_ROWS = [
 
 export const SETTINGS_GROUPS = { device: 'Dieses Handy', desktop: 'Mit dem Desktop' };
 
+// Verweise der Seite „Über die App“ aufs Projekt: dieselben Ziele wie „Über Zeiterfassung“ am Desktop
+// (`tab_rules.PROJECT_URL`, `ISSUES_URL`, `CONTRIBUTING_URL`); ein Test hält beide zusammen.
+export const PROJECT_URL = 'https://github.com/Xveyn/Zeiterfassung';
+export const ISSUES_URL = 'https://github.com/Xveyn/Zeiterfassung/issues';
+export const CONTRIBUTING_URL = 'https://github.com/Xveyn/Zeiterfassung/blob/master/CONTRIBUTING.md';
+
 export const PAGE_TITLES = { ...Object.fromEntries(SETTINGS_ROWS.map((r) => [r.id, r.title])), debug: 'Debug-Protokoll' };
 
 /** Statuskarte für Übersicht und Seite „Verbindung“; offline geht vor einem fehlgeschlagenen Abgleich. */

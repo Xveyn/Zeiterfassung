@@ -311,7 +311,8 @@ details.tech dl { margin-top: 0; }
 .tile.warn::after, .tile.info::after { content: ""; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--cell); }
 .tile.warn::after { background: var(--warn); }
 .tile.info::after { background: var(--info); }
-.problems { margin: 16px 0 12px; }
+.problems, .project { margin: 16px 0 12px; }
+.project a { overflow-wrap: anywhere; }
 
 /* Die Sperre (#490) deckt den ganzen Bildschirm. `display` gilt nur im offenen Zustand: sonst überstimmte es das Verborgene
    des geschlossenen Dialogs. */

@@ -1,4 +1,5 @@
-"""Tab „App": Fenster, Darstellung (Skalierung) und Daten (Datenordner, Import)."""
+"""Tab „App": Fenster, Darstellung (Skalierung), Daten (Datenordner, Import),
+Datenschutz und „Über Zeiterfassung“ (Verweise aufs Projekt)."""
 
 import logging
 import os
@@ -6,6 +7,7 @@ import platform
 import sys
 import tkinter as tk
 import traceback
+import webbrowser
 from tkinter import messagebox, ttk
 
 from src import dpi, removal
@@ -16,13 +18,15 @@ from src.autostart import (
 from src.dialogs.settings_dialog.fields import FieldSet
 from src.dialogs.settings_dialog.form_model import SaveOutcome
 from src.dialogs.settings_dialog.tab_rules import (
-    app_updates, autostart_path_hint, slider_percent,
+    CONTRIBUTING_URL, ISSUES_URL, PROJECT_URL, app_updates, autostart_path_hint,
+    slider_percent,
 )
 from src.logging_setup import get_log_dir
 from src.platform_open import open_folder
 from src.theme import (
-    ACCENT, BG, CELL_BG, FONT, TEXT_MUTED, Form, px, scaled_window_fits,
-    themed_askyesno, themed_showerror, themed_showinfo, workarea_for,
+    ACCENT, BG, CELL_BG, FONT, TEXT, TEXT_MUTED, Form, link_label, px,
+    scaled_window_fits, themed_askyesno, themed_showerror, themed_showinfo,
+    workarea_for,
 )
 
 
@@ -118,12 +122,13 @@ class AppTab:
 
         # --- Daten ---
         form.section("Daten")
-        # Zwei Reihen statt einer: drei Knöpfe nebeneinander würden bei großer
-        # Skalierung den Dialog verbreitern.
-        form.buttons(("Datenordner öffnen", self._open_data_folder),
-                     ("Log-Ordner öffnen", self._open_log_folder))
+        # Eine Reihe: die drei Knöpfe bleiben auf jeder Skalierungsstufe (75–200 %)
+        # schmaler als die Reiterleiste, verbreitern den Dialog also nicht.
+        data_buttons = [("Datenordner öffnen", self._open_data_folder),
+                        ("Log-Ordner öffnen", self._open_log_folder)]
         if storage is not None:
-            form.buttons(("Daten importieren", self._open_import_dialog))
+            data_buttons.append(("Daten importieren", self._open_import_dialog))
+        form.buttons(*data_buttons)
         form.hint("Im Datenordner liegen Einträge, Einstellungen und "
                   "credentials.json. Importiert werden geteilte Arbeitszeiten "
                   "(JSON-Datei aus „Teilen“). Das Log "
@@ -140,6 +145,15 @@ class AppTab:
         form.section("Datenschutz")
         form.buttons(("Datenschutzhinweise", self._open_privacy))
         form.hint("Was die Handy-Erfassung über den Relay weitergibt und wo es liegt.")
+
+        # --- Über Zeiterfassung ---
+        form.section("Über Zeiterfassung")
+        form.block(_link_line(body, "Quellcode:",
+                              (PROJECT_URL.removeprefix("https://"), PROJECT_URL)),
+                   pady=(4, 2))
+        form.block(_link_line(body, "Fehler melden oder mitmachen:",
+                              ("Issues", ISSUES_URL), ("Mitwirken", CONTRIBUTING_URL)),
+                   pady=(2, 4))
 
         self.autostart_var = autostart_var
         self.always_on_top_var = always_on_top_var
@@ -283,3 +297,23 @@ class AppTab:
             "abgeschnitten. Die Einstellungen bleiben über das Zahnrad "
             "oben erreichbar.\n\nTrotzdem übernehmen?",
         )
+
+
+def _link_line(parent, prefix, *links):
+    """Eine Textzeile „prefix link · link …“; jeder Link öffnet seine Adresse im Browser."""
+    line = tk.Frame(parent, bg=BG)
+    tk.Label(line, text=prefix, font=FONT, bg=BG, fg=TEXT).pack(side=tk.LEFT)
+    for i, (text, url) in enumerate(links):
+        if i:
+            tk.Label(line, text="·", font=FONT, bg=BG, fg=TEXT_MUTED).pack(side=tk.LEFT)
+        link_label(line, text, lambda u=url: open_link(u)).pack(side=tk.LEFT, padx=(4, 4))
+    return line
+
+
+def open_link(url):
+    """Öffnet eine Projektadresse im Standardbrowser."""
+    try:
+        webbrowser.open(url)
+    except Exception:
+        # Nur ein Verweis: ohne startbaren Browser bleibt der Dialog stehen, das Log nennt den Grund.
+        logging.getLogger(__name__).warning("Browser nicht gestartet: %s", url, exc_info=True)

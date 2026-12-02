@@ -102,7 +102,8 @@ test('a day whose reservation is done shows no planned list', () => {
 
 test('the privacy notice is linked from the pairing screen and the notifications, connection and about pages, opening safely in a new tab', () => {
   assert.match(views, /import \{ PRIVACY_URL \} from '\.\/relay-client\.js'/);
-  assert.match(views, /href: PRIVACY_URL, target: '_blank', rel: 'noopener noreferrer'/);
+  assert.match(views, /const externalLink = \(href, label\) => h\('a', \{ href, target: '_blank', rel: 'noopener noreferrer' \}, label\);/);
+  assert.match(views, /const privacyLink = \(label = 'Datenschutzhinweise'\) => externalLink\(PRIVACY_URL, label\);/);
   assert.match(readFileSync(new URL('../relay-client.js', import.meta.url), 'utf8'), /export const PRIVACY_URL = '\.\/datenschutz\.html';/);
   // Alle Stellen rufen den Helfer: der Koppel-Bildschirm und die Seiten der Einstellungen.
   const pair = /export function pairView[\s\S]*?\n\}\r?\n/.exec(views)[0];
@@ -110,6 +111,14 @@ test('the privacy notice is linked from the pairing screen and the notifications
   for (const name of ['pushPage', 'connectionPage', 'aboutPage']) {
     assert.match(new RegExp(`function ${name}[\\s\\S]*?\\n\\}\\r?\\n`).exec(views)[0], /privacyLink\(\)/, name);
   }
+});
+
+test('the about page links source, issues and contributing, opening in a new tab', () => {
+  const about = /function aboutPage[\s\S]*?\n\}\r?\n/.exec(views)[0];
+  for (const target of ['PROJECT_URL', 'ISSUES_URL', 'CONTRIBUTING_URL']) {
+    assert.match(about, new RegExp(`externalLink\\(${target},`), target);
+  }
+  assert.match(rule('.project a'), /overflow-wrap:\s*anywhere/);   // die Adresse bricht bei 280 px um
 });
 
 test('links in the web app use the accent colour, not the browser default', () => {

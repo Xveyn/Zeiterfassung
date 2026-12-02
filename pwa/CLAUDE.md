@@ -121,7 +121,9 @@ ES-Module flach im Ordner:
   (s. „Zurück-Geste und Vollbild-Einstellungen“). `settled()` (in `views.js` als `historySettled()`) wartet, bis die eigenen
   `history.back()` gelaufen sind, höchstens 1 s; `reloadForUpdate` braucht es vor dem Neuladen.
 - `settings-overview.js` — Modell der Einstellungs-Übersicht, DOM-frei: `SETTINGS_ROWS` (die sechs Seiten in zwei Gruppen),
-  `PAGE_TITLES`, `settingsCard`, `settingsOverview` (Zeilen mit Statustext und Markierung `warn`/`info`). `symbols.js` — die
+  `PAGE_TITLES`, `settingsCard`, `settingsOverview` (Zeilen mit Statustext und Markierung `warn`/`info`) und die Adressen
+  der Seite „Über die App“ (`PROJECT_URL`, `ISSUES_URL`, `CONTRIBUTING_URL`; dieselben wie „Über Zeiterfassung“ am Desktop,
+  `tab_rules.py`, ein Test hält beide zusammen). `symbols.js` — die
   Symbole der Zeilen (SVG über `createElementNS`).
 - `datenschutz.html`, `privacy-view.js`, `privacy-doc.js` — die Datenschutzseite der Web-App: `privacy-doc.js`
   zerlegt `docs/datenschutz.md` (Gegenstück zu `src/privacy_doc.py`), `privacy-view.js` baut die Seite
@@ -545,7 +547,8 @@ Jede Seite öffnet aus der Übersicht (s. „Einstellungen und Kategorien“). I
   gültig bis), der Hinweis zum älteren Desktop, „Neu koppeln“, **eingeklappt** (`<details>`) die „Technischen Details“
   (Desktop-Version, Plattform, Adresse, Speicher, Verlauf) und „Trennen“.
 - **Über die App:** Build-Kennung, „Nach Updates suchen“, „Updates automatisch einspielen“, „Reparieren“, der Eintrag
-  „Debug-Protokoll“ (dritte Ebene) und der Datenschutz-Link.
+  „Debug-Protokoll“ (dritte Ebene), „Projekt“ (Quellcode, Issues, Mitwirken; öffnen in einem neuen Tab) und der
+  Datenschutz-Link.
 
 Dazu gilt:
 

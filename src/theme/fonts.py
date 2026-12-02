@@ -34,6 +34,7 @@ FONT_HEADER = "AppFontHeader"
 FONT_HEADER_SMALL = "AppFontHeaderSmall"
 FONT_FOOTER = "AppFontFooter"
 FONT_TOOLTIP = "AppFontTooltip"
+FONT_LINK = "AppFontLink"
 
 # name → (Basis-Punktgröße, weight); die Größe wird in init_fonts × Faktor gesetzt.
 _APP_FONTS: dict[str, tuple[int, Literal["normal", "bold"]]] = {
@@ -45,7 +46,11 @@ _APP_FONTS: dict[str, tuple[int, Literal["normal", "bold"]]] = {
     FONT_HEADER_SMALL: (12, "bold"),
     FONT_FOOTER: (12, "bold"),
     FONT_TOOLTIP: (9, "normal"),
+    FONT_LINK: (10, "normal"),
 }
+
+# Unterstrichen angelegt: Links sehen aus wie Links (`widgets.link_label`).
+_UNDERLINED = frozenset({FONT_LINK})
 
 # Standard-Tk-Fonts werden mitskaliert, damit Widgets ohne explizites font=…
 # (Default-Font) ebenfalls mitziehen — Parität zum früheren `tk scaling`.
@@ -130,7 +135,8 @@ def init_fonts(root, scale):
     for name, (size, weight) in _APP_FONTS.items():
         _APP_FONT_OBJECTS.append(
             tkfont.Font(root=root, name=name, family=FONT_FAMILY,
-                        size=scaled_size(size, scale), weight=weight))
+                        size=scaled_size(size, scale), weight=weight,
+                        underline=name in _UNDERLINED))
     for name in _STANDARD_FONTS:
         try:
             f = tkfont.nametofont(name)
