@@ -662,7 +662,8 @@ Check-in ist der Plan samt Signatur genau der ohne das Feature (`reminder-plan-c
   auschecken lässt er sich nur mit früher gelegtem Start, sonst bleibt Verwerfen.
 - **Die Rückfrage rechnet beim Bestätigen nicht neu** (nur beim Öffnen): bleibt sie über Mitternacht offen oder erledigt
   ein Abgleich den Slot inzwischen, gilt der Check-in trotzdem.
-- **„Krank melden“** geht während der Schicht; danach sperrt der Krankheitstag den Check-out, es bleibt nur Verwerfen.
+- **„Krank melden“** geht während der Schicht; danach sperrt der Krankheitstag den Check-out (der Dialog bietet nur
+  Verwerfen und Abbrechen). Auschecken geht erst wieder nach „Krankheit entfernen“.
 - **Seite „Benachrichtigungen“** sagt ohne `reminders`-Block „Der Desktop sendet noch keine Erinnerungen …“ (Übersicht:
   „An · Desktop sendet noch keine“), auch wenn Check-in-Erinnerungen laufen.
 - **Zurückdatierter Start:** liegt der Start früher als der echte Check-in und ist der Abstand zum Check-out negativ, kann
