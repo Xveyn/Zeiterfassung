@@ -748,8 +748,9 @@ export class Store {
 
   /** Markiert einen Tag als vom Server abgelehnt — aber nur, wenn er noch die Version hat, die
    *  gesendet wurde (`version`): wurde er seither geändert, gilt die Ablehnung der älteren
-   *  Fassung nicht für die neue. Solange ein Check-out den Tag schreibt, tut es nichts: die Ablehnung gilt der
-   *  Fassung davor, und dieser unbedingte Schreibvorgang überschriebe den ausgecheckten Slot. */
+   *  Fassung nicht für die neue. Solange ein Check-out für den Tag läuft (vom ersten Lesen bis zum letzten Versuch),
+   *  tut es nichts: die Ablehnung gilt der Fassung davor, und dieser unbedingte Schreibvorgang überschriebe den
+   *  ausgecheckten Slot. */
   async markDayError(date, message, version) {
     if (date === this._checkoutDay) return;
     const record = this._days.get(date);
@@ -808,7 +809,16 @@ export class Store {
    *  @param {{ start: string, end: string, pause: number, notiz?: string, shift: Shift }} input
    *  @returns {Promise<void>} */
   async checkout({ start, end, pause, notiz = '', shift }) {
-    return this._queueMeta(() => this._writeCheckout({ start, end, pause, notiz, expected: shift }));
+    return this._queueMeta(async () => {
+      // Vom ersten Lesen bis zum letzten Versuch tut `markDayError` für diesen Tag nichts: sein unbedingtes Schreiben
+      // überschriebe den ausgecheckten Slot, auch wenn es vor dem Schreiben des Check-outs beginnt und danach ankommt.
+      this._checkoutDay = shift?.date ?? null;             // ohne Schicht wirft `_writeCheckout` `none`
+      try {
+        await this._writeCheckout({ start, end, pause, notiz, expected: shift });
+      } finally {
+        this._checkoutDay = null;
+      }
+    });
   }
 
   /** Der Körper von `checkout`.
@@ -852,7 +862,6 @@ export class Store {
       record.dirty_version = Math.max(record.dirty_version, (this._days.get(shift.date)?.dirty_version ?? 0) + 1);
       /** @type {Meta} */
       const next = { ...fresh, checkin_shift: null };
-      this._checkoutDay = shift.date;
       try {
         await this._commit([
           { store: 'entries', op: 'put', key: shift.date, value: record },
@@ -865,8 +874,6 @@ export class Store {
         if (!(error instanceof StaleWriteError)) throw error;
         failure = error;
         continue;
-      } finally {
-        this._checkoutDay = null;
       }
       if (this._frozen) return;
       this._days.set(shift.date, record);

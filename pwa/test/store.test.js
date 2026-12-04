@@ -3106,6 +3106,71 @@ bothModes('markDayError during the checkout commit leaves the slot and the clear
   }
 });
 
+bothModes('markDayError while the checkout reads writes nothing, even if its write would land late', async () => {
+  const backend = createMemoryBackend();
+  // Unter dem Vault festgehalten: ein langsames Versiegeln ließe das Schreiben von markDayError nach dem Check-out ankommen.
+  const { adapter: raw, held } = heldAdapter(createMemoryAdapter(backend));
+  const { adapter, holdAt } = gatedAdapter(activeKeys ? createVaultAdapter(raw, { keys: activeKeys, encrypt: true }) : raw);
+  const store = await loaded(adapter);
+  await store.saveDay(TODAY, [OTHER]);
+  const { versions } = store.snapshotDirty();                         // gesendet; die Antwort lehnt den Tag ab
+  await store.checkin(SHIFT);
+  const gate = holdAt('read', 'entries');
+  const checking = store.checkout(CHECKOUT);
+  await gate.reached;                                                 // der Check-out hat den Tag gelesen
+
+  raw.hold = 1;
+  const marking = store.markDayError(TODAY, 'abgelehnt', versions[TODAY]);
+  for (let i = 0; i < 10; i += 1) await nextTask();
+  raw.hold = 0;
+  gate.open();
+  await checking;
+  for (const release of [...held]) release();
+  await marking;
+
+  for (const tab of [store, await fresh(backend)]) {
+    const day = tab.getDay(TODAY);
+    assert.deepEqual(day.slots, [CHECKED_OUT, OTHER]);
+    assert.equal(day.error, null);
+    assert.equal(tab.getMeta().checkin_shift, null);
+  }
+});
+
+test('after a checkout, succeeded or refused, markDayError marks the day again', async () => {
+  const marks = async (store) => {
+    await store.markDayError(TODAY, 'abgelehnt');
+    return store.getDay(TODAY).error;
+  };
+  // Erfolg
+  const { stores: [done] } = await tabs(1);
+  await done.checkin(SHIFT);
+  await done.checkout(CHECKOUT);
+  assert.equal(await marks(done), 'abgelehnt');
+  // Abgelehnt beim Prüfen des Tages (überlappt)
+  const { stores: [refused] } = await tabs(1);
+  await refused.saveDay(TODAY, [{ start: '09:00', end: '10:00', pause: 0, kategorie: '' }]);
+  await refused.checkin(SHIFT);
+  await assert.rejects(refused.checkout(CHECKOUT), isCheckinError('invalid'));
+  assert.equal(await marks(refused), 'abgelehnt');
+  // Gescheitert beim Schreiben
+  const inner = createMemoryAdapter();
+  let failing = false;
+  const broken = await loaded({
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, options) => {
+      if (failing) { failing = false; throw new Error('Speicher voll'); }
+      return inner.batch(ops, options);
+    },
+  });
+  await broken.saveDay(TODAY, [OTHER]);
+  await broken.checkin(SHIFT);
+  failing = true;
+  await assert.rejects(broken.checkout(CHECKOUT), /Speicher voll/);
+  assert.equal(await marks(broken), 'abgelehnt');
+});
+
 bothModes('checkout after a failed saveDay keeps its slot unsent when the sync of that save answers', async () => {
   const backend = createMemoryBackend();
   const inner = tabAdapter(backend, activeKeys);

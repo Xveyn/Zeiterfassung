@@ -591,9 +591,10 @@ Seite in `views.js` (`checkinDialog`, `checkoutDialog`, `checkinPage`), Ablauf i
   einem an der Datenbank gescheiterten `saveDay` trägt er schon die nächste, ein Abgleich kann sie gesendet haben, und
   dessen Antwort hielte den ausgecheckten Tag sonst für bestätigt. Tag und Meta (`checkin_shift: null`) gehen in **einem** `batch`,
   bedingt auf beide Bezugspunkte; bei `StaleWriteError` von vorn, bis `MAX_WRITE_ATTEMPTS`. Der Speicher folgt erst nach
-  Erfolg. So gibt es nie einen Slot ohne Ende der Schicht und nie eine verlorene Schicht. Während des Schreibens tut
-  `markDayError` für diesen Tag nichts (`_checkoutDay`): die Ablehnung gilt der Fassung davor, und sein unbedingtes
-  Schreiben überschriebe den ausgecheckten Slot. Danach ist es ein gewöhnlicher Slot, der mit dem nächsten Abgleich geht.
+  Erfolg. So gibt es nie einen Slot ohne Ende der Schicht und nie eine verlorene Schicht. Vom ersten Lesen bis zum
+  letzten Versuch tut `markDayError` für diesen Tag nichts (`_checkoutDay`, gesetzt in `checkout`): die Ablehnung gilt
+  der Fassung davor, und sein unbedingtes Schreiben überschriebe den ausgecheckten Slot, auch eines, das vor dem
+  Schreiben des Check-outs beginnt und danach ankommt. Danach ist es ein gewöhnlicher Slot, der mit dem nächsten Abgleich geht.
 - **Vergessener Check-out.** Liegt der Tag der Schicht zurück (`forgottenCheckout`), steht in der Woche der nicht
   schließbare Hinweis „Check-out vom Mo 07.12. fehlt“ mit „Check-out“, und beim Start (Kaltstart, Neuladen) öffnet einmal
   der Check-out-Dialog, außer eine Klick-Adresse gewinnt (s. „Benachrichtigungen“). Ein Ende nach Mitternacht gibt es nicht.
