@@ -527,7 +527,7 @@ test('the token in the answer is stored together with the days', async () => {
   const adapter = createMemoryAdapter();
   const batches = [];
   const original = adapter.batch.bind(adapter);
-  adapter.batch = async (ops) => { batches.push(ops); return original(ops); };
+  adapter.batch = async (ops, options) => { batches.push(ops); return original(ops, options); };
   const { client } = await make({ adapter });
   batches.length = 0;
 
@@ -688,7 +688,9 @@ test('a day saved while the sync reloads the store goes out in that sync and is 
       }
       return rows;
     },
-    batch: (ops) => inner.batch(ops),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: (ops, options) => inner.batch(ops, options),
   };
   const desk = fixture('sync-response.json');
   const { store, fetchFn } = await make({ adapter, handler: (_url, _init, _count, call) => {

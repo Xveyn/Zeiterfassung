@@ -10,11 +10,16 @@
 // inzwischen erneut geändert, bleibt die lokale Fassung stehen und der nächste Abgleich
 // merged erneut.
 //
-// Jede mutierende Methode ändert den Cache synchron und ruft danach EINMAL
-// `_commit(ops)` (schreibt über `adapter.batch`): ein Tag und das neue Token werden nie getrennt geschrieben.
+// Jede mutierende Methode für Tage und Reservierungen (und `applyResponse`) ändert den Cache synchron und ruft danach
+// EINMAL `_commit(ops)` (schreibt über `adapter.batch`): ein Tag und das neue Token werden nie getrennt geschrieben.
 // Transaktionen entstehen in Aufrufreihenfolge, eine zusätzliche Warteschlange braucht
 // es nicht. Scheitert das Schreiben, wirft die Methode; der Cache ist dem Speicher dann
 // voraus, und die Oberfläche meldet den Fehler.
+//
+// Jede andere Änderung der Meta läuft über `updateMeta`: es liest die Meta frisch, rechnet die Änderung auf diesem
+// Stand und schreibt bedingt; hat ein anderer Tab sie seit dem Lesen geändert, beginnt es von vorn. So überschreibt
+// ein veralteter Tab keine Felder, die ein anderer geschrieben hat (Krankheitstage, Kategorien, Zähler). Der Speicher
+// übernimmt danach den geschriebenen Stand; `setMeta` mischt seinen Patch zusätzlich sofort ein.
 import { addDays, isIsoDate, localIsoDate, normalizeSlots, utcStamp, validateSlots } from './minutes.js';
 import { normalizeSlotOrder, sortedSlots } from './slot-order.js';
 import {
@@ -25,6 +30,7 @@ import { aheadDays } from './window-policy.js';
 import { blockSignature, categoryRows, validateCategoryRows } from './categories.js';
 import { checkNote } from './notes.js';
 import { MAX_SICK_BLOCK_DAYS, sickRange } from './sick.js';
+import { StaleWriteError } from './write-guard.js';
 
 /** Ein Krankheitstag des Handys (Meta `sick`, Schlüssel = Datum). `minutes` ist `null`, solange der Desktop sie
  *  nicht gerechnet hat; ein Tombstone trägt 0. Versionen wie bei den Tagen.
@@ -135,6 +141,9 @@ const DEFAULT_META = Object.freeze({
   server_time: '',
 });
 
+/** So oft beginnt ein bedingtes Schreiben neu, wenn ein anderer Tab dazwischen geschrieben hat. */
+export const MAX_WRITE_ATTEMPTS = 5;
+
 const MAX_RESERVATIONS_PER_REQUEST = 400;      // Gegenstück zu `MAX_RESERVATIONS` in src/mobile_reservations.py
 const MAX_SICK_PER_REQUEST = 400;              // Gegenstück zu `MAX_SICK_DAYS` in src/mobile_sick.py
 const FUTURE_LIMIT_MS = 14 * 60 * 1000;
@@ -156,6 +165,14 @@ function cleanSickRecords(raw) {
       error: typeof error === 'string' ? error : null };
   }
   return out;
+}
+
+/** Die Meta aus einem gespeicherten Wert: Standardwerte für fehlende Felder, unbrauchbare Krankheitstage entfallen.
+ *  @param {any} stored  der Wert des Datensatzes `meta`; fehlt er oder ist er kein Objekt, gelten die Standardwerte
+ *  @returns {Meta} */
+function normalizeMeta(stored) {
+  const meta = { ...structuredClone(DEFAULT_META), ...(isObject(stored) ? stored : {}) };
+  return { ...meta, sick_capable: meta.sick_capable === true, sick: cleanSickRecords(meta.sick) };
 }
 
 function signature(slots) {
@@ -198,33 +215,59 @@ export class Store {
     this._unsettled = new Map();
     /** @type {Set<Set<string>>} Je laufendem `load()` die Schlüssel, die währenddessen geschrieben werden. */
     this._loadWatchers = new Set();
+    /** @type {Set<Promise<void>>} Je laufendem Schreibvorgang ein Versprechen, das an seinem Ende erfüllt wird. */
+    this._inflight = new Set();
+    /** @type {{ patch: Partial<Meta> }[]} Die Patches der `setMeta`-Aufrufe dieses Tabs, deren Schreiben noch läuft,
+     *  in Aufrufreihenfolge: sie stehen schon im Speicher und bleiben dort, bis ihr Schreiben fertig ist. */
+    this._pendingMeta = [];
+    this._frozen = false;
   }
 
-  /** Schreibt `ops` über den Adapter, als eine Transaktion. Bis das Schreiben abgeschlossen ist, gilt jeder Schlüssel
+  /** Schreibt `ops` über den Adapter, als eine Transaktion, nur wenn jeder Datensatz in `expect` noch seinem
+   *  Bezugspunkt entspricht (sonst `StaleWriteError`). Bis das Schreiben abgeschlossen ist, gilt jeder Schlüssel
    *  als offen, und ein laufendes `load()` erfährt von ihm: der Stand im Speicher ist dann neuer als das, was
-   *  `load()` liest (#564). */
-  async _commit(ops) {
+   *  `load()` liest (#564).
+   *  @param {{ store: string, op: string, key: string, value?: any }[]} ops
+   *  @param {{ expect?: { store: string, key: string, baseline: any }[] }} [options] */
+  async _commit(ops, { expect = [] } = {}) {
     const marks = ops.map(({ store, key }) => writeMark(store, key));
     for (const mark of marks) {
       this._unsettled.set(mark, (this._unsettled.get(mark) ?? 0) + 1);
       for (const watcher of this._loadWatchers) watcher.add(mark);
     }
+    /** @type {() => void} */
+    let finished = () => {};
+    const running = new Promise((resolve) => { finished = () => resolve(undefined); });
+    this._inflight.add(running);
     try {
-      await this._adapter.batch(ops);
+      await this._adapter.batch(ops, { expect });
     } finally {
       for (const mark of marks) {
         const left = (this._unsettled.get(mark) ?? 1) - 1;
         if (left > 0) this._unsettled.set(mark, left);
         else this._unsettled.delete(mark);
       }
+      this._inflight.delete(running);
+      finished();
     }
   }
 
-  /** Ab jetzt schreibt dieser Store nichts mehr (Trennen, #499): `setMeta` und alle anderen Schreibwege legten sonst
-   *  nach dem `wipe()` die ganze Meta (Schlüssel, Token) aus dem Speicher zurück in die Datenbank, etwa ein
-   *  Zeitplan-Versand, der erst jetzt fertig wird. Gelesen wird weiter nichts: der Store gilt als verworfen. */
+  /** Wartet, bis kein Schreibvorgang dieses Stores mehr läuft, auch keiner, der währenddessen dazukommt. */
+  async _settle() {
+    while (this._inflight.size > 0) await Promise.all([...this._inflight]);
+  }
+
+  /** Ab jetzt schreibt dieser Store nichts mehr (Trennen, #499): ein Schreibweg, der erst nach dem `wipe()` fertig
+   *  wird (etwa ein Zeitplan-Versand), legte sonst Schlüssel und Token zurück in die Datenbank. `setMeta` und
+   *  `updateMeta` ändern dann auch den Speicher nicht mehr. Gelesen wird nichts: der Store gilt als verworfen. */
   freeze() {
-    this._adapter = { getAll: async () => [], batch: async () => {} };
+    this._frozen = true;
+    this._adapter = {
+      getAll: async () => [],
+      read: async () => ({ value: undefined, baseline: undefined }),
+      baseline: () => undefined,
+      batch: async () => {},
+    };
   }
 
   /** Liest alles aus dem Adapter. Unbrauchbare Datensätze werden übersprungen, nie geworfen:
@@ -259,8 +302,8 @@ export class Store {
       }
       return;
     }
-    const meta = { ...structuredClone(DEFAULT_META), ...(stored && isObject(stored.value) ? stored.value : {}) };
-    this._meta = { ...meta, sick_capable: meta.sick_capable === true, sick: cleanSickRecords(meta.sick) };
+    // Ein `setMeta`, dessen Schreiben noch nicht begonnen hat, zählt hier nicht als offen; sein Wert bleibt trotzdem.
+    this._meta = this._withPendingMeta(normalizeMeta(stored?.value));
   }
 
   /** Liest Tage, Reservierungen und den Meta-Datensatz aus dem Adapter, ohne den Cache anzufassen. */
@@ -355,9 +398,74 @@ export class Store {
 
   // --- Schreiben -------------------------------------------------------------------------------
 
+  /** Ändert die Meta feldweise auf dem Stand der Datenbank: liest sie frisch, rechnet mit `fn` die Änderung darauf
+   *  und schreibt nur, wenn niemand sie seit dem Lesen geändert hat; sonst von vorn, höchstens `MAX_WRITE_ATTEMPTS`
+   *  Mal, dann wirft es den letzten `StaleWriteError`. `fn` bekommt eine Kopie, kann mehrmals laufen und hat keine
+   *  Seiteneffekte; wirft es, wird nichts geschrieben, liefert es `null`, gibt es nichts zu schreiben.
+   *  Zähler-Regel: trägt die Datenbank dieselbe Kopplung (`key`) mit kleinerem `seq` als der Speicher, gelten `seq`,
+   *  `token` und `token_expires_at` des Speichers, schon für `fn` — der Zähler sinkt innerhalb einer Kopplung nie.
+   *  Liefert den geschriebenen Stand (Kopie), sonst den Speicher; eingefroren liest und schreibt es nichts.
+   *  @param {(fresh: Meta) => Partial<Meta> | null} fn
+   *  @returns {Promise<Meta>} */
+  async updateMeta(fn) {
+    /** @type {unknown} */
+    let failure;
+    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+      if (this._frozen) return this.getMeta();
+      const { value, baseline } = await this._adapter.read('meta', 'meta');
+      if (this._frozen) return this.getMeta();
+      const fresh = this._keepCounter(normalizeMeta(value));
+      const patch = fn(structuredClone(fresh));
+      if (patch === null) return this.getMeta();
+      /** @type {Meta} */
+      const next = { ...fresh, ...structuredClone(patch) };
+      try {
+        await this._commit([{ store: 'meta', op: 'put', key: 'meta', value: next }],
+          { expect: [{ store: 'meta', key: 'meta', baseline }] });
+      } catch (error) {
+        if (!(error instanceof StaleWriteError)) throw error;
+        failure = error;
+        continue;
+      }
+      if (!this._frozen) this._meta = this._withPendingMeta(next);
+      return structuredClone(next);
+    }
+    throw failure;
+  }
+
+  /** Die Zähler-Regel von `updateMeta` auf einen frisch gelesenen Stand.
+   *  @param {Meta} fresh
+   *  @returns {Meta} */
+  _keepCounter(fresh) {
+    const own = this._meta;
+    if (fresh.key !== own.key || !(own.seq > fresh.seq)) return fresh;
+    return { ...fresh, seq: own.seq, token: own.token, token_expires_at: own.token_expires_at };
+  }
+
+  /** `meta` mit den Patches der noch laufenden `setMeta`-Aufrufe darüber, in Aufrufreihenfolge: ein Stand aus der
+   *  Datenbank darf einen Wert, den dieser Tab schon zeigt, nicht wieder verschwinden lassen.
+   *  @param {Meta} meta
+   *  @returns {Meta} */
+  _withPendingMeta(meta) {
+    const merged = structuredClone(meta);
+    for (const { patch } of this._pendingMeta) Object.assign(merged, structuredClone(patch));
+    return merged;
+  }
+
+  /** Mischt `patch` sofort in den Speicher (synchrone Leser wie `box_have` sehen ihn gleich) und schreibt ihn
+   *  über `updateMeta` auf den Stand der Datenbank. Bis dahin bleibt er im Speicher, auch wenn `load()` oder ein
+   *  anderes Schreiben der Meta den Speicher dazwischen ersetzt.
+   *  @param {Partial<Meta>} patch */
   async setMeta(patch) {
-    this._meta = { ...this._meta, ...structuredClone(patch) };
-    await this._commit([{ store: 'meta', op: 'put', key: 'meta', value: this._meta }]);
+    if (this._frozen) return;
+    const pending = { patch: structuredClone(patch) };
+    this._meta = { ...this._meta, ...structuredClone(pending.patch) };
+    this._pendingMeta.push(pending);
+    try {
+      await this.updateMeta(() => pending.patch);
+    } finally {
+      this._pendingMeta.splice(this._pendingMeta.indexOf(pending), 1);
+    }
   }
 
   _stampAfter(previous, foreign = false) {
@@ -521,26 +629,28 @@ export class Store {
     return editDirty(this._meta.categories_edit);
   }
 
-  /** Speichert den Kategorien-Block (Namen und Standardzeiten zusammen). Die lokale Ansicht
-   *  (`categories`, `defaults.category_times`) ändert sich sofort; der Abgleich schickt den Block. */
+  /** Speichert den Kategorien-Block (Namen und Standardzeiten zusammen) auf dem gespeicherten Block. Die lokale
+   *  Ansicht (`categories`, `defaults.category_times`) ändert sich mit dem Schreiben; der Abgleich schickt den Block. */
   async saveCategories({ categories, category_times: categoryTimes }) {
-    if (!this._meta.settings_writable || !this._meta.defaults) {
-      throw new Error('Der Desktop unterstützt das Bearbeiten der Kategorien nicht. Bitte die Desktop-App aktualisieren.');
-    }
-    const check = validateCategoryRows(categoryRows(categories, categoryTimes));
-    if (!check.ok) throw new Error(check.message);
-    if (blockSignature(categories, categoryTimes)
-      === blockSignature(this._meta.categories, this._meta.defaults.category_times)) return;
-    const old = this._meta.categories_edit;
-    await this.setMeta({
-      categories: structuredClone(categories),
-      defaults: { ...this._meta.defaults, category_times: structuredClone(categoryTimes) },
-      categories_edit: {
-        modified_at: this._stampAfter(old?.modified_at),
-        dirty_version: (old ? old.dirty_version : 0) + 1,
-        synced_version: old ? old.synced_version : 0,
-        error: null,
-      },
+    await this.updateMeta((fresh) => {
+      if (!fresh.settings_writable || !fresh.defaults) {
+        throw new Error('Der Desktop unterstützt das Bearbeiten der Kategorien nicht. Bitte die Desktop-App aktualisieren.');
+      }
+      const check = validateCategoryRows(categoryRows(categories, categoryTimes));
+      if (!check.ok) throw new Error(check.message);
+      if (blockSignature(categories, categoryTimes)
+        === blockSignature(fresh.categories, fresh.defaults.category_times)) return null;
+      const old = fresh.categories_edit;
+      return {
+        categories: structuredClone(categories),
+        defaults: { ...fresh.defaults, category_times: structuredClone(categoryTimes) },
+        categories_edit: {
+          modified_at: this._stampAfter(old?.modified_at),
+          dirty_version: (old ? old.dirty_version : 0) + 1,
+          synced_version: old ? old.synced_version : 0,
+          error: null,
+        },
+      };
     });
   }
 
@@ -558,9 +668,11 @@ export class Store {
   }
 
   async markSettingsError(message, version) {
-    const edit = this._meta.categories_edit;
-    if (!edit || (version !== undefined && edit.dirty_version !== version)) return;
-    await this.setMeta({ categories_edit: { ...edit, error: String(message) } });
+    await this.updateMeta((fresh) => {
+      const edit = fresh.categories_edit;
+      if (!edit || (version !== undefined && edit.dirty_version !== version)) return null;
+      return { categories_edit: { ...edit, error: String(message) } };
+    });
   }
 
   /** Speichert die Reservierung eines Tages. Wirft bei ungültigen Slots oder Datum. */
@@ -710,54 +822,59 @@ export class Store {
   /** Meldet `from` bis `to` krank. Jeder Tag wird lebend und geht beim nächsten Abgleich hinaus, auch ein schon
    *  kranker: der Desktop rechnet die Minuten je lückenloser Folge über den ganzen gemeldeten Zeitraum und lässt
    *  einen unveränderten Tag stehen. Bekannte Minuten eines lebenden Tags bleiben bis zur Antwort (der Desktop
-   *  behält sie), sonst `null`. Wirft ohne Fähigkeit des Desktops und bei ungültigem oder zu langem Zeitraum. */
+   *  behält sie), sonst `null`. Wirft ohne Fähigkeit des Desktops und bei ungültigem oder zu langem Zeitraum.
+   *  Gerechnet wird auf den gespeicherten Krankheitstagen (`updateMeta`). */
   async markSick(from, to) {
-    if (!this._meta.sick_capable) {
-      throw new Error('Der Desktop kennt keine Krankheitstage. Bitte die Desktop-App aktualisieren.');
-    }
     const dates = sickRange(from, to);
-    if (dates.length === 0) throw new Error('Ungültiger Zeitraum.');
-    if (dates.length > MAX_SICK_BLOCK_DAYS) {
-      throw new Error(`Ein Krankheitszeitraum darf höchstens ${MAX_SICK_BLOCK_DAYS} Tage umfassen.`);
-    }
-    const sick = { ...this._meta.sick };
-    for (const date of dates) {
-      const old = Object.hasOwn(sick, date) ? sick[date] : null;
-      sick[date] = {
-        minutes: old && !old.deleted ? old.minutes : null,
-        modified_at: this._sickStamp(old?.modified_at),
-        deleted: false,
-        dirty_version: (old ? old.dirty_version : 0) + 1,
-        synced_version: old ? old.synced_version : 0,
-        error: null,
-      };
-    }
-    await this.setMeta({ sick });
+    await this.updateMeta((fresh) => {
+      if (!fresh.sick_capable) {
+        throw new Error('Der Desktop kennt keine Krankheitstage. Bitte die Desktop-App aktualisieren.');
+      }
+      if (dates.length === 0) throw new Error('Ungültiger Zeitraum.');
+      if (dates.length > MAX_SICK_BLOCK_DAYS) {
+        throw new Error(`Ein Krankheitszeitraum darf höchstens ${MAX_SICK_BLOCK_DAYS} Tage umfassen.`);
+      }
+      const sick = { ...fresh.sick };
+      for (const date of dates) {
+        const old = Object.hasOwn(sick, date) ? sick[date] : null;
+        sick[date] = {
+          minutes: old && !old.deleted ? old.minutes : null,
+          modified_at: this._sickStamp(old?.modified_at),
+          deleted: false,
+          dirty_version: (old ? old.dirty_version : 0) + 1,
+          synced_version: old ? old.synced_version : 0,
+          error: null,
+        };
+      }
+      return { sick };
+    });
   }
 
   /** „Krankheit entfernen“: ein Tombstone je lebendem Tag aus `dates`, den der nächste Abgleich überträgt. Einen
    *  Tag, den der Desktop nie bestätigt hat (`synced_version` 0), verwirft das Handy nur lokal. Wirft ohne Fähigkeit
-   *  des Desktops: lokal Gespeichertes wird dann nie gelöscht. */
+   *  des Desktops: lokal Gespeichertes wird dann nie gelöscht. Gerechnet wird auf den gespeicherten Krankheitstagen. */
   async clearSick(dates) {
-    if (!this._meta.sick_capable) {
-      throw new Error('Der Desktop kennt keine Krankheitstage. Bitte die Desktop-App aktualisieren.');
-    }
-    const sick = { ...this._meta.sick };
-    let changed = false;
-    for (const date of dates) {
-      const old = Object.hasOwn(sick, date) ? sick[date] : null;
-      if (!old || old.deleted) continue;
-      changed = true;
-      if (old.synced_version === 0) {
-        delete sick[date];
-        continue;
+    await this.updateMeta((fresh) => {
+      if (!fresh.sick_capable) {
+        throw new Error('Der Desktop kennt keine Krankheitstage. Bitte die Desktop-App aktualisieren.');
       }
-      sick[date] = {
-        minutes: 0, modified_at: this._sickStamp(old.modified_at), deleted: true,
-        dirty_version: old.dirty_version + 1, synced_version: old.synced_version, error: null,
-      };
-    }
-    if (changed) await this.setMeta({ sick });
+      const sick = { ...fresh.sick };
+      let changed = false;
+      for (const date of dates) {
+        const old = Object.hasOwn(sick, date) ? sick[date] : null;
+        if (!old || old.deleted) continue;
+        changed = true;
+        if (old.synced_version === 0) {
+          delete sick[date];
+          continue;
+        }
+        sick[date] = {
+          minutes: 0, modified_at: this._sickStamp(old.modified_at), deleted: true,
+          dirty_version: old.dirty_version + 1, synced_version: old.synced_version, error: null,
+        };
+      }
+      return changed ? { sick } : null;
+    });
   }
 
   /** Was der nächste Abgleich an Krankheitstagen schickt: geänderte Tage ohne Fehler, neueste zuerst, höchstens
@@ -780,10 +897,12 @@ export class Store {
 
   /** Markiert einen Krankheitstag als abgelehnt, nur in der gesendeten Version (wie `markDayError`). */
   async markSickError(date, message, version) {
-    const record = Object.hasOwn(this._meta.sick, date) ? this._meta.sick[date] : null;
-    if (!record) return;
-    if (version !== undefined && record.dirty_version !== version) return;
-    await this.setMeta({ sick: { ...this._meta.sick, [date]: { ...record, error: String(message) } } });
+    await this.updateMeta((fresh) => {
+      const record = Object.hasOwn(fresh.sick, date) ? fresh.sick[date] : null;
+      if (!record) return null;
+      if (version !== undefined && record.dirty_version !== version) return null;
+      return { sick: { ...fresh.sick, [date]: { ...record, error: String(message) } } };
+    });
   }
 
   /** Die Krankheitstage nach der Antwort (neuer Stand für die Meta). Ohne Fähigkeit oder ohne lesbaren Block
