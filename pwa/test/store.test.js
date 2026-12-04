@@ -2610,3 +2610,254 @@ test('with encryption on a stale tab still keeps the other tab\'s field', async 
   assert.deepEqual([meta.note_display, meta.shift_step_minutes], ['inline', 30]);
   assert.equal(backend.meta.get('meta').vault, 1);                    // wirklich versiegelt geschrieben
 });
+
+// --- Abgleich bedingt anwenden (#549) ---------------------------------------------------------------
+
+test('a day another tab saved while the request was out is not overwritten by the response', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await b.saveDay('2026-10-07', [SLOT]);                                // b, während a's Anfrage unterwegs ist (a hat nichts gesendet)
+  await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+  const day = (await fresh(backend));
+  assert.deepEqual(day.getDay('2026-10-07').slots, [SLOT]);
+  assert.ok(day.dirtyDates().includes('2026-10-07'));
+});
+
+test('a clean day in the inner window another tab edited meanwhile is not deleted', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+  await b.load();
+  await b.saveDay('2026-10-07', [SLOT]);
+
+  await a.applyResponse(parsedResponse(), emptySnapshot(), TODAY);   // a hält den Tag für sauber, die Antwort kennt ihn nicht
+
+  for (const store of [await fresh(backend), a]) {
+    assert.deepEqual(store.getDay('2026-10-07')?.slots, [SLOT]);
+    assert.equal(store.getDay('2026-10-07').dirty, true);
+  }
+});
+
+test('a day another tab created that the response also brings keeps the other tab\'s version', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await b.saveDay('2026-10-07', [SLOT]);
+
+  await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay(), '2026-10-06': remoteDay() } }),
+    emptySnapshot(), TODAY);
+
+  for (const store of [a, await fresh(backend)]) {                     // a hat neu geladen und neu gerechnet
+    assert.deepEqual(store.getDay('2026-10-07').slots, [SLOT]);
+    assert.equal(store.getDay('2026-10-07').dirty, true);
+    assert.deepEqual(store.getDay('2026-10-06')?.slots, [OTHER]);      // der Rest der Antwort gilt
+    assert.equal(store.getMeta().token, 'T1');
+  }
+});
+
+test('a reservation another tab saved during the request survives', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-12T12:00:00Z' } }),
+    emptySnapshot(), RES_TODAY);
+  await b.load();
+  await b.saveReservation('2026-10-20', [RES_LATE]);
+
+  await a.applyResponse(parsedWith({}), emptySnapshot(a.snapshotReservations()), RES_TODAY);   // a hält ihn für sauber
+
+  const day = (await fresh(backend)).getReservation('2026-10-20');
+  assert.deepEqual([day?.slots, day?.dirty], [[RES_LATE], true]);
+});
+
+test('a meta field another tab wrote during the request survives, and the response still applies', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await b.setMeta({ note_display: 'inline' });
+
+  const applied = await a.applyResponse(parsedResponse(), emptySnapshot(), TODAY);
+
+  assert.equal(applied, true);
+  for (const meta of [(await fresh(backend)).getMeta(), a.getMeta()]) {
+    assert.deepEqual([meta.note_display, meta.token], ['inline', 'T1']);
+  }
+});
+
+test('an own saveDay between computing and writing is not overwritten', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+  const applying = store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }),
+    store.snapshotDirty(), TODAY);
+  await gate.reached;                                                 // gerechnet, das Schreiben der Antwort steht
+
+  await store.saveDay('2026-10-07', [SLOT]);
+  gate.open();
+  await applying;
+
+  const stored = (await inner.read('entries', '2026-10-07')).value;
+  assert.deepEqual(stored.entry.slots, [SLOT]);
+  assert.ok(stored.dirty_version > stored.synced_version);
+  assert.deepEqual([store.getDay('2026-10-07').slots, store.getDay('2026-10-07').dirty], [[SLOT], true]);
+  assert.equal((await inner.read('meta', 'meta')).value.token, 'T1');
+});
+
+test('after MAX_WRITE_ATTEMPTS the response is not applied and memory equals storage', async () => {
+  const backend = createMemoryBackend();
+  const inner = createMemoryAdapter(backend);
+  let skewed = false;
+  let attempts = 0;
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => (skewed ? { anders: true } : inner.baseline(name, key)),   // ein anderer Tab schreibt immer dazwischen
+    batch: (ops, options) => {
+      if (skewed) attempts += 1;
+      return inner.batch(ops, options);
+    },
+  };
+  const { store } = await make({ adapter });
+  await store.saveDay('2026-10-05', [SLOT]);
+  skewed = true;
+
+  await assert.rejects(store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY),
+    (error) => error instanceof StaleWriteError && /gleichzeitig an anderer Stelle/.test(error.message));
+
+  assert.equal(attempts, MAX_WRITE_ATTEMPTS);
+  assert.equal(store.getMeta().token, 'T0');
+  const stored = await fresh(backend);
+  assert.deepEqual(store.days(), stored.days());
+  for (const date of stored.days()) assert.deepEqual(store.getDay(date), stored.getDay(date));
+  assert.deepEqual(store.getMeta(), stored.getMeta());
+});
+
+test('applyResponse sends a condition for every record it writes or deletes', async () => {
+  const backend = createMemoryBackend();
+  const { adapter, calls } = recordingAdapter(createMemoryAdapter(backend));
+  const { store } = await make({ adapter });
+  await store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-12T12:00:00Z' } },
+    { entries: { '2026-10-06': remoteDay() } }), emptySnapshot(), TODAY);
+  const before = Object.fromEntries(Object.entries(backend).map(([name, rows]) => [name, new Map(rows)]));
+  calls.length = 0;
+
+  await store.applyResponse(parsedWith({ '2026-10-21': { slots: [RES], modified_at: '2026-10-12T12:00:00Z' } },
+    { entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+
+  const writes = calls.filter((call) => call.method === 'batch');
+  assert.equal(writes.length, 1);
+  const { ops, options } = writes[0];
+  const marks = (list) => list.map(({ store: name, key }) => `${name}/${key}`).sort();
+  assert.deepEqual(marks(ops.filter((op) => op.op === 'delete')), ['entries/2026-10-06', 'reservations/2026-10-20']);
+  assert.deepEqual(marks(options.expect), ['entries/2026-10-06', 'entries/2026-10-07', 'meta/meta',
+    'reservations/2026-10-20', 'reservations/2026-10-21']);
+  assert.deepEqual(marks(options.expect), [...new Set(marks(ops))]);
+  for (const { store: name, key, baseline } of options.expect) {
+    assert.deepEqual(baseline, before[name].get(key), `${name}/${key}`);   // der Stand, auf dem gerechnet wurde
+  }
+});
+
+test('a frozen store ignores a late response', async () => {
+  const { adapter, calls } = recordingAdapter();
+  const { store } = await make({ adapter });
+  await store.saveDay('2026-10-05', [SLOT]);
+  const before = { meta: store.getMeta(), days: store.days() };
+  store.freeze();
+  calls.length = 0;
+
+  const applied = await store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }),
+    store.snapshotDirty(), TODAY);
+
+  assert.equal(applied, false);
+  assert.deepEqual(calls, []);
+  assert.deepEqual({ meta: store.getMeta(), days: store.days() }, before);
+});
+
+test('a store frozen while the response waits for a meta write applies nothing', async () => {
+  const { adapter, held, inner } = heldAdapter();
+  const { store } = await make({ adapter });
+  adapter.hold = 1;
+  const having = store.setMeta({ box_have: 3 });
+  const applying = store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+  await nextTask();
+  store.freeze();
+  held[0]();
+  await having;
+
+  assert.equal(await applying, false);
+  assert.equal(store.getDay('2026-10-07'), null);
+  assert.equal((await inner.read('entries', '2026-10-07')).value, undefined);
+  assert.equal((await inner.read('meta', 'meta')).value.token, 'T0');
+});
+
+test('a store frozen while its stale write is on its way does not reload', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+  const applying = store.applyResponse(parsedResponse(), emptySnapshot(), TODAY);
+  await gate.reached;
+  await inner.batch([{ store: 'meta', op: 'put', key: 'meta', value: { ...store.getMeta(), token: 'T-OTHER' } }]);
+  store.freeze();
+  gate.open();
+
+  assert.equal(await applying, false);
+  assert.equal(store.getMeta().device_id, 'phone-0001');               // nicht aus dem eingefrorenen Adapter neu geladen
+});
+
+test('a sick day reported while the response is applied survives', async () => {
+  const backend = createMemoryBackend();
+  const inner = createMemoryAdapter(backend);
+  let hold = null;
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    async batch(ops, options) {
+      await inner.batch(ops, options);                               // das Schreiben kommt an ...
+      if (hold) {                                                     // ... ist aber erst später fertig
+        const current = hold;
+        hold = null;
+        current.reached();
+        await current.opened;
+      }
+    },
+  };
+  const { store } = await makeSick({ adapter });
+  let reached;
+  let open;
+  const atGate = new Promise((resolve) => { reached = resolve; });
+  hold = { reached, opened: new Promise((resolve) => { open = resolve; }) };
+  const marking = store.markSick('2026-10-01', '2026-10-01');
+  await atGate;
+
+  const applying = store.applyResponse(sickResponse({}), sickSnapshot(store), SICK_TODAY);
+  await nextTask();
+  open();
+  await Promise.all([marking, applying]);
+
+  for (const meta of [store.getMeta(), (await fresh(backend)).getMeta()]) {
+    assert.deepEqual([Object.keys(meta.sick), meta.token], [['2026-10-01'], 'T1']);
+  }
+});
+
+test('a response for a pairing another tab replaced meanwhile is not applied', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.setMeta({ key: KEY_K, seq: 3, token: 'T-A' });
+  await b.load();
+  await b.setMeta({ key: KEY_N, seq: 0, token: 'T-N' });              // b koppelt neu, während a's Anfrage unterwegs ist
+
+  const applied = await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+
+  assert.equal(applied, false);
+  for (const store of [await fresh(backend), a]) {
+    assert.deepEqual([store.getMeta().key, store.getMeta().token], [KEY_N, 'T-N']);
+    assert.equal(store.getDay('2026-10-07'), null);
+  }
+});
+
+test('a pairing stored in this tab while the response waits for a meta write wins', async () => {
+  const { adapter, held, inner } = heldAdapter();
+  const { store } = await make({ adapter });
+  adapter.hold = 1;
+  const having = store.setMeta({ box_have: 3 });
+  const applying = store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+  const pairing = store.setMeta({ key: KEY_N, seq: 0, token: 'T-N' });   // neu gekoppelt; die Antwort gehört zur alten Kopplung
+  await nextTask();
+  held[0]();
+  await Promise.all([having, pairing]);
+
+  assert.equal(await applying, false);
+  const stored = (await inner.read('meta', 'meta')).value;
+  for (const meta of [stored, store.getMeta()]) assert.deepEqual([meta.key, meta.token], [KEY_N, 'T-N']);
+  assert.equal(store.getDay('2026-10-07'), null);
+});

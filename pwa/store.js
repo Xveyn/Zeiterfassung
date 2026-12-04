@@ -14,7 +14,7 @@
 // EINMAL `_commit(ops)` (schreibt über `adapter.batch`): ein Tag und das neue Token werden nie getrennt geschrieben.
 // Transaktionen entstehen in Aufrufreihenfolge, eine zusätzliche Warteschlange braucht
 // es nicht. Scheitert das Schreiben, wirft die Methode; der Cache ist dem Speicher dann
-// voraus, und die Oberfläche meldet den Fehler.
+// voraus, und die Oberfläche meldet den Fehler. `applyResponse` schreibt dabei bedingt (s. dort).
 //
 // Jede andere Änderung der Meta läuft über `updateMeta`: es liest die Meta frisch, rechnet die Änderung auf diesem
 // Stand und schreibt bedingt; hat ein anderer Tab sie seit dem Lesen geändert, beginnt es von vorn. So überschreibt
@@ -413,7 +413,7 @@ export class Store {
    *  (Kopie), sonst den Speicher; eingefroren liest und schreibt es nichts.
    *  @param {(fresh: Meta) => Partial<Meta> | null | undefined} fn
    *  @returns {Promise<Meta>} */
-  updateMeta(fn) {
+  async updateMeta(fn) {
     return this._queueMeta(fn, null);
   }
 
@@ -1010,8 +1010,59 @@ export class Store {
    *  - Sauber und weit außerhalb des Fensters → aufgeräumt; außerhalb bleiben nur noch nicht
    *    übertragene Tage.
    *  Das Fenster der PWA ist enger als das des Desktops (die PWA kennt nur ihr eigenes
-   *  Datum): Randtage gehören dem Desktop. */
+   *  Datum): Randtage gehören dem Desktop.
+   *
+   *  Geschrieben wird bedingt: hat sich ein Datensatz seit dem Rechnen geändert, lädt es neu und rechnet erneut,
+   *  höchstens `MAX_WRITE_ATTEMPTS` Mal, dann gilt der Stand der Datenbank und es wirft den `StaleWriteError`.
+   *  Liefert `true`, wenn die Antwort angewandt ist, `false`, wenn der Store eingefroren ist oder inzwischen eine
+   *  andere Kopplung gilt (die Antwort gehört dann zur alten).
+   *  @returns {Promise<boolean>} */
   async applyResponse(parsed, snapshot, today) {
+    // Die Kopplung, zu der die Antwort gehört: der Aufrufer prüft sie unmittelbar davor. Gemerkt vor dem ersten
+    // Warten, denn währenddessen kann auch dieser Tab neu koppeln.
+    const key = this._meta.key;
+    /** @type {unknown} */
+    let failure;
+    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+      if (this._frozen) return false;
+      // `updateMeta` ändert den Speicher erst, wenn das Schreiben angekommen ist: eine Rechnung davor ließe eine schon
+      // gespeicherte Änderung weg (etwa einen eben gemeldeten Krankheitstag), und ihr Bezugspunkt passte trotzdem.
+      await this._metaIdle();
+      if (this._frozen) return false;
+      if (this._meta.key !== key) return false;
+      // Rechnen und Bezugspunkte holen in derselben Fortsetzung: dazwischen darf nichts schreiben.
+      const ops = this._responseOps(parsed, snapshot, today);
+      try {
+        await this._commit(ops, { expect: this._baselines(ops) });
+        return true;
+      } catch (error) {
+        if (!(error instanceof StaleWriteError)) throw error;
+        failure = error;
+      }
+      // Der Speicher trägt die verworfene Rechnung: erst alles Eigene ankommen lassen, dann ganz aus der Datenbank.
+      if (this._frozen) return false;
+      await this._settle();
+      if (this._frozen) return false;
+      await this.load();
+    }
+    throw failure;
+  }
+
+  /** Je Datensatz aus `ops` einmal der Bezugspunkt des Adapters: der Stand, den dieser Tab zuletzt gelesen oder
+   *  geschrieben hat und auf dem die Rechnung beruht.
+   *  @param {{ store: string, op: string, key: string, value?: any }[]} ops
+   *  @returns {{ store: string, key: string, baseline: any }[]} */
+  _baselines(ops) {
+    const expect = new Map();
+    for (const { store, key } of ops) {
+      const mark = writeMark(store, key);
+      if (!expect.has(mark)) expect.set(mark, { store, key, baseline: this._adapter.baseline(store, key) });
+    }
+    return [...expect.values()];
+  }
+
+  /** Die Rechnung von `applyResponse`: ändert den Speicher synchron und liefert die Operationen dazu. */
+  _responseOps(parsed, snapshot, today) {
     const ops = [];
     const remote = new Map(Object.entries(parsed.entries));
     const windowStart = addDays(today, -parsed.window_days);
@@ -1109,7 +1160,7 @@ export class Store {
       token_expires_at: parsed.expires_at,
     };
     ops.push({ store: 'meta', op: 'put', key: 'meta', value: this._meta });
-    await this._commit(ops);
+    return ops;
   }
 
   /** Ein lokal behaltener Tag, den der Desktop seit dem übernommenen Stand (`notes_base`) geändert hat: das

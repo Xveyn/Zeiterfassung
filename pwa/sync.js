@@ -471,7 +471,11 @@ export class SyncClient {
       // die ein anderer Desktop nie bekam. Die Tage bleiben „nicht übertragen“.
       return DISCARDED();
     }
-    await this._store.applyResponse(parsed, snapshot, localIsoDate(now));
+    if (!(await this._store.applyResponse(parsed, snapshot, localIsoDate(now)))) {
+      // Inzwischen gilt eine andere Kopplung (oder der Store ist eingefroren): verworfen wie oben, die Tage bleiben
+      // „nicht übertragen“.
+      return DISCARDED();
+    }
     for (const date of Object.keys(snapshot.entries)) done.add(date);
     return {
       sent: Object.keys(snapshot.entries).length, conflicts: parsed.conflicts.length, excluded: parsed.excluded,

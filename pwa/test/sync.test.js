@@ -627,6 +627,35 @@ test('an error from a sync that was running while re-pairing is discarded, not t
   assert.equal(store.getMeta().token, fixture('pair-response.json').token);
 });
 
+test('an answer is discarded when another tab paired anew during the request', async () => {
+  const backend = createMemoryBackend();
+  let reached;
+  let release;
+  const atServer = new Promise((resolve) => { reached = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { store, client } = await make({ adapter: createMemoryAdapter(backend), handler: async () => {
+    reached();
+    await gate;
+    return reply(200, fixture('sync-response.json'));
+  } });
+  await store.saveDay('2026-10-07', [SLOT]);
+  const other = new Store(createMemoryAdapter(backend), () => new Date(NOW));
+  await other.load();
+
+  const running = client.sync();
+  await atServer;
+  await other.setMeta({ key: b64e(NEW_KEY), seq: 0, token: 'T-NEW', address: { host: '192.168.1.99', port: 17655 } });
+  release();
+  const result = await running;
+
+  assert.equal(result.discarded, true);
+  const stored = storedMeta(backend);
+  assert.deepEqual([stored.key, stored.token], [b64e(NEW_KEY), 'T-NEW']);
+  const day = backend.entries.get('2026-10-07');
+  assert.ok(day.dirty_version > day.synced_version);                    // nicht als übertragen markiert
+  assert.deepEqual(store.dirtyDates(), ['2026-10-07']);
+});
+
 
 // --- Verschlüsselung des Abgleichs (#249) ---------------------------------------------------------------
 
