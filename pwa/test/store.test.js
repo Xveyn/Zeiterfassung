@@ -2355,36 +2355,92 @@ test('setMeta changes memory at once, before the write has arrived', async () =>
   assert.equal((await inner.read('meta', 'meta')).value.box_have, 7);
 });
 
-test('a second setMeta in the same tab stays in memory while the first write lands', async () => {
-  const inner = createMemoryAdapter();
+/** Ein Speicher-Adapter, der die nächsten `adapter.hold` Schreibvorgänge festhält, bis `held[i]()` sie freigibt. */
+function heldAdapter(inner = createMemoryAdapter()) {
   const held = [];
-  let holding = false;
   const adapter = {
     getAll: (name) => inner.getAll(name),
     read: (name, key) => inner.read(name, key),
     baseline: (name, key) => inner.baseline(name, key),
-    batch: (ops, options) => (holding
-      ? new Promise((resolve, reject) => { held.push(() => inner.batch(ops, options).then(resolve, reject)); })
-      : inner.batch(ops, options)),
+    hold: 0,
+    batch: (ops, options) => {
+      if (adapter.hold === 0) return inner.batch(ops, options);
+      adapter.hold -= 1;
+      return new Promise((resolve, reject) => { held.push(() => inner.batch(ops, options).then(resolve, reject)); });
+    },
   };
+  return { adapter, held, inner };
+}
+
+test('a second setMeta in the same tab stays in memory while the first write lands', async () => {
+  const { adapter, held, inner } = heldAdapter();
   const { store } = await make({ adapter });
-  holding = true;
-  const first = store.setMeta({ note_display: 'inline' });
-  const second = store.setMeta({ shift_step_minutes: 30 });
+  adapter.hold = 2;
+  const first = store.setMeta({ note_display: 'inline', box_have: 1 });
+  const second = store.setMeta({ shift_step_minutes: 30, box_have: 2 });
   await nextTask();
-  assert.equal(held.length, 2);                                       // beide haben gelesen und warten aufs Schreiben
-  holding = false;
+  assert.equal(held.length, 1);                                       // das zweite beginnt erst nach dem ersten
+  assert.deepEqual([store.getMeta().note_display, store.getMeta().shift_step_minutes, store.getMeta().box_have],
+    ['inline', 30, 2]);
 
   held[0]();
   await first;                                                        // das erste ist angekommen, das zweite nicht
-  assert.deepEqual([store.getMeta().note_display, store.getMeta().shift_step_minutes], ['inline', 30]);
+  assert.deepEqual([store.getMeta().note_display, store.getMeta().shift_step_minutes, store.getMeta().box_have],
+    ['inline', 30, 2]);
+  await nextTask();
+  assert.equal(held.length, 2);
   held[1]();
-  await second;                                                       // veraltet, neu gelesen und geschrieben
+  await second;
 
   const stored = (await inner.read('meta', 'meta')).value;
   for (const meta of [stored, store.getMeta()]) {
-    assert.deepEqual([meta.note_display, meta.shift_step_minutes], ['inline', 30]);
+    assert.deepEqual([meta.note_display, meta.shift_step_minutes, meta.box_have], ['inline', 30, 2]);
   }
+});
+
+test('parallel setMeta calls of one tab never run out of attempts', async () => {
+  const inner = createMemoryAdapter();
+  const { store } = await make({ adapter: inner });
+
+  const results = await Promise.allSettled([1, 2, 3, 4, 5, 6, 7].map((have) => store.setMeta({ box_have: have })));
+
+  assert.deepEqual(results.map((result) => result.status), Array(7).fill('fulfilled'));
+  assert.equal((await inner.read('meta', 'meta')).value.box_have, 7);
+  assert.equal(store.getMeta().box_have, 7);
+});
+
+test('the later of two setMeta calls on the same field wins', async () => {
+  const { adapter, held, inner } = heldAdapter();
+  const { store } = await make({ adapter });
+  adapter.hold = 1;                                                   // nur das erste Schreiben bleibt hängen
+  const first = store.setMeta({ shift_step_minutes: 30 });
+  const second = store.setMeta({ shift_step_minutes: 60 });
+  await nextTask();
+
+  held[0]();
+  await Promise.all([first, second]);
+
+  assert.equal((await inner.read('meta', 'meta')).value.shift_step_minutes, 60);
+  assert.equal(store.getMeta().shift_step_minutes, 60);
+});
+
+test('_metaIdle waits for every queued meta change, also one queued while waiting', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+  const first = store.setMeta({ note_display: 'inline' });
+  let idle = false;
+  const idling = store._metaIdle().then(() => { idle = true; });
+  await gate.reached;
+  const second = store.setMeta({ shift_step_minutes: 30 });          // kommt dazu, während gewartet wird
+  await nextTask();
+  assert.equal(idle, false);
+
+  gate.open();
+  await idling;
+
+  const stored = (await inner.read('meta', 'meta')).value;
+  assert.deepEqual([stored.note_display, stored.shift_step_minutes], ['inline', 30]);
+  await Promise.all([first, second]);
 });
 
 test('a load() while setMeta reads keeps the new value in memory', async () => {
@@ -2453,9 +2509,65 @@ test('a change without anything to write leaves storage and memory alone', async
   await store.markSettingsError('abgelehnt');                          // kein Block
   await store.clearSick(['2026-10-01']);                               // kein Krankheitstag
   await store.markSickError('2026-10-01', 'kein Tag');
+  await store.updateMeta(() => undefined);                             // wie `null`: nichts zu schreiben
 
   assert.deepEqual(calls.filter((call) => call.method === 'batch'), []);
   assert.deepEqual(store.getMeta(), before);
+});
+
+test('a failed meta change does not hold up the next one', async () => {
+  const inner = createMemoryAdapter();
+  const { store } = await make({ adapter: inner });
+
+  const failing = store.updateMeta(() => { throw new Error('nein'); });
+  const next = store.setMeta({ note_display: 'inline' });
+
+  await assert.rejects(failing, /nein/);
+  await next;
+  assert.equal((await inner.read('meta', 'meta')).value.note_display, 'inline');
+});
+
+test('after giving up, memory equals the stored meta: without the own patch, with later ones still pending', async () => {
+  const backend = createMemoryBackend();
+  const inner = createMemoryAdapter(backend);
+  let stale = 0;
+  let holdNext = false;
+  let release = null;
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, { expect = [] } = {}) => {
+      if (stale > 0 && expect.length > 0) {                          // ein anderer Tab schreibt immer dazwischen
+        stale -= 1;
+        throw new StaleWriteError();
+      }
+      if (holdNext) {
+        holdNext = false;
+        await new Promise((resolve) => { release = resolve; });
+      }
+      return inner.batch(ops, { expect });
+    },
+  };
+  const { store } = await make({ adapter });
+  await createMemoryAdapter(backend).batch([{ store: 'meta', op: 'put', key: 'meta', value: {   // ein anderer Tab
+    ...store.getMeta(), note_display: 'inline' } }]);
+  stale = MAX_WRITE_ATTEMPTS;
+  holdNext = true;
+
+  const first = store.setMeta({ shift_step_minutes: 30 });
+  const second = store.setMeta({ box_have: 4 });
+  await assert.rejects(first, StaleWriteError);
+
+  const meta = store.getMeta();                                       // das zweite Schreiben hängt noch
+  assert.deepEqual([meta.note_display, meta.shift_step_minutes, meta.box_have], ['inline', 10, 4]);
+  for (let i = 0; i < 20 && !release; i += 1) await nextTask();
+  assert.ok(release, 'das zweite Schreiben ist angekommen');
+  release();
+  await second;
+  const stored = (await fresh(backend)).getMeta();
+  assert.deepEqual(store.getMeta(), stored);
+  assert.deepEqual([stored.note_display, stored.shift_step_minutes, stored.box_have], ['inline', 10, 4]);
 });
 
 test('a frozen store neither reads nor writes on updateMeta', async () => {

@@ -18,8 +18,10 @@
 //
 // Jede andere Änderung der Meta läuft über `updateMeta`: es liest die Meta frisch, rechnet die Änderung auf diesem
 // Stand und schreibt bedingt; hat ein anderer Tab sie seit dem Lesen geändert, beginnt es von vorn. So überschreibt
-// ein veralteter Tab keine Felder, die ein anderer geschrieben hat (Krankheitstage, Kategorien, Zähler). Der Speicher
-// übernimmt danach den geschriebenen Stand; `setMeta` mischt seinen Patch zusätzlich sofort ein.
+// ein veralteter Tab keine Felder, die ein anderer geschrieben hat (Krankheitstage, Kategorien, Zähler). Die
+// Änderungen eines Tabs laufen nacheinander durch eine Warteschlange: die spätere gewinnt, und eigene Aufrufe
+// verbrauchen einander keine Versuche. Der Speicher übernimmt danach den geschriebenen Stand; `setMeta` mischt seinen
+// Patch zusätzlich sofort ein. Gibt `updateMeta` auf, gilt im Speicher der zuletzt gelesene Stand der Datenbank.
 import { addDays, isIsoDate, localIsoDate, normalizeSlots, utcStamp, validateSlots } from './minutes.js';
 import { normalizeSlotOrder, sortedSlots } from './slot-order.js';
 import {
@@ -141,7 +143,8 @@ const DEFAULT_META = Object.freeze({
   server_time: '',
 });
 
-/** So oft beginnt ein bedingtes Schreiben neu, wenn ein anderer Tab dazwischen geschrieben hat. */
+/** So oft beginnt ein bedingtes Schreiben neu, wenn zwischen Lesen und Schreiben jemand außerhalb der eigenen
+ *  Warteschlange geschrieben hat: ein anderer Tab oder die Antwort eines Abgleichs. */
 export const MAX_WRITE_ATTEMPTS = 5;
 
 const MAX_RESERVATIONS_PER_REQUEST = 400;      // Gegenstück zu `MAX_RESERVATIONS` in src/mobile_reservations.py
@@ -220,6 +223,8 @@ export class Store {
     /** @type {{ patch: Partial<Meta> }[]} Die Patches der `setMeta`-Aufrufe dieses Tabs, deren Schreiben noch läuft,
      *  in Aufrufreihenfolge: sie stehen schon im Speicher und bleiben dort, bis ihr Schreiben fertig ist. */
     this._pendingMeta = [];
+    /** @type {Promise<void>} Ende der Warteschlange der Meta-Änderungen dieses Tabs; scheitert nie. */
+    this._metaQueue = Promise.resolve();
     this._frozen = false;
   }
 
@@ -400,37 +405,82 @@ export class Store {
 
   /** Ändert die Meta feldweise auf dem Stand der Datenbank: liest sie frisch, rechnet mit `fn` die Änderung darauf
    *  und schreibt nur, wenn niemand sie seit dem Lesen geändert hat; sonst von vorn, höchstens `MAX_WRITE_ATTEMPTS`
-   *  Mal, dann wirft es den letzten `StaleWriteError`. `fn` bekommt eine Kopie, kann mehrmals laufen und hat keine
-   *  Seiteneffekte; wirft es, wird nichts geschrieben, liefert es `null`, gibt es nichts zu schreiben.
-   *  Zähler-Regel: trägt die Datenbank dieselbe Kopplung (`key`) mit kleinerem `seq` als der Speicher, gelten `seq`,
-   *  `token` und `token_expires_at` des Speichers, schon für `fn` — der Zähler sinkt innerhalb einer Kopplung nie.
-   *  Liefert den geschriebenen Stand (Kopie), sonst den Speicher; eingefroren liest und schreibt es nichts.
-   *  @param {(fresh: Meta) => Partial<Meta> | null} fn
+   *  Mal, dann wirft es den letzten `StaleWriteError`. Die Aufrufe eines Stores laufen nacheinander (`_queueMeta`).
+   *  `fn` bekommt eine Kopie, kann mehrmals laufen und hat keine Seiteneffekte; wirft es, wird nichts geschrieben,
+   *  liefert es `null` oder `undefined`, gibt es nichts zu schreiben. Zähler-Regel: trägt die Datenbank dieselbe
+   *  Kopplung (`key`) mit kleinerem `seq` als der Speicher, gelten `seq`, `token` und `token_expires_at` des
+   *  Speichers, schon für `fn` — der Zähler sinkt innerhalb einer Kopplung nie. Liefert den geschriebenen Stand
+   *  (Kopie), sonst den Speicher; eingefroren liest und schreibt es nichts.
+   *  @param {(fresh: Meta) => Partial<Meta> | null | undefined} fn
    *  @returns {Promise<Meta>} */
-  async updateMeta(fn) {
-    /** @type {unknown} */
-    let failure;
-    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
-      if (this._frozen) return this.getMeta();
-      const { value, baseline } = await this._adapter.read('meta', 'meta');
-      if (this._frozen) return this.getMeta();
-      const fresh = this._keepCounter(normalizeMeta(value));
-      const patch = fn(structuredClone(fresh));
-      if (patch === null) return this.getMeta();
-      /** @type {Meta} */
-      const next = { ...fresh, ...structuredClone(patch) };
-      try {
-        await this._commit([{ store: 'meta', op: 'put', key: 'meta', value: next }],
-          { expect: [{ store: 'meta', key: 'meta', baseline }] });
-      } catch (error) {
-        if (!(error instanceof StaleWriteError)) throw error;
-        failure = error;
-        continue;
+  updateMeta(fn) {
+    return this._queueMeta(fn, null);
+  }
+
+  /** Hängt eine Änderung an die Warteschlange der Meta: sie beginnt erst, wenn die vorige fertig ist, gleich ob
+   *  gelungen oder gescheitert. So schreibt ein Tab seine Änderungen in Aufrufreihenfolge (die spätere gewinnt), und
+   *  ein Neuversuch entsteht nur durch ein Schreiben von außerhalb der Warteschlange.
+   *  @param {(fresh: Meta) => Partial<Meta> | null | undefined} fn
+   *  @param {{ patch: Partial<Meta> } | null} own  Eintrag des `setMeta`-Aufrufs in `_pendingMeta`
+   *  @returns {Promise<Meta>} */
+  _queueMeta(fn, own) {
+    const run = this._metaQueue.then(() => this._writeMeta(fn, own));
+    this._metaQueue = run.then(() => {}, () => {});
+    return run;
+  }
+
+  /** Der Körper von `updateMeta`. Gibt es nach `MAX_WRITE_ATTEMPTS` auf, gilt im Speicher der zuletzt gelesene Stand
+   *  mit den Patches der übrigen laufenden `setMeta`-Aufrufe: nichts halb angewandt, der eigene Patch entfällt.
+   *  @param {(fresh: Meta) => Partial<Meta> | null | undefined} fn
+   *  @param {{ patch: Partial<Meta> } | null} own
+   *  @returns {Promise<Meta>} */
+  async _writeMeta(fn, own) {
+    const settle = () => {
+      const index = own ? this._pendingMeta.indexOf(own) : -1;
+      if (index >= 0) this._pendingMeta.splice(index, 1);
+    };
+    try {
+      /** @type {unknown} */
+      let failure;
+      /** @type {Meta | null} */
+      let fresh = null;
+      for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+        if (this._frozen) return this.getMeta();
+        const { value, baseline } = await this._adapter.read('meta', 'meta');
+        if (this._frozen) return this.getMeta();
+        fresh = this._keepCounter(normalizeMeta(value));
+        const patch = fn(structuredClone(fresh));
+        if (patch === null || patch === undefined) return this.getMeta();
+        /** @type {Meta} */
+        const next = { ...fresh, ...structuredClone(patch) };
+        try {
+          await this._commit([{ store: 'meta', op: 'put', key: 'meta', value: next }],
+            { expect: [{ store: 'meta', key: 'meta', baseline }] });
+        } catch (error) {
+          if (!(error instanceof StaleWriteError)) throw error;
+          failure = error;
+          continue;
+        }
+        settle();
+        if (!this._frozen) this._meta = this._withPendingMeta(next);
+        return structuredClone(next);
       }
-      if (!this._frozen) this._meta = this._withPendingMeta(next);
-      return structuredClone(next);
+      settle();
+      if (fresh && !this._frozen) this._meta = this._withPendingMeta(fresh);
+      throw failure;
+    } finally {
+      settle();
     }
-    throw failure;
+  }
+
+  /** Wartet, bis keine Änderung der Meta mehr läuft oder wartet, auch keine, die währenddessen dazukommt: wer danach
+   *  rechnet, rechnet nicht mit einem Speicher, dem ein eigenes Schreiben der Meta noch bevorsteht. */
+  async _metaIdle() {
+    let tail;
+    do {
+      tail = this._metaQueue;
+      await tail;
+    } while (tail !== this._metaQueue);
   }
 
   /** Die Zähler-Regel von `updateMeta` auf einen frisch gelesenen Stand.
@@ -454,18 +504,15 @@ export class Store {
 
   /** Mischt `patch` sofort in den Speicher (synchrone Leser wie `box_have` sehen ihn gleich) und schreibt ihn
    *  über `updateMeta` auf den Stand der Datenbank. Bis dahin bleibt er im Speicher, auch wenn `load()` oder ein
-   *  anderes Schreiben der Meta den Speicher dazwischen ersetzt.
+   *  anderes Schreiben der Meta den Speicher dazwischen ersetzt. Gibt `updateMeta` auf, verschwindet er wieder
+   *  (Speicher wie Datenbank); scheitert das Schreiben anders, bleibt er, und der Speicher ist der Datenbank voraus.
    *  @param {Partial<Meta>} patch */
   async setMeta(patch) {
     if (this._frozen) return;
-    const pending = { patch: structuredClone(patch) };
-    this._meta = { ...this._meta, ...structuredClone(pending.patch) };
-    this._pendingMeta.push(pending);
-    try {
-      await this.updateMeta(() => pending.patch);
-    } finally {
-      this._pendingMeta.splice(this._pendingMeta.indexOf(pending), 1);
-    }
+    const own = { patch: structuredClone(patch) };
+    this._meta = { ...this._meta, ...structuredClone(own.patch) };
+    this._pendingMeta.push(own);
+    await this._queueMeta(() => own.patch, own);
   }
 
   _stampAfter(previous, foreign = false) {
