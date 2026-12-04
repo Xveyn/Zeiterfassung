@@ -186,8 +186,9 @@ const CHECKIN_TEXTS = {
 };
 
 /** Ein abgelehntes Einchecken oder Auschecken; geschrieben wurde dann nichts. `kind`: `running` (es läuft schon eine
- *  Schicht, `shift` ist sie), `none` (es läuft keine), `sick` (der Tag der Schicht ist ein Krankheitstag), `invalid`
- *  (die Schicht ist unbrauchbar oder der Slot besteht die Prüfung des Tages-Editors nicht; dann deren Text). */
+ *  Schicht, `shift` ist sie), `none` (die Schicht, für die der Aufruf gilt, läuft nicht mehr), `sick` (der Tag der Schicht
+ *  ist ein Krankheitstag), `invalid` (die Schicht ist unbrauchbar oder der Slot besteht die Prüfung des Tages-Editors
+ *  nicht; dann deren Text). */
 export class CheckinError extends Error {
   /** @param {CheckinErrorKind} kind
    *  @param {string} [message]
@@ -198,6 +199,18 @@ export class CheckinError extends Error {
     this.kind = kind;
     this.shift = shift;
   }
+}
+
+/** Ist `fresh` (aus der Datenbank) die Schicht `expected`, für die ein Dialog offen ist? Verglichen werden Tag, Start,
+ *  Pause und der eingecheckte Slot: ein anderer Tab kann inzwischen verworfen und neu eingecheckt haben, und dessen
+ *  Schicht darf ein veralteter Dialog weder schließen noch verwerfen.
+ *  @param {Shift | null} fresh
+ *  @param {Shift | null | undefined} expected */
+function sameShift(fresh, expected) {
+  if (!fresh || !expected?.slot) return false;
+  return fresh.date === expected.date && fresh.started === expected.started && fresh.pause === expected.pause
+    && fresh.slot.start === expected.slot.start && fresh.slot.end === expected.slot.end
+    && fresh.slot.kategorie === expected.slot.kategorie;
 }
 
 const MAX_RESERVATIONS_PER_REQUEST = 400;      // Gegenstück zu `MAX_RESERVATIONS` in src/mobile_reservations.py
@@ -768,29 +781,40 @@ export class Store {
     }
   }
 
-  /** Verwirft die laufende Schicht, ohne einen Slot anzulegen (`updateMeta`); ohne Schicht schreibt es nichts.
+  /** Verwirft die Schicht `shift` (die des Dialogs), ohne einen Slot anzulegen (`updateMeta`). Läuft sie nicht mehr
+   *  (`sameShift`), wirft es `CheckinError` `none`, schreibt nichts und lädt den Speicher neu.
+   *  @param {Shift} shift
    *  @returns {Promise<Meta>} */
-  async discardShift() {
-    return this.updateMeta((fresh) => (fresh.checkin_shift ? { checkin_shift: null } : null));
+  async discardShift(shift) {
+    try {
+      return await this.updateMeta((fresh) => {
+        if (!sameShift(fresh.checkin_shift, shift)) throw new CheckinError('none');
+        return { checkin_shift: null };
+      });
+    } catch (error) {
+      // Ausgecheckt, verworfen oder neu eingecheckt hat ein anderer Tab: die Oberfläche soll dessen Stand zeigen.
+      if (error instanceof CheckinError) await this.load();
+      throw error;
+    }
   }
 
-  /** Beendet die laufende Schicht: der Tag der Schicht bekommt den Slot `start`–`end` mit `pause` und der Kategorie
-   *  der Schicht, die Schicht wird leer, beides in einem Schreibvorgang, bedingt auf Tag und Meta, in der Warteschlange
+  /** Beendet die Schicht `shift` (die des Dialogs): ihr Tag bekommt den Slot `start`–`end` mit `pause` und ihrer
+   *  Kategorie, die Schicht wird leer, beides in einem Schreibvorgang, bedingt auf Tag und Meta, in der Warteschlange
    *  der Meta. Wie `updateMeta` gerechnet auf dem frischen Stand, mit Neuversuchen; gibt es auf, gilt der Stand der
    *  Datenbank. Der Speicher folgt erst nach Erfolg. `notiz` trägt der Slot nur, wenn das Handy die Notizen des Tages
-   *  kennt (`checkoutNotes`, frischer Stand). Wirft `CheckinError` `none` (Speicher dann neu geladen), `sick` oder
-   *  `invalid` (Prüfung des Tages-Editors). Solange ein Check-out schreibt, lässt die Oberfläche kein
-   *  `saveDay`/`clearDay` desselben Tages zu, weil der Dialog modal ist.
-   *  @param {{ start: string, end: string, pause: number, notiz?: string }} input
+   *  kennt (`checkoutNotes`, frischer Stand). Wirft `CheckinError` `none` (die Schicht läuft nicht mehr, `sameShift`;
+   *  Speicher dann neu geladen), `sick` oder `invalid` (Prüfung des Tages-Editors). Solange ein Check-out schreibt,
+   *  lässt die Oberfläche kein `saveDay`/`clearDay` desselben Tages zu, weil der Dialog modal ist.
+   *  @param {{ start: string, end: string, pause: number, notiz?: string, shift: Shift }} input
    *  @returns {Promise<void>} */
-  async checkout({ start, end, pause, notiz = '' }) {
-    return this._queueMeta(() => this._writeCheckout({ start, end, pause, notiz }));
+  async checkout({ start, end, pause, notiz = '', shift }) {
+    return this._queueMeta(() => this._writeCheckout({ start, end, pause, notiz, expected: shift }));
   }
 
   /** Der Körper von `checkout`.
-   *  @param {{ start: string, end: string, pause: number, notiz: string }} input
+   *  @param {{ start: string, end: string, pause: number, notiz: string, expected: Shift }} input
    *  @returns {Promise<void>} */
-  async _writeCheckout({ start, end, pause, notiz }) {
+  async _writeCheckout({ start, end, pause, notiz, expected }) {
     /** @type {unknown} */
     let failure;
     for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
@@ -802,8 +826,8 @@ export class Store {
       if (this._frozen) return;
       const fresh = this._keepCounter(normalizeMeta(meta.value));
       const shift = fresh.checkin_shift;
-      if (!shift) {
-        await this.load();                        // ausgecheckt oder verworfen hat ein anderer Tab
+      if (!shift || !sameShift(shift, expected)) {
+        await this.load();                        // ausgecheckt, verworfen oder neu eingecheckt hat ein anderer Tab
         throw new CheckinError('none');
       }
       const sick = Object.hasOwn(fresh.sick, shift.date) ? fresh.sick[shift.date] : null;

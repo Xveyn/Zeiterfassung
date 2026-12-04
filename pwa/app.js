@@ -61,6 +61,10 @@ const PUSH_JOB_WAIT_MS = 3000;          // so lange wartet das Trennen auf einen
 /** Vergleichswert der Kategorien (Namen und Standardzeiten) einer Meta. */
 const categoriesSignature = (meta) => blockSignature(meta.categories, meta.defaults?.category_times ?? {});
 
+/** Rückfrage, bevor Check-in oder Check-out einen geänderten Tages-Editor schließt. */
+const DISCARD_EDITS = { title: 'Änderungen verwerfen?', text: 'Die Änderungen an diesem Tag sind noch nicht gespeichert.',
+  confirmLabel: 'Verwerfen' };
+
 /** Uhrzeit des Handys als `HH:MM`; Rückfrage und Check-out runden selbst auf 5 Minuten. */
 const clockTime = (date) => `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 
@@ -1161,8 +1165,7 @@ class App {
    *  zuerst: der Check-in schließt ihn, die Eingaben gingen sonst still verloren. */
   startCheckin(date, index) {
     if (this.editor?.isDirty()) {
-      confirmDialog({ title: 'Änderungen verwerfen?', text: 'Die Änderungen an diesem Tag sind noch nicht gespeichert.',
-        confirmLabel: 'Verwerfen' }, () => this.promptCheckin(date, index));
+      confirmDialog(DISCARD_EDITS, () => this.promptCheckin(date, index));
       return;
     }
     this.promptCheckin(date, index);
@@ -1204,15 +1207,29 @@ class App {
     });
   }
 
-  /** Der Check-out-Dialog der laufenden Schicht; `false`, wenn keine läuft (dann öffnet nichts). Die Sperre des Tages
-   *  (`editLock`, an einem Krankheitstag) gilt beim Öffnen und beim Speichern, jeweils mit dem Stand von jetzt. Jeder
-   *  Fehler steht im Dialog, und die Schicht läuft weiter. Nach dem Schreiben öffnet nichts mehr (wie beim Check-in). */
+  /** „Check-out“ der laufenden Schicht (Editor, Hinweis der Woche); `false`, wenn keine läuft (dann öffnet nichts).
+   *  Trägt der offene Editor Änderungen, fragt die App zuerst: Check-out und Verwerfen schließen ihn. */
   openCheckout() {
-    const meta = this.store.getMeta();
-    const shift = meta.checkin_shift;
-    if (!shift) {
+    if (!this.store.getMeta().checkin_shift) {
       this.render();
       return false;
+    }
+    if (this.editor?.isDirty()) confirmDialog(DISCARD_EDITS, () => this.showCheckout());
+    else this.showCheckout();
+    return true;
+  }
+
+  /** Der Check-out-Dialog der Schicht, die jetzt läuft. Speichern und Verwerfen gelten nur ihr: läuft inzwischen eine
+   *  andere (ein zweiter Tab), lehnt der Store mit `none` ab. Die Sperre des Tages (`editLock`, an einem Krankheitstag)
+   *  gilt beim Öffnen und beim Speichern, jeweils mit dem Stand von jetzt. Jeder Fehler steht im Dialog, und die Schicht
+   *  läuft weiter. Nach dem Schreiben öffnet nichts mehr (wie beim Check-in). */
+  showCheckout() {
+    const meta = this.store.getMeta();
+    const shift = meta.checkin_shift;
+    // Während der Rückfrage ausgecheckt (anderer Tab): nichts mehr zu tun.
+    if (!shift) {
+      this.render();
+      return;
     }
     const now = new Date();
     const today = localIsoDate(now);
@@ -1222,15 +1239,13 @@ class App {
     }), {
       shiftStep: normalizeShiftStep(meta.shift_step_minutes),
       save: async ({ start, end, pause, notiz }) => {
-        const current = this.store.getMeta();
-        const lock = current.checkin_shift
-          && editLock({ date: current.checkin_shift.date, today: localIsoDate(new Date()), meta: current, hasRecord: true });
+        const lock = editLock({ date: shift.date, today: localIsoDate(new Date()), meta: this.store.getMeta(), hasRecord: true });
         if (lock) return lock.text;
         try {
-          await this.store.checkout({ start, end, pause: pause === '' ? 0 : Number(pause), notiz: notiz.trim() });
+          await this.store.checkout({ start, end, pause: pause === '' ? 0 : Number(pause), notiz: notiz.trim(), shift });
         } catch (error) {
           this.render();
-          // Ausgecheckt oder verworfen hat ein anderer Tab: nichts mehr zu tun.
+          // Die Schicht des Dialogs läuft nicht mehr (anderer Tab): nichts mehr zu tun, die Woche zeigt den neuen Stand.
           if (error instanceof CheckinError && error.kind === 'none') {
             this.editor?.close();
             return null;
@@ -1244,9 +1259,13 @@ class App {
       },
       discard: async () => {
         try {
-          await this.store.discardShift();
+          await this.store.discardShift(shift);
         } catch (error) {
           this.render();
+          if (error instanceof CheckinError && error.kind === 'none') {
+            this.editor?.close();
+            return null;
+          }
           return String(error?.message ?? error);
         }
         this.editor?.close();

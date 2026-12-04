@@ -50,9 +50,9 @@ test('showDay builds the prefill without the checked-in slot', () => {
 });
 
 test('startCheckin asks before dropping edits and checks in with the state of now', () => {
+  assert.match(source, /\nconst DISCARD_EDITS = \{ title: 'Änderungen verwerfen\?', text: 'Die Änderungen an diesem Tag sind noch nicht gespeichert\.',\s*confirmLabel: 'Verwerfen' \};/);
   const start = method('startCheckin');
-  assert.match(start, /if \(this\.editor\?\.isDirty\(\)\) \{\s*confirmDialog\(\{ title: 'Änderungen verwerfen\?'/);
-  assert.match(start, /\(\) => this\.promptCheckin\(date, index\)/);
+  assert.match(start, /if \(this\.editor\?\.isDirty\(\)\) \{\s*confirmDialog\(DISCARD_EDITS, \(\) => this\.promptCheckin\(date, index\)\);\s*return;\s*\}/);
   const prompt = method('promptCheckin');
   // Die Zeile wird beim Tipp neu gerechnet: ein Abgleich bei offenem Editor kann den Slot erledigt haben.
   assert.match(prompt, /checkinRows\(\{ date, today, meta, reservation: this\.store\.getReservation\(date\), day: this\.store\.getDay\(date\) \}\)/);
@@ -68,42 +68,52 @@ test('startCheckin asks before dropping edits and checks in with the state of no
   assert.match(after, /this\.editor\?\.close\(\);\s*this\.render\(\);\s*this\.updatePushSchedule\(\);\s*return null;/);
 });
 
+test('openCheckout asks before dropping edits of an open editor, from the week it opens at once', () => {
+  const open = method('openCheckout');
+  assert.match(open, /if \(!this\.store\.getMeta\(\)\.checkin_shift\) \{\s*this\.render\(\);\s*return false;\s*\}/);
+  // Abbrechen der Rückfrage lässt den Editor, wie er ist; ohne offenen Editor (Hinweis der Woche) gibt es keine Rückfrage.
+  assert.match(open, /if \(this\.editor\?\.isDirty\(\)\) confirmDialog\(DISCARD_EDITS, \(\) => this\.showCheckout\(\)\);\s*else this\.showCheckout\(\);/);
+  assert.doesNotMatch(open, /checkoutDialog\(/);
+});
+
 test('checkout schedules a sync after saving, discard updates the push plan', () => {
-  const out = method('openCheckout');
+  const out = method('showCheckout');
   assert.match(out, /lock: editLock\(\{ date: shift\.date, today, meta, hasRecord: true \}\)/);
   assert.match(out, /shiftStep: normalizeShiftStep\(meta\.shift_step_minutes\)/);
   const save = handler(out, 'save');
   // Die Sperre gilt auch beim Speichern, mit dem Stand von jetzt (ein Abgleich kann den Tag krank gemacht haben).
-  assert.match(save, /editLock\(\{ date: current\.checkin_shift\.date, today: localIsoDate\(new Date\(\)\), meta: current, hasRecord: true \}\)/);
+  assert.match(save, /editLock\(\{ date: shift\.date, today: localIsoDate\(new Date\(\)\), meta: this\.store\.getMeta\(\), hasRecord: true \}\)/);
   assert.match(save, /if \(lock\) return lock\.text;/);
-  // Rohwerte des Dialogs wie im Editor (`rowsToSlots`): leere Pause 0, Notiz getrimmt.
-  assert.match(save, /await this\.store\.checkout\(\{ start, end, pause: pause === '' \? 0 : Number\(pause\), notiz: notiz\.trim\(\) \}\)/);
+  // Rohwerte des Dialogs wie im Editor (`rowsToSlots`): leere Pause 0, Notiz getrimmt. Der Store schließt nur die
+  // Schicht, für die der Dialog offen ist (ein anderer Tab kann inzwischen eine andere begonnen haben).
+  assert.match(save, /await this\.store\.checkout\(\{ start, end, pause: pause === '' \? 0 : Number\(pause\), notiz: notiz\.trim\(\), shift \}\)/);
   const saved = save.slice(save.indexOf('await this.store.checkout('));
   assert.match(saved, /this\.editor\?\.close\(\);\s*this\.render\(\);\s*this\.scheduleSyncAfterSave\(\);\s*return null;/);
   const discard = handler(out, 'discard');
-  const discarded = discard.slice(discard.indexOf('await this.store.discardShift()'));
-  assert.notEqual(discard.indexOf('await this.store.discardShift()'), -1);
+  const discarded = discard.slice(discard.indexOf('await this.store.discardShift(shift)'));
+  assert.notEqual(discard.indexOf('await this.store.discardShift(shift)'), -1);
   assert.match(discarded, /this\.editor\?\.close\(\);\s*this\.render\(\);\s*this\.updatePushSchedule\(\);\s*return null;/);
   assert.doesNotMatch(discard, /scheduleSyncAfterSave/);              // verworfen geht nichts an den Desktop
 });
 
 test('every check-out and discard failure stays in the dialog, the shift keeps running', () => {
-  const out = method('openCheckout');
-  const save = handler(out, 'save');
-  // `none`: ausgecheckt hat ein anderer Tab; die Woche zieht nach, der Dialog und ein offener Editor schließen.
-  assert.match(save, /if \(error instanceof CheckinError && error\.kind === 'none'\) \{\s*this\.editor\?\.close\(\);\s*return null;\s*\}/);
-  assert.match(save, /catch \(error\) \{\s*this\.render\(\);[\s\S]*?return String\(error\?\.message \?\? error\);\s*\}/);
-  const discard = handler(out, 'discard');
-  assert.match(discard, /catch \(error\) \{\s*this\.render\(\);\s*return String\(error\?\.message \?\? error\);\s*\}/);
+  const out = method('showCheckout');
+  // `none`: die Schicht des Dialogs läuft nicht mehr (anderer Tab); die Woche zieht nach, Dialog und Editor schließen.
+  const none = /if \(error instanceof CheckinError && error\.kind === 'none'\) \{\s*this\.editor\?\.close\(\);\s*return null;\s*\}/;
+  for (const name of ['save', 'discard']) {
+    const body = handler(out, name);
+    assert.match(body, none, name);
+    assert.match(body, /catch \(error\) \{\s*this\.render\(\);[\s\S]*?return String\(error\?\.message \?\? error\);\s*\}/, name);
+  }
   // Ohne Schicht öffnet nichts; Uhrzeiten, Kategorien und Daten der Schicht gehen nie ins Debug-Protokoll.
-  assert.match(out, /if \(!shift\) \{\s*this\.render\(\);\s*return false;\s*\}/);
-  assert.doesNotMatch(out + method('promptCheckin'), /logFailure|debugLog|console\./);
+  assert.match(out, /if \(!shift\) \{\s*this\.render\(\);\s*return;\s*\}/);
+  assert.doesNotMatch(out + method('openCheckout') + method('promptCheckin'), /logFailure|debugLog|console\./);
 });
 
 test('startCheckin and openCheckout re-check this.locked after every await before a dialog opens', () => {
   // Ein Dialog, der nach einem `await` öffnet, läge über einer inzwischen gezeigten Sperre (#490).
   const opener = /\b(checkinDialog|checkoutDialog|confirmDialog)\(|this\.(openDay|showDay)\(/g;
-  for (const name of ['startCheckin', 'promptCheckin', 'openCheckout']) {
+  for (const name of ['startCheckin', 'promptCheckin', 'openCheckout', 'showCheckout']) {
     const body = method(name);
     for (const match of body.matchAll(opener)) {
       const before = body.slice(0, match.index);

@@ -2939,8 +2939,11 @@ test('stored check-in fields are cleaned on load', async () => {
 const SHIFT = {
   date: TODAY, slot: { start: '08:00', end: '12:00', kategorie: 'Projekt', pause: 0 }, started: '08:05', pause: 30,
 };
-const CHECKOUT = { start: '08:05', end: '12:10', pause: 30 };
-const CHECKED_OUT = { ...CHECKOUT, kategorie: 'Projekt' };
+const TIMES = { start: '08:05', end: '12:10', pause: 30 };
+const CHECKOUT = { ...TIMES, shift: SHIFT };                          // die Schicht, für die der Dialog offen ist
+const CHECKED_OUT = { ...TIMES, kategorie: 'Projekt' };
+/** Die Schicht, bei der ein anderer Tab eincheckt, nachdem er SHIFT verworfen hat. */
+const NEWER_SHIFT = { date: TODAY, slot: { start: '14:00', end: '18:00', kategorie: 'Support', pause: 0 }, started: '14:10', pause: 0 };
 const isCheckinError = (kind) => (error) => error instanceof CheckinError && error.kind === kind;
 
 /** Ein geladener Tab über `adapter`. */
@@ -3152,7 +3155,7 @@ bothModes('discardShift removes the shift without adding a slot', async () => {
   const store = await loaded(adapter);
   await store.checkin(SHIFT);
 
-  const meta = await store.discardShift();
+  const meta = await store.discardShift(SHIFT);
 
   assert.equal(meta.checkin_shift, null);
   for (const tab of [store, await fresh(backend)]) {
@@ -3160,8 +3163,54 @@ bothModes('discardShift removes the shift without adding a slot', async () => {
     assert.deepEqual(tab.days(), []);
   }
   calls.length = 0;
-  await store.discardShift();                                         // keine Schicht: nichts zu schreiben
+  await assert.rejects(store.discardShift(SHIFT), isCheckinError('none'));   // keine Schicht: nichts zu schreiben
   assert.deepEqual(calls.filter((call) => call.method === 'batch'), []);
+});
+
+bothModes('checkout from a stale tab does not close another tab\'s newer shift', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.checkin(SHIFT);
+  await b.load();                                                     // b öffnet den Check-out-Dialog für SHIFT
+  await a.discardShift(SHIFT);
+  await a.checkin(NEWER_SHIFT);
+
+  await assert.rejects(b.checkout(CHECKOUT), isCheckinError('none'));
+
+  for (const tab of [b, await fresh(backend)]) {                      // b hat neu geladen und zeigt NEWER_SHIFT
+    assert.equal(tab.getDay(TODAY), null);
+    assert.deepEqual(tab.getMeta().checkin_shift, NEWER_SHIFT);
+  }
+});
+
+bothModes('discard from a stale tab does not remove another tab\'s newer shift', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.checkin(SHIFT);
+  await b.load();
+  await a.discardShift(SHIFT);
+  await a.checkin(NEWER_SHIFT);
+
+  await assert.rejects(b.discardShift(SHIFT), isCheckinError('none'));
+
+  for (const tab of [b, await fresh(backend)]) assert.deepEqual(tab.getMeta().checkin_shift, NEWER_SHIFT);
+});
+
+test('checkout and discard compare the whole shift: one field off counts as none and writes nothing', async () => {
+  const { stores: [store], backend } = await tabs(1);
+  await store.checkin(SHIFT);
+  const variants = [
+    { ...SHIFT, date: '2026-10-07' }, { ...SHIFT, started: '08:10' }, { ...SHIFT, pause: 15 },
+    { ...SHIFT, slot: { ...SHIFT.slot, start: '08:30' } }, { ...SHIFT, slot: { ...SHIFT.slot, end: '12:30' } },
+    { ...SHIFT, slot: { ...SHIFT.slot, kategorie: 'Support' } }, undefined,
+  ];
+  for (const shift of variants) {
+    await assert.rejects(store.checkout({ ...TIMES, shift }), isCheckinError('none'), JSON.stringify(shift));
+    await assert.rejects(store.discardShift(shift), isCheckinError('none'), JSON.stringify(shift));
+  }
+
+  for (const tab of [store, await fresh(backend)]) {
+    assert.deepEqual(tab.getMeta().checkin_shift, SHIFT);
+    assert.equal(tab.getDay(TODAY), null);
+  }
 });
 
 bothModes('checkout on a day with unknown notes adds no notiz and keeps notes_known false', async () => {
@@ -3195,8 +3244,9 @@ bothModes('checkout on a new day with slot_notes keeps the notiz', async () => {
     assert.equal(day.notes_known, true);
   }
   // Ein zweiter Check-out ohne Notiz am jetzt bekannten Tag: `notiz: ""`, die vorhandene Notiz bleibt.
-  await store.checkin({ ...SHIFT, slot: { ...SHIFT.slot, start: '13:00', end: '17:00' }, started: '13:00' });
-  await store.checkout({ start: '13:00', end: '17:00', pause: 0 });
+  const second = { ...SHIFT, slot: { ...SHIFT.slot, start: '13:00', end: '17:00' }, started: '13:00' };
+  await store.checkin(second);
+  await store.checkout({ start: '13:00', end: '17:00', pause: 0, shift: second });
   assert.deepEqual(store.getDay(TODAY).slots, [{ ...CHECKED_OUT, notiz: 'Kunde Mustermann' },
     { start: '13:00', end: '17:00', pause: 0, kategorie: 'Projekt', notiz: '' }]);
 });
@@ -3205,7 +3255,7 @@ bothModes('checkout within the same five minutes is refused as invalid', async (
   const { stores: [store], backend } = await tabs(1);
   await store.checkin(SHIFT);
 
-  await assert.rejects(store.checkout({ start: '08:05', end: '08:05', pause: 0 }),
+  await assert.rejects(store.checkout({ start: '08:05', end: '08:05', pause: 0, shift: SHIFT }),
     (error) => isCheckinError('invalid')(error) && error.message === 'Endzeit muss nach Startzeit liegen');
 
   for (const tab of [store, await fresh(backend)]) {
