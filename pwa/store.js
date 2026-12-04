@@ -845,6 +845,11 @@ export class Store {
       } catch (error) {
         throw new CheckinError('invalid', error instanceof Error ? error.message : String(error));
       }
+      // Ein angehängter Slot ändert den Tag immer; ohne Datensatz gäbe es nichts zu schreiben.
+      if (!record) throw new CheckinError('invalid');
+      // Über der Version im Speicher: ist ein `saveDay` an der Datenbank gescheitert, trägt der Speicher schon die
+      // nächste Nummer, ein Abgleich kann sie gesendet haben, und seine Antwort hielte den Tag sonst für bestätigt.
+      record.dirty_version = Math.max(record.dirty_version, (this._days.get(shift.date)?.dirty_version ?? 0) + 1);
       /** @type {Meta} */
       const next = { ...fresh, checkin_shift: null };
       this._checkoutDay = shift.date;

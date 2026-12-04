@@ -587,7 +587,9 @@ Seite in `views.js` (`checkinDialog`, `checkoutDialog`, `checkinPage`), Ablauf i
 - **Auschecken ist ein Schreibvorgang** (`Store.checkout` → `_writeCheckout`, in der Warteschlange der Meta): erst
   `_settle()` (ein eigenes offenes `saveDay` kommt an), dann Meta und Tag frisch lesen, den Slot anhängen und durch
   `_dayRecord` schicken, dieselbe Regel wie `saveDay` (Sortierung, `validateSlots` samt Überlappung, Notizen, Signatur,
-  Stempel; scheitert sie: `invalid` mit deren Text). Tag und Meta (`checkin_shift: null`) gehen in **einem** `batch`,
+  Stempel; scheitert sie: `invalid` mit deren Text). Die Versionsnummer liegt mindestens eins über der im Speicher: nach
+  einem an der Datenbank gescheiterten `saveDay` trägt er schon die nächste, ein Abgleich kann sie gesendet haben, und
+  dessen Antwort hielte den ausgecheckten Tag sonst für bestätigt. Tag und Meta (`checkin_shift: null`) gehen in **einem** `batch`,
   bedingt auf beide Bezugspunkte; bei `StaleWriteError` von vorn, bis `MAX_WRITE_ATTEMPTS`. Der Speicher folgt erst nach
   Erfolg. So gibt es nie einen Slot ohne Ende der Schicht und nie eine verlorene Schicht. Während des Schreibens tut
   `markDayError` für diesen Tag nichts (`_checkoutDay`): die Ablehnung gilt der Fassung davor, und sein unbedingtes

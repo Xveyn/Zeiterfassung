@@ -3106,6 +3106,43 @@ bothModes('markDayError during the checkout commit leaves the slot and the clear
   }
 });
 
+bothModes('checkout after a failed saveDay keeps its slot unsent when the sync of that save answers', async () => {
+  const backend = createMemoryBackend();
+  const inner = tabAdapter(backend, activeKeys);
+  let failNext = false;
+  const { store } = await make({ adapter: {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, options) => {
+      if (!failNext) return inner.batch(ops, options);
+      failNext = false;
+      throw new Error('Speicher voll');
+    },
+  } });
+  const early = { start: '06:00', end: '07:00', pause: 0, kategorie: 'Intern' };
+  const edited = { ...early, end: '07:30' };
+  const own = (slots, modifiedAt) => remoteDay(slots, { modified_at: modifiedAt, device_id: 'phone-0001' });
+  await store.saveDay(TODAY, [early]);
+  await store.applyResponse(parsedResponse({ entries: { [TODAY]: own([early], '2026-10-08T12:00:00Z') } }),
+    store.snapshotDirty(), TODAY);                                     // bestätigt, Version 1
+  await store.checkin(SHIFT);
+  failNext = true;
+  await assert.rejects(store.saveDay(TODAY, [edited]), /Speicher voll/);   // der Speicher trägt Version 2, die Datenbank 1
+  const sent = store.snapshotDirty();                                 // ein Abgleich sendet die gescheiterte Fassung
+  assert.equal(sent.versions[TODAY], 2);
+
+  await store.checkout(CHECKOUT);                                     // während der Abgleich unterwegs ist
+  await store.applyResponse(parsedResponse({ entries: { [TODAY]: own([edited], '2026-10-08T12:00:01Z') } }), sent, TODAY);
+
+  for (const tab of [store, await fresh(backend)]) {
+    const day = tab.getDay(TODAY);
+    assert.deepEqual(day.slots, [early, CHECKED_OUT]);                // der ausgecheckte Slot ist nicht als bestätigt verloren
+    assert.equal(day.dirty, true);
+    assert.equal(tab.getMeta().checkin_shift, null);
+  }
+});
+
 bothModes('checkout that overlaps an existing slot is refused and the shift keeps running', async () => {
   const { stores: [store], backend } = await tabs(1);
   const late = { start: '11:00', end: '13:00', pause: 0, kategorie: '' };
