@@ -405,6 +405,50 @@ test('the time row of a slot leaves horizontal drags to the shift gesture, but o
   assert.doesNotMatch(rule('form .row'), /touch-action/);
 });
 
+test('slotSection binds the gesture through bindShiftGesture with SHIFT_HINT and shiftWindow', () => {
+  // Der Editor verschiebt Start und Ende gemeinsam; Zug, Fenster-Listener und Klick-Sperre teilt er mit den Dialogen.
+  const section = fn('slotSection');
+  assert.match(section, /bindShiftGesture\(\{/);
+  assert.match(section, /idleText: SHIFT_HINT\b/);
+  assert.match(section, /stepMinutes: shiftStep\b/);
+  assert.match(section, /shiftWindow\(row\.start, row\.end, 0, shiftStep\)/);
+  assert.match(section, /shiftWindow\(origin\.start, origin\.end, steps, shiftStep\)/);
+  // Ohne neuen Schritt wird nichts geschrieben und kein `onChange` gemeldet: nur ein neuer Schritt ist eine Eingabe.
+  assert.match(section, /if \(next\.start === row\.start && next\.end === row\.end\) return next\.steps;/);
+  // Die Pointer-Events des Zugs sammelt nur die Bindung (das `pointerdown` am Dokument gehört der Notizliste).
+  assert.doesNotMatch(section, /line\.addEventListener|window\.(?:add|remove)EventListener|pointermove|pointerup|pointercancel/);
+  assert.doesNotMatch(section, /mayStartShift|stepsForDistance|SHIFT_CLICK_GUARD_MS|SHIFT_LABEL_MS/);
+  // Zeile und Hinweis bleiben, wie sie waren: Klasse und Hinweis nur bei eingeschalteter Geste.
+  assert.match(section, /h\('div', \{ class: shiftStep > 0 \? 'row shiftable' : 'row' \}, startField, endField\)/);
+  assert.match(section, /shiftStep > 0 && h\('div', \{ class: 'shift-hint', 'aria-hidden': 'true' \}, SHIFT_HINT\)/);
+});
+
+test('the click guard and the window pointerup/pointercancel live in bindShiftGesture', () => {
+  const bind = fn('bindShiftGesture');
+  assert.match(bind, /mayStartShift\(\{ pointerType: event\.pointerType, width: window\.innerWidth, startX: event\.clientX \}\)/);
+  assert.match(bind, /const origin = begin\(\);\s*if \(origin === null\) return;/);
+  // Am Fenster: verlässt der Finger den Bildschirm, kommt das Ende nicht mehr am Feld an.
+  assert.match(bind, /window\.addEventListener\('pointerup', finish\);\s*window\.addEventListener\('pointercancel', finish\);/);
+  assert.match(bind, /window\.removeEventListener\('pointerup', finish\);\s*window\.removeEventListener\('pointercancel', finish\);/);
+  assert.match(bind, /if \(drag\.moved\) guardUntil = event\.timeStamp \+ SHIFT_CLICK_GUARD_MS;/);
+  assert.match(bind, /line\.addEventListener\('click', \(event\) => \{\s*if \(event\.timeStamp < guardUntil\) \{ event\.stopPropagation\(\); event\.preventDefault\(\); \}\s*\}, true\);/);
+  // Der Hinweis zeigt beim Ziehen die Verschiebung und kehrt danach zum Ruhetext des Aufrufers zurück.
+  assert.match(bind, /if \(steps === null \|\| steps === drag\.steps\) return;/);
+  assert.match(bind, /hint\.textContent = shiftLabel\(steps \* stepMinutes\);/);
+  assert.match(bind, /hint\.textContent = idleText; hint\.classList\.remove\('live'\); \}, SHIFT_LABEL_MS\)/);
+  // Die Bindung kennt weder Zeile noch Regel: die liefern `begin` und `apply`.
+  assert.doesNotMatch(bind, /shiftWindow|shiftTime|SHIFT_HINT|refs|onChange|update\(\)/);
+  // Nur sie hängt den Zug ans Fenster und setzt die Klick-Sperre.
+  assert.equal(views.match(/window\.addEventListener\('pointer(?:up|cancel)'/g).length, 2);
+  assert.equal(views.match(/SHIFT_CLICK_GUARD_MS/g).length, 2);           // Definition und Bindung
+});
+
+test('a single time field with the gesture allows vertical scrolling only', () => {
+  // Wie die Zeile im Editor: ohne `pan-y` auf Feld und Eingabe bricht Chromium den waagerechten Zug ab (#500).
+  assert.match(rule('.time-shift, .time-shift input'), /touch-action:\s*pan-y/);
+  assert.match(views, /\bSHIFT_HINT_SINGLE = '↔ Ziehen verschiebt diese Zeit';/);
+});
+
 test('a slot box never grows wider than the dialog: a fieldset is at least as wide as its content by default', () => {
   // Bei 280 px ragte der Kasten 20 px über den Dialogrand: `min-inline-size: min-content` ist der Browser-Standard.
   assert.match(rule('.slot'), /min-width:\s*0/);

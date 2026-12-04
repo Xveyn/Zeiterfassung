@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 
 import { EDGE_PX } from '../swipe-policy.js';
 import {
-  DEFAULT_SHIFT_STEP, SHIFT_STEPS, STEP_PX, mayStartShift, normalizeShiftStep, shiftLabel, shiftOptions, shiftWindow,
-  stepsForDistance,
+  DEFAULT_SHIFT_STEP, SHIFT_STEPS, STEP_PX, mayStartShift, normalizeShiftStep, shiftLabel, shiftOptions, shiftTime,
+  shiftWindow, stepsForDistance,
 } from '../shift-policy.js';
 
 test('the step is one of the offered values, anything else is the default', () => {
@@ -75,6 +75,38 @@ test('an incomplete or invalid row is not shifted', () => {
   assert.equal(shiftWindow('09:00', '17:00', 1, 0), null);
   assert.equal(shiftWindow('09:00', '17:00', 1.5, 10), null);
   assert.equal(shiftWindow(null, undefined, 1, 10), null);
+});
+
+// Eine einzelne Zeit (Check-in, Check-out): nur das berührte Feld wandert, gleiche Regeln wie das Fenster.
+
+test('shiftTime moves one time by whole steps', () => {
+  assert.deepEqual(shiftTime('08:00', 2, 10), { time: '08:20', steps: 2 });
+  assert.deepEqual(shiftTime('08:00', -3, 10), { time: '07:30', steps: -3 });
+  assert.deepEqual(shiftTime('08:00', 1, 60), { time: '09:00', steps: 1 });
+  assert.deepEqual(shiftTime('08:00', 0, 10), { time: '08:00', steps: 0 });
+});
+
+test('shiftTime stops at the day edges after the last whole step', () => {
+  assert.deepEqual(shiftTime('23:50', 3, 10), { time: '23:50', steps: 0 });
+  assert.deepEqual(shiftTime('23:40', 3, 10), { time: '23:50', steps: 1 });
+  assert.deepEqual(shiftTime('23:49', 9, 10), { time: '23:59', steps: 1 });
+  assert.deepEqual(shiftTime('23:59', 1, 5), { time: '23:59', steps: 0 });
+  assert.deepEqual(shiftTime('00:15', -2, 10), { time: '00:05', steps: -1 });
+  assert.deepEqual(shiftTime('00:00', -1, 5), { time: '00:00', steps: 0 });     // 0, nicht -0
+  assert.deepEqual(shiftTime('12:00', 99, 60), { time: '23:00', steps: 11 });
+  assert.deepEqual(shiftTime('12:00', -99, 60), { time: '00:00', steps: -12 });
+});
+
+test('shiftTime keeps an off-grid offset', () => {
+  assert.deepEqual(shiftTime('08:03', 1, 10), { time: '08:13', steps: 1 });
+  assert.deepEqual(shiftTime('00:07', -1, 5), { time: '00:02', steps: -1 });
+  assert.deepEqual(shiftTime('00:03', -1, 5), { time: '00:03', steps: 0 });
+});
+
+test('shiftTime rejects bad input', () => {
+  for (const time of ['', '9:00', '24:00', '08:60', null, undefined, 480]) assert.equal(shiftTime(time, 1, 10), null);
+  for (const steps of [1.5, NaN, Infinity, '1', null]) assert.equal(shiftTime('08:00', steps, 10), null);
+  for (const step of [0, -5, 2.5, NaN, '10', undefined]) assert.equal(shiftTime('08:00', 1, step), null);
 });
 
 test('the live label names the shift in minutes with a real minus sign', () => {

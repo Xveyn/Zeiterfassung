@@ -230,13 +230,56 @@ function footerButtons(destructive, cancel, primary) {
   return h('div', { class: 'buttons' }, destructive, h('div', { class: 'button-group' }, cancel, primary));
 }
 
-/** Eine Liste von Slot-Zeilen (Arbeitszeit mit Pause, Reservierung ohne). Der Abschnitt hält seinen
- *  Zustand selbst: Eingaben gehen bei Hintergrund-Renders und beim Wechsel des Reiters nicht verloren.
- *  `onChange` meldet jede Eingabe (der Dialog prüft dann neu). */
 const SHIFT_HINT = '↔ Ziehen verschiebt beide Zeiten';
+export const SHIFT_HINT_SINGLE = '↔ Ziehen verschiebt diese Zeit';   // Check-in und Check-out: nur das berührte Feld
 const SHIFT_LABEL_MS = 900;          // so lange bleibt „+20 min“ nach dem Loslassen stehen
 const SHIFT_CLICK_GUARD_MS = 400;    // ein Klick direkt nach dem Zug öffnete sonst die Zeitauswahl
 
+/** Bindet den waagerechten Zug (#500) an `line`, geteilt vom Tages-Editor und den Feldern einer einzelnen Zeit.
+ *  `begin()` liefert beim Aufsetzen den Ausgangszustand oder `null` (dann kein Zug); `apply(origin, steps)` setzt den
+ *  Zustand auf den Ausgang plus `steps` Schritte und liefert die tatsächlich gegangenen Schritte oder `null`. `apply`
+ *  läuft bei jeder Bewegung und schreibt nur, wenn ein neuer Schritt den Zustand ändert. Die Bindung hält Zug,
+ *  Klick-Sperre und Hinweis (`idleText` in Ruhe, beim Ziehen die Verschiebung). Die Felder werden dabei nicht neu
+ *  gebaut: das berührte muss das Ziel der Geste bleiben. */
+function bindShiftGesture({ line, hint, idleText, stepMinutes, begin, apply }) {
+  let drag = null;
+  let guardUntil = -Infinity;
+  let resetTimer = null;
+  const finish = (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    if (drag.moved) guardUntil = event.timeStamp + SHIFT_CLICK_GUARD_MS;
+    drag = null;
+    resetTimer = setTimeout(() => { hint.textContent = idleText; hint.classList.remove('live'); }, SHIFT_LABEL_MS);
+  };
+  line.addEventListener('pointerdown', (event) => {
+    if (drag || !mayStartShift({ pointerType: event.pointerType, width: window.innerWidth, startX: event.clientX })) return;
+    const origin = begin();
+    if (origin === null) return;
+    drag = { id: event.pointerId, x: event.clientX, origin, steps: 0, moved: false };
+    // Am Fenster: verlässt der Finger den Bildschirm, kommt das Ende nicht mehr am Feld an.
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  });
+  line.addEventListener('pointermove', (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const steps = apply(drag.origin, stepsForDistance(event.clientX - drag.x));
+    if (steps === null || steps === drag.steps) return;
+    drag.steps = steps;
+    drag.moved = true;
+    clearTimeout(resetTimer);
+    hint.textContent = shiftLabel(steps * stepMinutes);
+    hint.classList.add('live');
+  });
+  line.addEventListener('click', (event) => {
+    if (event.timeStamp < guardUntil) { event.stopPropagation(); event.preventDefault(); }
+  }, true);
+}
+
+/** Eine Liste von Slot-Zeilen (Arbeitszeit mit Pause, Reservierung ohne). Der Abschnitt hält seinen
+ *  Zustand selbst: Eingaben gehen bei Hintergrund-Renders und beim Wechsel des Reiters nicht verloren.
+ *  `onChange` meldet jede Eingabe (der Dialog prüft dann neu). */
 function slotSection({ rows, categories, defaults, weekday, withPause, pauseEnabled = false, shiftStep = 0, notes = null, onChange }) {
   const list = h('div', {});
   const state = rows.map((row) => ({ ...row, base: row.base && { ...row.base } }));
@@ -298,48 +341,24 @@ function slotSection({ rows, categories, defaults, weekday, withPause, pauseEnab
     return h('div', {}, h('label', { for: id }, label), input);
   };
   // Ein waagerechter Zug auf den Zeitfeldern verschiebt Start und Ende gemeinsam (#500); die Regeln stehen in
-  // `shift-policy.js`. Die Zeile wird dabei nicht neu gebaut: das berührte Feld muss das Ziel der Geste bleiben.
-  const watchShift = (row, index, line, hint) => {
-    let drag = null;
-    let guardUntil = -Infinity;
-    let resetTimer = null;
-    const finish = (event) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-      if (drag.moved) guardUntil = event.timeStamp + SHIFT_CLICK_GUARD_MS;
-      drag = null;
-      resetTimer = setTimeout(() => { hint.textContent = SHIFT_HINT; hint.classList.remove('live'); }, SHIFT_LABEL_MS);
-    };
-    line.addEventListener('pointerdown', (event) => {
-      if (drag || !mayStartShift({ pointerType: event.pointerType, width: window.innerWidth, startX: event.clientX })) return;
-      if (!shiftWindow(row.start, row.end, 0, shiftStep)) return;
-      drag = { id: event.pointerId, x: event.clientX, start: row.start, end: row.end, steps: 0, moved: false };
-      // Am Fenster: verlässt der Finger den Bildschirm, kommt das Ende nicht mehr in der Zeile an.
-      window.addEventListener('pointerup', finish);
-      window.addEventListener('pointercancel', finish);
-    });
-    line.addEventListener('pointermove', (event) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      const next = shiftWindow(drag.start, drag.end, stepsForDistance(event.clientX - drag.x), shiftStep);
-      if (!next || next.steps === drag.steps) return;
-      drag.steps = next.steps;
-      drag.moved = true;
+  // `shift-policy.js`, den Zug hält `bindShiftGesture`. Er schreibt in den Zeilenzustand und meldet sich wie eine Eingabe.
+  const watchShift = (row, index, line, hint) => bindShiftGesture({
+    line, hint, idleText: SHIFT_HINT, stepMinutes: shiftStep,
+    begin: () => (shiftWindow(row.start, row.end, 0, shiftStep) ? { start: row.start, end: row.end } : null),
+    apply: (origin, steps) => {
+      const next = shiftWindow(origin.start, origin.end, steps, shiftStep);
+      if (!next) return null;
+      if (next.start === row.start && next.end === row.end) return next.steps;   // kein neuer Schritt: keine Eingabe
       row.start = next.start;
       row.end = next.end;
       refs[index].start.value = next.start;
       refs[index].end.value = next.end;
       if (labels[index]) labels[index].textContent = showCategory(index);
-      clearTimeout(resetTimer);
-      hint.textContent = shiftLabel(next.steps * shiftStep);
-      hint.classList.add('live');
       update();
       onChange();
-    });
-    line.addEventListener('click', (event) => {
-      if (event.timeStamp < guardUntil) { event.stopPropagation(); event.preventDefault(); }
-    }, true);
-  };
+      return next.steps;
+    },
+  });
   // Modal statt <datalist>: auf dem Handy zeigt ein Datalist erst nach Eingabe etwas und filtert nach
   // dem Feldinhalt, und Chips blähen den Editor bei mehreren Slots auf.
   const categoryField = (index) => {

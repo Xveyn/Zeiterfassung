@@ -225,6 +225,7 @@ label.check[hidden] { display: none; }
 .field-error { color: var(--accent-text); font-size: .85rem; min-height: 0; margin: -8px 0 8px; }
 .field-error:empty { display: none; }
 .slot .row.shiftable, .slot .row.shiftable input { touch-action: pan-y; }   /* waagerechte Züge gehören dem Verschieben (#500) */
+.time-shift, .time-shift input { touch-action: pan-y; }   /* dasselbe für eine einzelne Zeit (Check-in, Check-out) */
 .slot .shift-hint { margin: -6px 0 10px; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
 .slot .shift-hint.live { color: var(--text); font-weight: 600; }
 .shift select, .notes-setting select { display: block; margin: 4px 0 8px; }
