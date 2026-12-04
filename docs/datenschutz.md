@@ -167,9 +167,14 @@ Verlauf. Auf iOS löscht das System den Speicher einer Seite im Browser-Tab nach
 die installierte Web-App ist davon ausgenommen (die PWA weist darauf hin).
 
 Eine laufende Schicht von **Check-in & Check-out** (Tag, Uhrzeiten, Kategorie) liegt ebenso nur in der IndexedDB der
-Web-App und wird nicht gesendet, erst nach dem Check-out geht sie als gewöhnlicher Eintrag an den Desktop; die
-Erinnerungen zum Check-in und Check-out tragen Kategorie, Tag und Uhrzeiten (auch den Beginn) wie die übrigen
-Erinnerungen nur in ihrem verschlüsselten Text (eigener Schlüssel, s. Abschnitt 8).
+Web-App und wird nicht an den Desktop gesendet; erst nach dem Check-out geht sie als gewöhnlicher Eintrag dorthin. Mit
+eingeschalteten Benachrichtigungen kann der Push-Relay aber von ihr erfahren: die Erinnerungen zum Check-in und
+Check-out tragen Kategorie, Beginn, Ende und den Text nur verschlüsselt (eigener Schlüssel, s. Abschnitt 8), doch wie
+bei jeder Erinnerung sieht der Relay ihren Zeitpunkt (geplanter Beginn bzw. geplantes Ende plus dem gewählten Abstand,
+bei „Pünktlich“ genau die geplante Uhrzeit) und ihre Kennung, die hier Tag und Art nennt, beim Check-in auch die
+Position des Slots (`r20261207-0-c` zum Check-in, `o20261207` zum Check-out). Weil sich der Zeitplan mit Check-in und
+Check-out ändert und sofort neu gesendet wird, kann er daraus auch ablesen, an welchem Tag und ungefähr ab wann eine
+Schicht läuft und wann sie endet.
 
 ## 10. Push getrennt halten
 

@@ -616,18 +616,20 @@ Check-in ist der Plan samt Signatur genau der ohne das Feature (`reminder-plan-c
   Slot einer eincheckbaren Kategorie, die am Tag noch nicht als Ist-Zeit erfasst ist, außer dem der Schicht. Ein solcher
   Slot bekommt kein „endet um …“ (`upcoming`), auch wenn die Erinnerung zum Check-in „aus“ ist.
 - **„Zeit nicht erfasst“ (`missed`) bleibt** zum Ende, solange am Slot nicht eingecheckt ist, auch mit beiden Abständen auf
-  „aus“. Grund: mit „Toast am Desktop unterdrücken“ entfällt die Meldung des Desktops, sobald das Handy die Erinnerungen
-  übernimmt; zugesagt ist dort „schlimmstenfalls zwei Meldungen, nie keine“ (`src/mobile_reminders.py::phone_covers`).
+  „aus“, sofern der Desktop Reservierungs-Erinnerungen fürs Handy an hat (`reminders.reservation.enabled`). Grund: mit
+  „Toast am Desktop unterdrücken“ entfällt die Meldung des Desktops, sobald das Handy die Erinnerungen übernimmt; zugesagt
+  ist dort „schlimmstenfalls zwei Meldungen, nie keine“ (`src/mobile_reminders.py::phone_covers`).
 - **`checkout`** (Id `o<Tag>`) zum geplanten Ende + `checkin_remind_out`, nur für die laufende Schicht, auch wenn Feature
   oder Kategorie inzwischen aus sind; er ersetzt `missed` am Slot der Schicht. Liegt der Zeitpunkt nicht nach dem Check-in
   (spät eingecheckt, negativer Abstand), kommt er zum geplanten Ende. **Ausnahme:** steht „Erinnerung zum Check-out“ auf
   „aus“, behält der Slot der Schicht sein `missed` (sofern der Desktop Reservierungs-Erinnerungen an hat), sonst bliebe
   eine laufende Schicht ohne jede Meldung.
-- **Auch ohne `reminders`-Block** (älterer Desktop, oder dort aus) wird geplant und gesendet, sobald
-  `checkinRemindersActive` gilt (Feature an mit Erinnerung zum Check-in, oder eine laufende Schicht mit Erinnerung zum
-  Check-out); dann entstehen nur `checkin` und `checkout`. Nötig sind Push `on` und ein Relay-Geheimnis. Fällt der letzte
-  Grund weg, geht einmal der leere Plan hinaus (`push_signature` war nicht leer), damit am Relay nichts stehen bleibt;
-  danach überspringt `syncPushPlan`.
+- **Unabhängig von den Erinnerungen des Desktops** wird geplant und gesendet, sobald `checkinRemindersActive` gilt (Feature
+  an mit Erinnerung zum Check-in, oder eine laufende Schicht mit Erinnerung zum Check-out): ohne `reminders`-Block (älterer
+  Desktop) wie mit leerem Block (am Desktop aus: `reservation.enabled` und `send.enabled` falsch) entstehen dann nur
+  `checkin` und `checkout`. Nötig sind Push `on` und ein Relay-Geheimnis. Fällt der letzte Grund weg, geht der leere Plan
+  hinaus, damit am Relay nichts stehen bleibt; ohne Block genau einmal (`push_signature` war nicht leer), danach überspringt
+  `syncPushPlan`.
 - **Blob und Texte** (`push-message.js`): `checkin` und `checkout` tragen zusätzlich `s` (Beginn des Slots bzw. der
   Schicht), die übrigen Arten bleiben byte-gleich. „Check-in: Projekt“ / „Deine Reservierung beginnt um 08:00 Uhr.“,
   „Check-out: Projekt“ / „Geplantes Ende war 12:00 Uhr.“ („ist“ vor dem Ende, zur Zeit der Anzeige). Ein Service Worker
@@ -933,10 +935,12 @@ fällig wird. Deshalb:
 
 **Testbenachrichtigung (#340).** Im Abschnitt „Benachrichtigungen“ (nur im Zustand `on` mit Relay-Geheimnis) sendet „Testbenachrichtigung senden“ über `RelayClient.sendTest` (`POST /v1/test`) sofort einen Push, ohne den Zeitplan anzufassen. Der Relay schickt die feste, unverschlüsselte Nutzlast `TEST_PAYLOAD` (`push-message.js`, ein Test hält sie gleich der des Relays, s. `relay/CLAUDE.md`); der Service Worker erkennt sie **vor** dem Entschlüsseln und zeigt `describeTest()`, eine ältere Web-App zeigt die allgemeine Benachrichtigung. Das Ergebnis steht als Text im Abschnitt (`testResultText`, gleiche Texte wie am Desktop, `tab_rules.test_push_text`). Die `RelayError`-Arten der Testroute: `gone`, `too_soon`, `rate_limited`, `unknown_route` (alter Relay), `push_failed`; die beiden `429` trennt der Fehlercode im Body. Bei `push_failed` trägt `RelayError.cause` die Ursache aus dem Body (Status des Push-Dienstes, `network`, `build`), `testResultText(kind, cause)` hängt sie an („… nicht angenommen (Antwort 403).“; #473).
 
-**Feature-Erkennung.** Ohne `reminders` in der Antwort (älterer Desktop, oder am Desktop aus) plant die
-PWA keine Reservierungs- und Sende-Erinnerungen und schickt dem Desktop kein Relay-Geheimnis: die Anfrage trägt `push:
-{relay_secret}` nur, wenn die letzte Antwort einen `reminders`-Block hatte. Die Erinnerungen von Check-in & Check-out
-hängen nicht am Block: sie plant und sendet das Handy auch ohne ihn (s. „Check-in & Check-out“). Gegenstück am Desktop:
+**Feature-Erkennung.** Ohne `reminders` in der Antwort (älterer Desktop) plant die PWA keine Reservierungs- und
+Sende-Erinnerungen und schickt dem Desktop kein Relay-Geheimnis: die Anfrage trägt `push: {relay_secret}` nur, wenn die
+letzte Antwort einen `reminders`-Block hatte. Hat der Desktop die Erinnerungen fürs Handy aus, kommt der Block leer
+(`reservation.enabled` und `send.enabled` falsch): das Geheimnis geht hinaus, geplant wird daraus nichts. Die Erinnerungen
+von Check-in & Check-out hängen an keinem von beiden: sie plant und sendet das Handy auch ohne Block oder mit leerem
+(s. „Check-in & Check-out“). Gegenstück am Desktop:
 `src/mobile_reminders.py` (Block bauen, Geheimnis lesen), `src/mobile_relay_store.py` (Ablage),
 `src/CLAUDE.md`. Der Desktop sendet den Block **immer**, auch ausgeschaltet (leer): fehlte er dann, bliebe
 der alte Plan am Relay stehen. Vertrag: `test/fixtures/reminders-contract.json` (Python:
