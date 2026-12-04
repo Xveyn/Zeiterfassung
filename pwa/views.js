@@ -26,7 +26,7 @@ const button = (label, onclick, className = '', extra = {}) =>
 
 // --- Hinweise und Statuszeile -----------------------------------------------------------------------
 
-const ACTION_LABELS = { pair: 'Neu koppeln', rescan: 'QR neu scannen', retry: 'Erneut versuchen', reload: 'Neu laden', conflicts: 'Anzeigen', persist: 'Dauerhaft sichern' };
+const ACTION_LABELS = { pair: 'Neu koppeln', rescan: 'QR neu scannen', retry: 'Erneut versuchen', reload: 'Neu laden', conflicts: 'Anzeigen', persist: 'Dauerhaft sichern', checkout: 'Check-out' };
 
 /** Persistenter Container der Hinweise. Er bleibt über alle Renders im Dokument, damit Screenreader
  *  Änderungen ansagen; `patchHints` tauscht nur, was sich geändert hat. */
@@ -164,13 +164,14 @@ function dayRow(day, handlers) {
   const classes = ['day', day.state, day.isWeekend && 'weekend', day.isToday && 'today', day.beyondWindow && 'future', day.sick && 'sick'];
   return h('li', {}, h('button', { type: 'button', class: classes.filter(Boolean).join(' '),
     'aria-label': `${day.weekday} ${day.label}${day.isToday ? ', heute' : ''}${day.sick ? `, ${day.sick.label}` : ''}`
-      + `${day.minutesLabel ? `, ${day.minutesLabel} Stunden` : ''}`,
+      + `${day.minutesLabel ? `, ${day.minutesLabel} Stunden` : ''}${day.running ? `, ${day.running.text}` : ''}`,
     'data-focus': `day-${day.date}`, onclick: () => handlers.openDay(day.date) },
     h('span', {}, h('div', { class: 'wd' }, day.weekday), h('div', { class: 'date' }, day.label.slice(0, 6)),
       day.isToday && h('div', { class: 'tag' }, 'heute')),
     h('div', { class: 'content' },
       day.addHint && h('div', { class: 'add muted' }, day.addHint),
       day.sick && h('div', { class: 'sick-line' }, h('span', { class: 'sick-label' }, day.sick.label)),
+      day.running && h('div', { class: 'running-line' }, day.running.text),
       h('ul', { class: 'slots' }, day.slots.map(slotItem)),
       day.reservation?.slots.length > 0 && h('ul', { class: 'slots reserved' },
         day.reservation.slots.map((text) => h('li', {}, `geplant ${text}`)))),
@@ -522,6 +523,23 @@ function slotSection({ rows, categories, defaults, weekday, withPause, pauseEnab
   return { element, state, reveal: () => { revealed = true; update(); } };
 }
 
+/** Lauf-Hinweis und Abschnitt „Geplant“ des Editors (`checkin`: `{rows, running}`). Der Hinweis steht auch bei gesperrter
+ *  Arbeitszeit, damit eine laufende Schicht immer auscheckbar bleibt; „Geplant“ nur ohne Sperre. */
+function checkinParts(checkin, lock, handlers) {
+  if (!checkin) return { running: null, planned: null };
+  const running = checkin.running && h('div', { class: 'hint info running-hint', role: 'status', 'data-focus': 'running-hint' },
+    h('p', {}, checkin.running),
+    button('Check-out', () => handlers.openCheckout(), 'primary', { 'data-focus': 'editor-checkout' }));
+  const planned = !lock && checkin.rows.length > 0 && h('div', { class: 'checkin-planned' },
+    h('h3', {}, 'Geplant'),
+    checkin.rows.map((row) => h('div', { class: 'checkin-row' },
+      h('span', {}, row.text),
+      row.state === 'blocked'
+        ? button('erst Check-out', () => {}, '', { disabled: true, 'data-focus': `checkin-${row.index}` })
+        : button('Check-in', () => handlers.startCheckin(row.index), 'primary', { 'data-focus': `checkin-${row.index}` }))));
+  return { running, planned };
+}
+
 /** Tag bearbeiten. Mit `reservation` hat der Dialog zwei Reiter (Arbeitszeit / Reservierung); jeder
  *  hält seinen eigenen Zustand, „Speichern“ und „Tag leeren“ wirken auf den aktiven. `notes`
  *  (`{suggest(kategorie) → {own, other}, available}`, nur wenn der Desktop Notizen versteht) zeigt das Notizfeld der Arbeitszeit.
@@ -530,7 +548,7 @@ function slotSection({ rows, categories, defaults, weekday, withPause, pauseEnab
  *  (`handlers.reportSick(dialog)`); eine Sperre mit `action: 'remove-sick'` trägt „Krankheit entfernen“
  *  (`handlers.removeSick(dialog)`). */
 export function editorDialog({ title, rows, categories, defaults = null, weekday = '', errors = {}, lock = null, canClear, validate,
-  reservation = null, startWith = 'work', pauseEnabled = false, shiftStep = 0, notes = null, reportSick = false, reservationLock = null }, handlers) {
+  reservation = null, startWith = 'work', pauseEnabled = false, shiftStep = 0, notes = null, reportSick = false, reservationLock = null, checkin = null }, handlers) {
   const message = h('div', { class: 'error-text', role: 'alert' }, '');
   const save = h('button', { type: 'submit', class: 'primary' }, 'Speichern');
   const dialog = h('dialog', { 'aria-labelledby': 'editor-title' });
@@ -554,6 +572,7 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
   const res = reservation && slotSection({ rows: reservation.rows, categories, defaults, weekday,
     withPause: false, pauseEnabled, shiftStep, onChange: () => { edited.reservation = true; refresh(); } });
   const heading = h('h2', { id: 'editor-title' }, title);
+  const { running: runningHint, planned: plannedSection } = checkinParts(checkin, lock, handlers);
   const clearButton = button('Tag leeren', () => handlers.clear(active, dialog), 'link destructive');
   // Gesperrte Arbeitszeit (#273): statt der Zeilen ein Hinweis, mit dem Ausweg „Ältere Zeiten laden“, wo es ihn gibt.
   // An einem Krankheitstag ist der Ausweg „Krankheit entfernen“ (fragt nach; kein Hauptknopf, es wird gelöscht).
@@ -575,6 +594,8 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
     work.element.hidden = kind !== 'work' || Boolean(lock);
     if (res) { res.element.hidden = kind !== 'reservation'; res.element.inert = Boolean(reservationLock); }
     if (windowHint) windowHint.hidden = kind !== 'work';
+    if (runningHint) runningHint.hidden = kind !== 'work';
+    if (plannedSection) plannedSection.hidden = kind !== 'work';
     if (resHint) resHint.hidden = kind !== 'reservation';
     if (tabs) {
       tabs.work.setAttribute('aria-selected', String(kind === 'work'));
@@ -602,6 +623,8 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
       tabs && h('div', { class: 'tabs', role: 'tablist' }, tabs.work, tabs.reservation),
       windowHint,
       resHint,
+      runningHint,
+      plannedSection,
       work.element,
       res && res.element,
       sickButton,
@@ -611,7 +634,9 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
         button('Abbrechen', () => dialog.close()),
         save)));
   show(active);
-  return openDialog(dialog);
+  openDialog(dialog);
+  dialog.isDirty = () => edited.work || edited.reservation;
+  return dialog;
 }
 
 /** Kategorie wählen. Antippen einer Zeile übernimmt und schließt sofort; „Andere …“ nimmt freie

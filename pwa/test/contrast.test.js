@@ -117,3 +117,7 @@ test('settings overview: symbol on its tile, the attention dots and the blue sta
   atLeast('info-Punkt auf weekend', token('info'), token('weekend'), 3);
   atLeast('info-Text auf cell', token('info'), token('cell'), 4.5);
 });
+
+test('the running line (ok green) is readable on every day surface', () => {
+  for (const name of ['cell', 'cell-hover', 'weekend', 'entry', 'sick']) atLeast(`ok auf ${name}`, token('ok'), surfaces()[name], 4.5);
+});

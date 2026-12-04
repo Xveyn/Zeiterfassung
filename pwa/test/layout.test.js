@@ -641,3 +641,37 @@ test('after a page closes, focus goes to the page still above the overview, else
   const settings = settingsSource();
   assert.match(settings, /focusByKey\(pages\.length === 0 \? body : pages\.at\(-1\), focusLater\)/);
 });
+
+test('dayRow draws day.running and ACTION_LABELS knows checkout', () => {
+  const row = fn('dayRow');
+  assert.match(row, /day\.running && h\('div', \{ class: 'running-line' \}, day\.running\.text\)/);
+  assert.match(row, /day\.running \? `, \$\{day\.running\.text\}`/, 'das aria-label nennt den Lauf');
+  assert.match(views, /ACTION_LABELS = \{[^}]*checkout: 'Check-out'/);
+});
+
+test('the running hint stays visible under a lock, the planned section does not', () => {
+  const parts = fn('checkinParts');
+  assert.match(parts, /const planned = !lock && /);
+  assert.doesNotMatch(parts.slice(parts.indexOf('const running'), parts.indexOf('const planned')), /lock/);
+  assert.match(parts, /erst Check-out/);
+  const dialog = fn('editorDialog');
+  assert.match(dialog, /runningHint\.hidden = kind !== 'work'/);
+  assert.match(dialog, /plannedSection\.hidden = kind !== 'work'/);
+});
+
+test('editorDialog has no cancel guard; it only exposes isDirty', () => {
+  const dialog = fn('editorDialog');
+  assert.match(dialog, /dialog\.isDirty = \(\) => edited\.work \|\| edited\.reservation/);
+  assert.match(dialog, /button\('Abbrechen', \(\) => dialog\.close\(\)\)/);
+  assert.doesNotMatch(dialog, /addEventListener\('cancel'|oncancel/);
+});
+
+test('new flex rows honour [hidden]', () => {
+  assert.match(css, /\.checkin-row\[hidden\][^{]*\{\s*display:\s*none/);
+  assert.match(css, /\.checkin-planned\[hidden\][^{]*\{\s*display:\s*none/);
+  assert.match(css, /\.running-hint\[hidden\][^{]*\{\s*display:\s*none/);
+});
+
+test('the editor keeps its shift gesture bound', () => {
+  assert.ok(views.includes('if (shiftHint) watchShift(row, index, timeRow, shiftHint);'));
+});
