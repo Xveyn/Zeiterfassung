@@ -6,7 +6,7 @@ import { DEFAULT_RETENTION_DAYS, RETENTION_CHOICES, formatEntry } from './debug-
 import { focusByKey, focusState, h } from './dom.js';
 import { logFailure } from './diagnose.js';
 import { MAX_CATEGORY_LENGTH, TIME_STEP_MINUTES, formatMinutes, snapPause, snapTime } from './minutes.js';
-import { mayStartShift, shiftLabel, shiftWindow, stepsForDistance } from './shift-policy.js';
+import { mayStartShift, shiftLabel, shiftTime, shiftWindow, stepsForDistance } from './shift-policy.js';
 import { updateStatusText } from './update-policy.js';
 import { groupKey } from './notes.js';
 import { createDialogHistory } from './dialog-history.js';
@@ -232,7 +232,7 @@ function footerButtons(destructive, cancel, primary) {
 }
 
 const SHIFT_HINT = '↔ Ziehen verschiebt beide Zeiten';
-export const SHIFT_HINT_SINGLE = '↔ Ziehen verschiebt diese Zeit';   // Check-in und Check-out: nur das berührte Feld
+const SHIFT_HINT_SINGLE = '↔ Ziehen verschiebt diese Zeit';   // Check-in und Check-out: nur das berührte Feld
 const SHIFT_LABEL_MS = 900;          // so lange bleibt „+20 min“ nach dem Loslassen stehen
 const SHIFT_CLICK_GUARD_MS = 400;    // ein Klick direkt nach dem Zug öffnete sonst die Zeitauswahl
 
@@ -670,6 +670,115 @@ export function confirmDialog({ title, text, confirmLabel }, onConfirm) {
     h('div', { class: 'buttons' },
       button('Abbrechen', () => dialog.close()),
       button(confirmLabel, () => { dialog.close(); onConfirm(); }, 'primary')));
+  return openDialog(dialog);
+}
+
+/** Ein Zeitfeld mit Zug-Geste für eine einzelne Zeit (Check-in, Check-out). Jedes Feld hat seinen eigenen Hinweis und
+ *  damit seinen eigenen Rücksetz-Timer: ein Zug auf „Ende“ kurz nach einem auf „Start“ lässt dessen Anzeige nicht
+ *  mitten im Zug zurückspringen. `.time-shift` (`touch-action: pan-y`) steht nur bei Schrittweite > 0.
+ *  `onChange` meldet jede Änderung des Werts wie eine Eingabe. */
+function shiftTimeField({ id, label, value, stepMinutes, onChange }) {
+  const input = h('input', { id, type: 'time', step: TIME_STEP_MINUTES * 60, value, oninput: () => onChange(),
+    onchange: () => {
+      const snapped = snapTime(input.value);
+      if (snapped !== input.value) { input.value = snapped; onChange(); }
+    } });
+  const hint = stepMinutes > 0 && h('div', { class: 'shift-hint', 'aria-hidden': 'true' }, SHIFT_HINT_SINGLE);
+  const element = h('div', { class: stepMinutes > 0 ? 'time-shift' : '' }, h('label', { for: id }, label), input, hint);
+  if (hint) {
+    bindShiftGesture({
+      line: element, hint, idleText: SHIFT_HINT_SINGLE, stepMinutes,
+      begin: () => (shiftTime(input.value, 0, stepMinutes) ? input.value : null),
+      apply: (origin, steps) => {
+        const next = shiftTime(origin, steps, stepMinutes);
+        if (!next) return null;
+        if (next.time === input.value) return next.steps;   // kein neuer Schritt: nichts schreiben
+        input.value = next.time;
+        onChange();
+        return next.steps;
+      },
+    });
+  }
+  return { element, input };
+}
+
+/** Rückfrage beim Check-in (Modell aus `checkinPromptModel`): zeigt den Slot und die Startzeit, die sich ändern lässt.
+ *  `confirm(start)` liefert eine Fehlermeldung oder `null` (dann schließt der Dialog). `shiftStep` 0 schaltet die Geste ab. */
+export function checkinDialog(model, { confirm, shiftStep = 0 }) {
+  const dialog = h('dialog', { 'aria-labelledby': 'checkin-title' });
+  const message = h('div', { class: 'error-text', id: 'checkin-message', role: 'alert' }, '');
+  const start = shiftTimeField({ id: 'checkin-start', label: 'Start', value: model.start, stepMinutes: shiftStep,
+    onChange: () => { message.textContent = ''; } });
+  const submit = h('button', { type: 'submit', class: 'primary' }, 'Check-in');
+  dialog.append(h('form', { method: 'dialog', onsubmit: async (event) => {
+    event.preventDefault();
+    if (start.input.value === '') { message.textContent = 'Start fehlt'; return; }
+    submit.disabled = true;
+    const failure = await confirm(start.input.value);
+    submit.disabled = false;
+    if (failure) message.textContent = failure; else dialog.close();
+  } },
+    h('h2', { id: 'checkin-title' }, model.title),
+    h('p', {}, model.slotText),
+    start.element,
+    message,
+    h('div', { class: 'buttons' }, button('Abbrechen', () => dialog.close()), submit)));
+  return openDialog(dialog);
+}
+
+/** Check-out (Modell aus `checkoutModel`): Start, Ende, Pause und, mit `model.notes`, die Notiz; die Kategorie steht als
+ *  Text. „Check-in verwerfen“ fragt nach. `save(values)` liefert eine Meldung oder `null`. Bei einer Sperre
+ *  (`model.lock`) bleiben nur der Grund und das Verwerfen. */
+export function checkoutDialog(model, { save, discard: discardShift, cancel = () => {}, shiftStep = 0 }) {
+  const dialog = h('dialog', { 'aria-labelledby': 'checkout-title' });
+  const heading = h('h2', { id: 'checkout-title' }, model.title);
+  const discard = button('Check-in verwerfen', () => {
+    confirmDialog({ title: 'Check-in verwerfen?', text: 'Die laufende Schicht wird nicht gespeichert.', confirmLabel: 'Check-in verwerfen' },
+      () => { discardShift(); dialog.close(); });
+  }, 'link destructive');
+  if (model.lock) {
+    dialog.append(h('div', {}, heading, h('p', { id: 'checkout-lock' }, model.lock.text),
+      h('div', { class: 'buttons' }, discard)));
+    return openDialog(dialog);
+  }
+  const message = h('div', { class: 'error-text', id: 'checkout-message', role: 'alert' }, '');
+  const errors = { start: h('div', { class: 'field-error', role: 'status' }, ''),
+    end: h('div', { class: 'field-error', role: 'status' }, ''), notiz: h('div', { class: 'field-error', role: 'status' }, '') };
+  const check = () => {
+    const problems = rowProblems(values(), { notes: model.notes });
+    for (const key of Object.keys(errors)) errors[key].textContent = problems[key] ?? '';
+    start.input.setAttribute('aria-invalid', String(Boolean(problems.start)));
+    end.input.setAttribute('aria-invalid', String(Boolean(problems.end)));
+    message.textContent = '';
+    return Object.keys(problems).length === 0;
+  };
+  const start = shiftTimeField({ id: 'checkout-start', label: 'Start', value: model.start, stepMinutes: shiftStep, onChange: () => check() });
+  const end = shiftTimeField({ id: 'checkout-end', label: 'Ende', value: model.end, stepMinutes: shiftStep, onChange: () => check() });
+  const pause = h('input', { id: 'checkout-pause', type: 'number', inputmode: 'numeric', min: 0, step: TIME_STEP_MINUTES,
+    value: model.pause, onchange: () => { pause.value = snapPause(pause.value); } });
+  const note = model.notes && h('input', { id: 'checkout-notiz', type: 'text', autocomplete: 'off', value: '', oninput: () => check() });
+  const values = () => ({ start: start.input.value, end: end.input.value, pause: pause.value, notiz: note ? note.value : '' });
+  const submit = h('button', { type: 'submit', class: 'primary' }, 'Speichern');
+  dialog.append(h('form', { method: 'dialog', onsubmit: async (event) => {
+    event.preventDefault();
+    if (!check()) return;
+    submit.disabled = true;
+    const failure = await save(values());
+    submit.disabled = false;
+    if (failure) message.textContent = failure; else dialog.close();
+  } },
+    heading,
+    h('p', {}, model.kategorie || 'Keine Kategorie'),
+    h('div', { class: 'row' }, start.element, end.element),
+    errors.start, errors.end,
+    h('div', {}, h('label', { for: 'checkout-pause' }, 'Pause (Min)'), pause),
+    note && h('div', {}, h('label', { for: 'checkout-notiz' }, 'Notiz'), note),
+    errors.notiz,
+    message,
+    footerButtons(
+      discard,
+      button('Abbrechen', () => { dialog.close(); cancel(); }),
+      submit)));
   return openDialog(dialog);
 }
 

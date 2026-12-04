@@ -338,7 +338,7 @@ test('a dialog footer with a delete button keeps Cancel and Save together: delet
   assert.match(rule('.buttons .button-group'), /display:\s*flex/);
   // Der Tages-Editor und „Kategorie bearbeiten“ bauen ihre Fußzeile über denselben Helfer.
   assert.match(views, /function footerButtons\(destructive, cancel, primary\)/);
-  assert.equal((views.match(/footerButtons\(/g) || []).length, 3);               // Definition + zwei Aufrufer
+  assert.equal((views.match(/footerButtons\(/g) || []).length, 4);               // Definition + Editor, Kategorie, Check-out
   assert.match(views, /footerButtons\(\s*clearButton,/);
   assert.match(views, /footerButtons\(\s*remove,/);
   assert.match(views, /button\('Tag leeren', \(\) => handlers\.clear\(active, dialog\), 'link destructive'\)/);
@@ -674,4 +674,58 @@ test('new flex rows honour [hidden]', () => {
 
 test('the editor keeps its shift gesture bound', () => {
   assert.ok(views.includes('if (shiftHint) watchShift(row, index, timeRow, shiftHint);'));
+});
+
+// --- Check-in-Rückfrage und Check-out-Dialog ---------------------------------------------------------------
+
+test('checkinDialog and checkoutDialog open through openDialog and add no showModal of their own', () => {
+  for (const name of ['checkinDialog', 'checkoutDialog']) {
+    const source = fn(name);
+    assert.match(source, /openDialog\(dialog\);/, `${name} öffnet nicht über openDialog`);
+    assert.doesNotMatch(source, /showModal/);
+  }
+  assert.match(views, /export function checkinDialog\(model, \{/);
+  assert.match(views, /export function checkoutDialog\(model, \{/);
+  assert.equal((views.match(/\.showModal\(\)/g) || []).length, 3);
+});
+
+test('the dialogs use their own element ids, none of them the id of another dialog', () => {
+  const source = fn('checkinDialog') + fn('checkoutDialog');
+  assert.match(source, /'checkin-title'/);
+  assert.match(source, /'checkout-title'/);
+  assert.doesNotMatch(source, /'confirm-title'|'category-title'|'sick-title'/);
+});
+
+test('the check-out dialog binds one gesture per time field with the single hint, each with its own hint element', () => {
+  const field = fn('shiftTimeField');
+  assert.match(field, /bindShiftGesture\(\{/);
+  assert.match(field, /idleText: SHIFT_HINT_SINGLE/);
+  assert.match(field, /shiftTime\(/);
+  assert.match(field, /class: stepMinutes > 0 \? 'time-shift' : ''/);                  // die Geste nur mit Schrittweite
+  assert.match(field, /h\('div', \{ class: 'shift-hint', 'aria-hidden': 'true' \}/);   // je Feld ein eigener Hinweis: kein gemeinsamer Timer
+  assert.match(field, /if \(next\.time === input\.value\) return next\.steps;/);       // apply läuft bei jeder Bewegung
+  assert.equal((fn('checkoutDialog').match(/shiftTimeField\(\{/g) || []).length, 2);   // Start und Ende
+  assert.match(fn('checkinDialog'), /shiftTimeField\(\{/);
+});
+
+test('the check-out dialog checks its fields like the editor and asks before discarding', () => {
+  const out = fn('checkoutDialog');
+  assert.match(out, /rowProblems\(/);
+  assert.match(out, /footerButtons\(\s*discard,\s*button\('Abbrechen'/);
+  assert.match(out, /'Check-in verwerfen'/);
+  assert.match(out, /confirmDialog\(\{ title: 'Check-in verwerfen\?'/);
+  assert.match(out, /'Speichern'/);
+});
+
+test('a locked check-out offers only the reason and discarding', () => {
+  const out = fn('checkoutDialog');
+  const locked = /if \(model\.lock\) \{([\s\S]*?)\n  \}\n/.exec(out)?.[1] ?? assert.fail('Sperrzweig fehlt');
+  assert.match(locked, /model\.lock\.text/);
+  assert.match(locked, /discard/);
+  assert.doesNotMatch(locked, /Speichern|Abbrechen|shiftTimeField|type: 'submit'/);
+});
+
+test('the hint line of the dialogs is muted text and its live value normal text', () => {
+  assert.match(rule('.slot .shift-hint, .time-shift .shift-hint'), /color: var\(--muted\)/);
+  assert.match(rule('.slot .shift-hint.live, .time-shift .shift-hint.live'), /color: var\(--text\)/);
 });
