@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 
 import { ENCRYPT_AT_REST, VaultError, createVaultAdapter, idbVaultKeyStore, isSealed, memoryVaultKeyStore } from '../vault.js';
 import { Store } from '../store.js';
-import { createMemoryAdapter } from '../memory-adapter.js';
+import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
+import { StaleWriteError } from '../write-guard.js';
 import { isPaired } from '../transport.js';
 
 const SLOT = { start: '08:00', end: '12:00', pause: 0, kategorie: 'Projekt' };
@@ -365,4 +366,104 @@ test('a frozen store writes nothing after the wipe: a late setMeta, saveDay or b
   const fresh = new Store(vault, () => new Date('2026-10-08T12:00:00Z'));
   await fresh.load();
   assert.equal(isPaired(fresh.getMeta()), false);
+});
+
+test('a conditional write over sealed records notices another tab', async () => {
+  const backend = createMemoryBackend();
+  const keys = memoryVaultKeyStore();
+  const a = createVaultAdapter(createMemoryAdapter(backend), { keys, encrypt: true });
+  const b = createVaultAdapter(createMemoryAdapter(backend), { keys, encrypt: true });
+  await a.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'A' } }]);
+  const base = a.baseline('meta', 'meta');
+  await b.getAll('meta');
+  await b.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'B' } }]);
+
+  await assert.rejects(a.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'A2' } }],
+    { expect: [{ store: 'meta', key: 'meta', baseline: base }] }), StaleWriteError);
+
+  const { value, baseline } = await a.read('meta', 'meta');
+  assert.deepEqual(value, { token: 'B' });
+  assert.ok(isSealed(baseline), 'the baseline stays the raw, sealed value');
+});
+
+test('read and baseline pass plain records through with encrypt off', async () => {
+  const { vault } = make({ encrypt: false });
+  assert.deepEqual(await vault.read('meta', 'meta'), { value: undefined, baseline: undefined });
+  await vault.batch([{ store: 'meta', op: 'put', key: 'meta', value: META }]);
+  const { value, baseline } = await vault.read('meta', 'meta');
+  assert.deepEqual(value, META);
+  assert.deepEqual(baseline, META);
+  assert.deepEqual(vault.baseline('meta', 'meta'), META);
+});
+
+test('read refuses a record it cannot open', async () => {
+  const { vault, inner } = make();
+  await vault.batch([{ store: 'meta', op: 'put', key: 'meta', value: META }]);
+  const [{ value }] = await inner.getAll('meta');
+  await inner.batch([{ store: 'meta', op: 'put', key: 'meta', value: { ...value, ct: 'AAAA' } }]);
+  await assert.rejects(vault.read('meta', 'meta'), (error) => error instanceof VaultError && error.code === 'unreadable');
+});
+
+// Hält den ersten `batch` fest, bis `release()` kommt; `reached` meldet, dass er da ist.
+function gated(inner) {
+  let release;
+  let reachedNow;
+  const reached = new Promise((resolve) => { reachedNow = resolve; });
+  const open = new Promise((resolve) => { release = resolve; });
+  let held = false;
+  return {
+    reached, release,
+    adapter: {
+      getAll: (store) => inner.getAll(store),
+      read: (store, key) => inner.read(store, key),
+      baseline: (store, key) => inner.baseline(store, key),
+      async batch(ops, options) {
+        if (!held) { held = true; reachedNow(); await open; }
+        return inner.batch(ops, options);
+      },
+    },
+  };
+}
+
+test('migrate does not overwrite a record another tab wrote meanwhile', async () => {
+  const backend = createMemoryBackend();
+  const keys = memoryVaultKeyStore();
+  const other = createMemoryAdapter(backend);
+  await other.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'alt' } }]);
+  const gate = gated(createMemoryAdapter(backend));
+  const vault = createVaultAdapter(gate.adapter, { keys, encrypt: true });
+
+  const migrating = vault.migrate();
+  await gate.reached;
+  await other.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'neu' } }]);
+  gate.release();
+  await migrating;
+
+  assert.deepEqual((await vault.getAll('meta'))[0].value, { token: 'neu' });
+  assert.equal(await vault.migrate(), 0, 'the retry already sealed the newer value');
+});
+
+test('migrate gives up after five attempts and leaves the other tab\'s value', async () => {
+  const backend = createMemoryBackend();
+  const keys = memoryVaultKeyStore();
+  const other = createMemoryAdapter(backend);
+  await other.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 0 } }]);
+  const inner = createMemoryAdapter(backend);
+  let batches = 0;
+  const racing = {
+    getAll: (store) => inner.getAll(store),
+    read: (store, key) => inner.read(store, key),
+    baseline: (store, key) => inner.baseline(store, key),
+    async batch(ops, options) {
+      batches += 1;
+      await other.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: batches } }]);
+      return inner.batch(ops, options);
+    },
+  };
+  const vault = createVaultAdapter(racing, { keys, encrypt: true });
+
+  await assert.rejects(vault.migrate(), StaleWriteError);
+
+  assert.equal(batches, 5);
+  assert.deepEqual((await vault.getAll('meta'))[0].value, { token: 5 });
 });
