@@ -166,6 +166,11 @@ Geheimnis und Kopplungscode im Fragment (`#relay=`); die PWA entfernt es nach de
 Verlauf. Auf iOS löscht das System den Speicher einer Seite im Browser-Tab nach sieben Tagen ohne Nutzung;
 die installierte Web-App ist davon ausgenommen (die PWA weist darauf hin).
 
+Eine laufende Schicht von **Check-in & Check-out** (Tag, Uhrzeiten, Kategorie) liegt ebenso nur in der IndexedDB der
+Web-App und wird nicht gesendet, erst nach dem Check-out geht sie als gewöhnlicher Eintrag an den Desktop; die
+Erinnerungen zum Check-in und Check-out tragen Kategorie, Tag und Uhrzeiten (auch den Beginn) wie die übrigen
+Erinnerungen nur in ihrem verschlüsselten Text (eigener Schlüssel, s. Abschnitt 8).
+
 ## 10. Push getrennt halten
 
 Push (`Device`) und Abgleich (`Box`) sind getrennte Objekte mit getrennten Geheimnissen (`mobile_relay.json` und
