@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseSyncResponse } from '../sync.js';
 import { pendingReservationMinutes } from '../reservations.js';
-import { MAX_WRITE_ATTEMPTS, Store } from '../store.js';
+import { CheckinError, MAX_WRITE_ATTEMPTS, Store } from '../store.js';
 import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
 import { StaleWriteError } from '../write-guard.js';
 import { createVaultAdapter, memoryVaultKeyStore } from '../vault.js';
@@ -898,9 +898,9 @@ test('with the feature off, reservations neither count as pending nor as rejecte
 
 /** Ein Speicher-Adapter mit einer Schranke für den nächsten Aufruf: `holdAt('getAll', name)` hält `getAll(name)` an,
  *  nachdem gelesen wurde (`load()` hat gelesen, aber noch nicht getauscht), `holdAt('read', name)` ebenso `read`,
- *  `holdAt('batch')` das nächste Schreiben, bevor es ankommt. */
-function gatedAdapter() {
-  const inner = createMemoryAdapter();
+ *  `holdAt('batch')` das nächste Schreiben, bevor es ankommt. `inner` ist der Adapter darunter (für zwei Tabs einer
+ *  über einem gemeinsamen Speicher). */
+function gatedAdapter(inner = createMemoryAdapter()) {
   let gate = null;
   const pass = async () => {
     const current = gate;
@@ -2906,6 +2906,8 @@ test('a pairing stored in this tab while the response waits for a meta write win
   assert.equal(store.getDay('2026-10-07'), null);
 });
 
+// --- Check-in & Check-out (#582) -------------------------------------------------------------------
+
 test('a stored meta without check-in fields loads with the defaults', async () => {
   const { store } = await make();
   const meta = store.getMeta();
@@ -2932,4 +2934,346 @@ test('stored check-in fields are cleaned on load', async () => {
   assert.equal(meta.checkin_remind_out, null);
   assert.deepEqual(meta.checkin_off_categories, ['A']);
   assert.equal(meta.checkin_shift, null);
+});
+
+const SHIFT = {
+  date: TODAY, slot: { start: '08:00', end: '12:00', kategorie: 'Projekt', pause: 0 }, started: '08:05', pause: 30,
+};
+const CHECKOUT = { start: '08:05', end: '12:10', pause: 30 };
+const CHECKED_OUT = { ...CHECKOUT, kategorie: 'Projekt' };
+const isCheckinError = (kind) => (error) => error instanceof CheckinError && error.kind === kind;
+
+/** Ein geladener Tab über `adapter`. */
+async function loaded(adapter) {
+  const store = new Store(adapter, clock());
+  await store.load();
+  return store;
+}
+
+bothModes('two tabs checking in at once: exactly one wins, the loser sees the running shift', async () => {
+  const { stores: [a, b], backend } = await tabs();
+
+  const results = await Promise.allSettled([a.checkin(SHIFT), b.checkin({ ...SHIFT, started: '08:10' })]);
+
+  assert.deepEqual(results.map((result) => result.status).sort(), ['fulfilled', 'rejected']);
+  const stored = (await fresh(backend)).getMeta().checkin_shift;
+  assert.ok(stored);
+  const lost = results.find((result) => result.status === 'rejected');
+  assert.ok(isCheckinError('running')(lost.reason), String(lost.reason));
+  assert.deepEqual(lost.reason.shift, stored);
+  for (const store of [a, b]) assert.deepEqual(store.getMeta().checkin_shift, stored);   // der Verlierer hat neu geladen
+});
+
+bothModes('checkin with a broken shift is refused as invalid and writes nothing', async () => {
+  const { stores: [store], backend } = await tabs(1);
+
+  await assert.rejects(store.checkin({ ...SHIFT, started: '25:00' }), isCheckinError('invalid'));
+
+  for (const tab of [store, await fresh(backend)]) assert.equal(tab.getMeta().checkin_shift, null);
+});
+
+bothModes('checkout adds the slot and clears the shift in one conditional write', async () => {
+  const backend = createMemoryBackend();
+  const { adapter, calls } = recordingAdapter(tabAdapter(backend, activeKeys));
+  const store = await loaded(adapter);
+  await store.checkin(SHIFT);
+  const before = structuredClone(backend.meta.get('meta'));
+  calls.length = 0;
+
+  await store.checkout(CHECKOUT);
+
+  const writes = calls.filter((call) => call.method === 'batch');
+  assert.equal(writes.length, 1);
+  const marks = (list) => list.map(({ store: name, key }) => `${name}/${key}`).sort();
+  assert.deepEqual(marks(writes[0].ops), ['entries/2026-10-08', 'meta/meta']);
+  assert.deepEqual(marks(writes[0].options.expect), ['entries/2026-10-08', 'meta/meta']);
+  const baseline = (name) => writes[0].options.expect.find((item) => item.store === name).baseline;
+  assert.equal(baseline('entries'), undefined);                       // der Tag war leer
+  assert.deepEqual(baseline('meta'), before);                         // der Stand mit der Schicht
+  for (const tab of [store, await fresh(backend)]) {
+    assert.deepEqual(tab.getDay(TODAY).slots, [CHECKED_OUT]);
+    assert.equal(tab.getDay(TODAY).dirty, true);
+    assert.equal(tab.getMeta().checkin_shift, null);
+  }
+});
+
+bothModes('checkout after another tab saved the same day keeps that tab\'s slots', async () => {
+  const backend = createMemoryBackend();
+  const { adapter, holdAt } = gatedAdapter(tabAdapter(backend, activeKeys));
+  const a = await loaded(adapter);
+  const b = await fresh(backend);
+  await a.checkin(SHIFT);
+  const gate = holdAt('read', 'entries');
+  const checking = a.checkout(CHECKOUT);
+  await gate.reached;                                                 // a hat den leeren Tag gelesen
+
+  await b.saveDay(TODAY, [OTHER]);
+  gate.open();
+  await checking;
+
+  for (const tab of [a, await fresh(backend)]) {
+    assert.deepEqual(tab.getDay(TODAY).slots, [CHECKED_OUT, OTHER]);
+    assert.equal(tab.getMeta().checkin_shift, null);
+  }
+});
+
+bothModes('checkout waits for an own saveDay still on its way', async () => {
+  const backend = createMemoryBackend();
+  const { adapter, held } = heldAdapter(tabAdapter(backend, activeKeys));
+  const store = await loaded(adapter);
+  await store.checkin(SHIFT);
+  adapter.hold = 1;
+  const saving = store.saveDay(TODAY, [OTHER]);                        // das Schreiben hängt
+
+  const checking = store.checkout(CHECKOUT);
+  for (let i = 0; i < 10; i += 1) await nextTask();
+  held[0]();
+  await Promise.all([saving, checking]);
+
+  for (const tab of [store, await fresh(backend)]) {
+    assert.deepEqual(tab.getDay(TODAY).slots, [CHECKED_OUT, OTHER]);
+    assert.equal(tab.getMeta().checkin_shift, null);
+  }
+});
+
+bothModes('a second checkout from another tab adds nothing and refreshes memory', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.checkin(SHIFT);
+  await b.load();                                                     // b zeigt die Schicht
+  await a.checkout(CHECKOUT);
+
+  await assert.rejects(b.checkout({ ...CHECKOUT, end: '12:20' }), isCheckinError('none'));
+
+  assert.equal(b.getMeta().checkin_shift, null);
+  for (const tab of [b, await fresh(backend)]) assert.deepEqual(tab.getDay(TODAY).slots, [CHECKED_OUT]);
+});
+
+bothModes('a failing write leaves neither a slot without shift end nor a lost shift', async () => {
+  const backend = createMemoryBackend();
+  const inner = tabAdapter(backend, activeKeys);
+  let failing = false;
+  let writes = 0;
+  const store = await loaded({
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, options) => {
+      if (!failing) return inner.batch(ops, options);
+      writes += 1;
+      throw new Error('Speicher voll');
+    },
+  });
+  await store.checkin(SHIFT);
+  const before = store.getMeta();
+  failing = true;
+
+  await assert.rejects(store.checkout(CHECKOUT), /Speicher voll/);
+
+  assert.equal(writes, 1);                                            // kein Neuversuch
+  assert.deepEqual(store.getMeta(), before);
+  assert.equal(store.getDay(TODAY), null);
+  const stored = await fresh(backend);
+  assert.deepEqual(stored.getMeta().checkin_shift, SHIFT);
+  assert.equal(stored.getDay(TODAY), null);
+});
+
+bothModes('markDayError during the checkout commit leaves the slot and the cleared shift', async () => {
+  const backend = createMemoryBackend();
+  // Unter dem Vault festgehalten: die Schreibvorgänge kommen in der Reihenfolge an, in der sie freigegeben werden.
+  const { adapter: raw, held } = heldAdapter(createMemoryAdapter(backend));
+  const store = await loaded(activeKeys ? createVaultAdapter(raw, { keys: activeKeys, encrypt: true }) : raw);
+  await store.saveDay(TODAY, [OTHER]);
+  const { versions } = store.snapshotDirty();                         // gesendet; die Antwort lehnt den Tag ab
+  await store.checkin(SHIFT);
+  raw.hold = 2;
+  const checking = store.checkout(CHECKOUT);
+  while (held.length === 0) await nextTask();                         // das Schreiben des Check-outs steht
+
+  const marking = store.markDayError(TODAY, 'abgelehnt', versions[TODAY]);
+  for (let i = 0; i < 10; i += 1) await nextTask();
+  for (const release of [...held]) release();
+  await Promise.all([checking, marking]);
+  raw.hold = 0;
+
+  for (const tab of [store, await fresh(backend)]) {
+    const day = tab.getDay(TODAY);
+    assert.deepEqual(day.slots, [CHECKED_OUT, OTHER]);
+    assert.equal(day.error, null);
+    assert.equal(tab.getMeta().checkin_shift, null);
+  }
+});
+
+bothModes('checkout that overlaps an existing slot is refused and the shift keeps running', async () => {
+  const { stores: [store], backend } = await tabs(1);
+  const late = { start: '11:00', end: '13:00', pause: 0, kategorie: '' };
+  await store.saveDay(TODAY, [late]);
+  await store.checkin(SHIFT);
+
+  await assert.rejects(store.checkout(CHECKOUT),
+    (error) => isCheckinError('invalid')(error) && error.message === 'Zeitslots dürfen sich zeitlich nicht überlappen.');
+
+  for (const tab of [store, await fresh(backend)]) {
+    assert.deepEqual(tab.getMeta().checkin_shift, SHIFT);
+    assert.deepEqual(tab.getDay(TODAY).slots, [late]);
+  }
+});
+
+bothModes('checkout on a day that became a sick day is refused', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.checkin(SHIFT);
+  await b.setMeta({ sick_capable: true });                            // a weiß davon nichts
+  await b.markSick(TODAY, TODAY);
+
+  await assert.rejects(a.checkout(CHECKOUT), isCheckinError('sick'));
+
+  const stored = await fresh(backend);
+  assert.deepEqual(stored.getMeta().checkin_shift, SHIFT);
+  assert.equal(stored.getDay(TODAY), null);
+});
+
+bothModes('a running shift survives applyResponse, reload and another tab writing meta', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.checkin(SHIFT);
+
+  await b.setMeta({ note_display: 'inline' });                         // b kennt die Schicht nicht
+  await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+  await a.load();
+
+  assert.deepEqual(b.getMeta().checkin_shift, SHIFT);
+  for (const tab of [a, await fresh(backend)]) {
+    const meta = tab.getMeta();
+    assert.deepEqual([meta.checkin_shift, meta.note_display, meta.token], [SHIFT, 'inline', 'T1']);
+  }
+});
+
+bothModes('discardShift removes the shift without adding a slot', async () => {
+  const backend = createMemoryBackend();
+  const { adapter, calls } = recordingAdapter(tabAdapter(backend, activeKeys));
+  const store = await loaded(adapter);
+  await store.checkin(SHIFT);
+
+  const meta = await store.discardShift();
+
+  assert.equal(meta.checkin_shift, null);
+  for (const tab of [store, await fresh(backend)]) {
+    assert.equal(tab.getMeta().checkin_shift, null);
+    assert.deepEqual(tab.days(), []);
+  }
+  calls.length = 0;
+  await store.discardShift();                                         // keine Schicht: nichts zu schreiben
+  assert.deepEqual(calls.filter((call) => call.method === 'batch'), []);
+});
+
+bothModes('checkout on a day with unknown notes adds no notiz and keeps notes_known false', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.setMeta({ slot_notes: true });
+  await a.saveDay(TODAY, [{ ...OTHER, notiz: 'Wartung' }], { notesKnown: true });   // a kennt die Notizen
+  await a.checkin(SHIFT);
+  await b.saveDay(TODAY, [{ ...OTHER, pause: 15 }]);                  // b speichert ohne Notizwissen
+
+  await a.checkout({ ...CHECKOUT, notiz: 'Kunde Mustermann' });
+
+  for (const tab of [a, await fresh(backend)]) {
+    const day = tab.getDay(TODAY);
+    assert.deepEqual(day.slots, [CHECKED_OUT, { ...OTHER, pause: 15 }]);
+    assert.equal(day.notes_known, false);
+  }
+  // ohne `notiz` erbt der Desktop seine Notizen; ein `notiz: ""` an OTHER löschte „Wartung“ dort
+  assert.deepEqual(a.snapshotDirty().entries[TODAY].slots, [CHECKED_OUT, { ...OTHER, pause: 15 }]);
+});
+
+bothModes('checkout on a new day with slot_notes keeps the notiz', async () => {
+  const { stores: [store], backend } = await tabs(1);
+  await store.setMeta({ slot_notes: true });
+  await store.checkin(SHIFT);
+
+  await store.checkout({ ...CHECKOUT, notiz: '  Kunde Mustermann  ' });
+
+  for (const tab of [store, await fresh(backend)]) {
+    const day = tab.getDay(TODAY);
+    assert.deepEqual(day.slots, [{ ...CHECKED_OUT, notiz: 'Kunde Mustermann' }]);
+    assert.equal(day.notes_known, true);
+  }
+  // Ein zweiter Check-out ohne Notiz am jetzt bekannten Tag: `notiz: ""`, die vorhandene Notiz bleibt.
+  await store.checkin({ ...SHIFT, slot: { ...SHIFT.slot, start: '13:00', end: '17:00' }, started: '13:00' });
+  await store.checkout({ start: '13:00', end: '17:00', pause: 0 });
+  assert.deepEqual(store.getDay(TODAY).slots, [{ ...CHECKED_OUT, notiz: 'Kunde Mustermann' },
+    { start: '13:00', end: '17:00', pause: 0, kategorie: 'Projekt', notiz: '' }]);
+});
+
+bothModes('checkout within the same five minutes is refused as invalid', async () => {
+  const { stores: [store], backend } = await tabs(1);
+  await store.checkin(SHIFT);
+
+  await assert.rejects(store.checkout({ start: '08:05', end: '08:05', pause: 0 }),
+    (error) => isCheckinError('invalid')(error) && error.message === 'Endzeit muss nach Startzeit liegen');
+
+  for (const tab of [store, await fresh(backend)]) {
+    assert.deepEqual(tab.getMeta().checkin_shift, SHIFT);
+    assert.equal(tab.getDay(TODAY), null);
+  }
+});
+
+test('checkout gives up after MAX_WRITE_ATTEMPTS: the shift keeps running and memory equals storage', async () => {
+  const backend = createMemoryBackend();
+  const inner = createMemoryAdapter(backend);
+  let failing = false;
+  let attempts = 0;
+  const store = await loaded({
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, { expect = [] } = {}) => {
+      if (failing && expect.length > 0) {                             // ein anderer Tab schreibt immer dazwischen
+        attempts += 1;
+        throw new StaleWriteError();
+      }
+      return inner.batch(ops, { expect });
+    },
+  });
+  await store.checkin(SHIFT);
+  await createMemoryAdapter(backend).batch([{ store: 'entries', op: 'put', key: '2026-10-06',   // ein anderer Tab
+    value: { entry: remoteDay(), dirty_version: 0, synced_version: 0, error: null } }]);
+  failing = true;
+
+  await assert.rejects(store.checkout(CHECKOUT), StaleWriteError);
+
+  assert.equal(attempts, MAX_WRITE_ATTEMPTS);
+  const stored = await fresh(backend);
+  assert.deepEqual(store.getMeta(), stored.getMeta());
+  assert.deepEqual(store.days(), ['2026-10-06']);                     // neu geladen
+  assert.deepEqual(stored.getMeta().checkin_shift, SHIFT);
+  assert.equal(stored.getDay(TODAY), null);
+});
+
+test('a frozen store neither reads nor writes on checkout', async () => {
+  const inner = createMemoryAdapter();
+  const store = await loaded(inner);
+  await store.checkin(SHIFT);
+  const before = store.getMeta();
+  store.freeze();
+
+  await store.checkout(CHECKOUT);
+
+  assert.deepEqual(store.getMeta(), before);
+  assert.equal(store.getDay(TODAY), null);
+  assert.deepEqual((await inner.read('meta', 'meta')).value.checkin_shift, SHIFT);
+});
+
+test('a store frozen while checkout reads changes neither storage nor memory', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  await store.checkin(SHIFT);
+  const before = store.getMeta();
+  const gate = holdAt('read', 'meta');
+  const checking = store.checkout(CHECKOUT);
+  await gate.reached;
+
+  store.freeze();                                                     // Trennen, während der Check-out liest
+  gate.open();
+  await checking;
+
+  assert.deepEqual(store.getMeta(), before);
+  assert.equal(store.getDay(TODAY), null);
+  assert.deepEqual((await inner.read('meta', 'meta')).value.checkin_shift, SHIFT);
+  assert.equal((await inner.read('entries', TODAY)).value, undefined);
 });
