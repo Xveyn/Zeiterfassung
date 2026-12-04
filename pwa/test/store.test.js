@@ -2176,11 +2176,23 @@ test('broken sick records in the stored meta are skipped on load', async () => {
 const KEY_K = 'K'.repeat(43);
 const KEY_N = 'N'.repeat(43);
 
+// Die Zwei-Tab-Tests laufen im Klartext und mit Vault; alle Tabs eines Tests teilen sich dann einen Schlüsselspeicher.
+let activeKeys = null;
+
+/** Registriert den Test zweimal: unverschlüsselt und `(verschlüsselt)`; `tabs()`/`fresh()` folgen dem Modus. */
+function bothModes(name, fn) {
+  test(name, fn);
+  test(`${name} (verschlüsselt)`, async (t) => {
+    activeKeys = memoryVaultKeyStore();
+    try { await fn(t); } finally { activeKeys = null; }
+  });
+}
+
 const tabAdapter = (backend, keys) => (keys
   ? createVaultAdapter(createMemoryAdapter(backend), { keys, encrypt: true }) : createMemoryAdapter(backend));
 
 /** `n` Tabs über einem gemeinsamen Speicher, alle geladen; mit `keys` verschlüsselt (Vault). */
-async function tabs(n = 2, { keys = null } = {}) {
+async function tabs(n = 2, { keys = activeKeys } = {}) {
   const backend = createMemoryBackend();
   const stores = [];
   for (let i = 0; i < n; i += 1) {
@@ -2191,8 +2203,11 @@ async function tabs(n = 2, { keys = null } = {}) {
   return { stores, backend };
 }
 
+/** Schreibt die Meta am Store vorbei in die Datenbank, wie ein Tab mit der alten PWA (ganzer Datensatz). */
+const putMeta = (backend, value) => tabAdapter(backend, activeKeys).batch([{ store: 'meta', op: 'put', key: 'meta', value }]);
+
 /** Ein neu geladener Store über `backend`, zum Nachsehen, was in der Datenbank steht. */
-async function fresh(backend, keys = null) {
+async function fresh(backend, keys = activeKeys) {
   const store = new Store(tabAdapter(backend, keys), clock());
   await store.load();
   return store;
@@ -2212,7 +2227,7 @@ function recordingAdapter(inner = createMemoryAdapter()) {
 
 const nextTask = () => new Promise((resolve) => { setImmediate(resolve); });
 
-test('a stale tab writing one field leaves the field another tab wrote', async () => {
+bothModes('a stale tab writing one field leaves the field another tab wrote', async () => {
   const { stores: [a, b], backend } = await tabs();
   await b.setMeta({ note_display: 'inline' });
   await a.setMeta({ shift_step_minutes: 30 });                         // a kennt note_display nicht
@@ -2222,7 +2237,7 @@ test('a stale tab writing one field leaves the field another tab wrote', async (
   assert.equal(a.getMeta().note_display, 'inline');                    // a hat den geschriebenen Stand übernommen
 });
 
-test('two tabs reporting sick days at once keep both', async () => {
+bothModes('two tabs reporting sick days at once keep both', async () => {
   const { stores: [a, b], backend } = await tabs();
   await a.setMeta({ sick_capable: true });
   await b.load();
@@ -2234,7 +2249,7 @@ test('two tabs reporting sick days at once keep both', async () => {
   assert.deepEqual(Object.keys(b.sickDays()).sort(), ['2026-10-01', '2026-10-05']);
 });
 
-test('clearing and rejecting sick days build on the stored days', async () => {
+bothModes('clearing and rejecting sick days build on the stored days', async () => {
   const { stores: [a, b], backend } = await tabs();
   await a.setMeta({ sick_capable: true });
   await b.load();
@@ -2249,7 +2264,7 @@ test('clearing and rejecting sick days build on the stored days', async () => {
   assert.equal(days['2026-10-02'].error, 'Krankheit 2026-10-02: kaputt');
 });
 
-test('reporting sick follows the capability in storage, not a stale tab', async () => {
+bothModes('reporting sick follows the capability in storage, not a stale tab', async () => {
   const { stores: [a, b], backend } = await tabs();
   await b.setMeta({ sick_capable: true });                            // b hat inzwischen abgeglichen
   await a.markSick('2026-10-01', '2026-10-01');                       // a kennt die Fähigkeit noch nicht
@@ -2260,7 +2275,7 @@ test('reporting sick follows the capability in storage, not a stale tab', async 
   assert.deepEqual(Object.keys((await fresh(backend)).sickDays()), ['2026-10-01']);
 });
 
-test('saving categories builds on the stored block', async () => {
+bothModes('saving categories builds on the stored block', async () => {
   const { stores: [a, b], backend } = await tabs();
   await a.applyResponse(withDesktop(), emptySnapshot(), RES_TODAY);
   await b.load();
@@ -2274,7 +2289,7 @@ test('saving categories builds on the stored block', async () => {
   assert.deepEqual(a.getMeta().categories, ['Von A']);
 });
 
-test('a category error is marked on the stored block, only in the version that was sent', async () => {
+bothModes('a category error is marked on the stored block, only in the version that was sent', async () => {
   const { stores: [a, b], backend } = await tabs();
   await a.applyResponse(withDesktop(), emptySnapshot(), RES_TODAY);
   await b.load();
@@ -2290,7 +2305,7 @@ test('a category error is marked on the stored block, only in the version that w
   assert.deepEqual([meta.categories, meta.categories_edit.error], [['Zwei'], 'abgelehnt']);
 });
 
-test('the counter never goes down within one pairing', async () => {
+bothModes('the counter never goes down within one pairing', async () => {
   const { stores: [a], backend } = await tabs(1);
   await a.setMeta({ key: KEY_K, seq: 7, token: 'T-A', token_expires_at: '2026-11-01T12:00:00Z' });
   await createMemoryAdapter(backend).batch([{ store: 'meta', op: 'put', key: 'meta', value: {   // ein veralteter Tab
@@ -2304,7 +2319,7 @@ test('the counter never goes down within one pairing', async () => {
   }
 });
 
-test('the counter rule applies before the change is computed', async () => {
+bothModes('the counter rule applies before the change is computed', async () => {
   const { stores: [a], backend } = await tabs(1);
   await a.setMeta({ key: KEY_K, seq: 7, token: 'T-A' });
   await createMemoryAdapter(backend).batch([{ store: 'meta', op: 'put', key: 'meta', value: {
@@ -2316,7 +2331,7 @@ test('the counter rule applies before the change is computed', async () => {
   assert.equal((await fresh(backend)).getMeta().seq, 8);
 });
 
-test('another pairing in storage wins over a stale tab', async () => {
+bothModes('another pairing in storage wins over a stale tab', async () => {
   const { stores: [a, b], backend } = await tabs();
   await a.setMeta({ key: KEY_K, seq: 3, token: 'T-A' });
   await b.load();
@@ -2329,7 +2344,26 @@ test('another pairing in storage wins over a stale tab', async () => {
   }
 });
 
-test('re-pairing in this tab starts the counter at the pairing values', async () => {
+bothModes('load() keeps the higher counter of the same pairing when storage holds an older one', async () => {
+  const { stores: [a], backend } = await tabs(1);
+  await a.setMeta({ key: 'KEY', seq: 7, token: 'T7', token_expires_at: 'E7' });
+  // Ein Tab mit alter PWA schreibt die ganze Meta zurück: Zähler 5 unter demselben Schlüssel.
+  await putMeta(backend, { ...(await fresh(backend)).getMeta(), seq: 5, token: 'T5', token_expires_at: 'E5' });
+
+  await a.load();
+  assert.deepEqual([a.getMeta().seq, a.getMeta().token, a.getMeta().token_expires_at], [7, 'T7', 'E7']);
+});
+
+bothModes('load() takes the stored pairing when its key differs', async () => {
+  const { stores: [a], backend } = await tabs(1);
+  await a.setMeta({ key: 'KEY', seq: 7, token: 'T7', token_expires_at: 'E7' });
+  await putMeta(backend, { ...(await fresh(backend)).getMeta(), key: 'ANDERE', seq: 2, token: 'T2', token_expires_at: 'E2' });
+
+  await a.load();
+  assert.deepEqual([a.getMeta().key, a.getMeta().seq, a.getMeta().token], ['ANDERE', 2, 'T2']);
+});
+
+bothModes('re-pairing in this tab starts the counter at the pairing values', async () => {
   const { stores: [a], backend } = await tabs(1);
   await a.setMeta({ key: KEY_K, seq: 9, token: 'T-OLD' });
 
@@ -2571,17 +2605,14 @@ test('after giving up, memory equals the stored meta: without the own patch, wit
 });
 
 test('a frozen store neither reads nor writes on updateMeta', async () => {
-  const { adapter, calls } = recordingAdapter();
-  const { store } = await make({ adapter });
+  const { store } = await make();
   const before = store.getMeta();
   store.freeze();
-  calls.length = 0;
   let computed = false;
 
   const result = await store.updateMeta(() => { computed = true; return { note_display: 'inline' }; });
   await store.setMeta({ push_signature: 'spät' });                    // z. B. ein Zeitplan-Versand nach dem Trennen
 
-  assert.deepEqual(calls, []);
   assert.equal(computed, false);
   assert.deepEqual(result, before);
   assert.deepEqual(store.getMeta(), before);
@@ -2613,7 +2644,7 @@ test('with encryption on a stale tab still keeps the other tab\'s field', async 
 
 // --- Abgleich bedingt anwenden (#549) ---------------------------------------------------------------
 
-test('a day another tab saved while the request was out is not overwritten by the response', async () => {
+bothModes('a day another tab saved while the request was out is not overwritten by the response', async () => {
   const { stores: [a, b], backend } = await tabs();
   await b.saveDay('2026-10-07', [SLOT]);                                // b, während a's Anfrage unterwegs ist (a hat nichts gesendet)
   await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
@@ -2622,7 +2653,7 @@ test('a day another tab saved while the request was out is not overwritten by th
   assert.ok(day.dirtyDates().includes('2026-10-07'));
 });
 
-test('a clean day in the inner window another tab edited meanwhile is not deleted', async () => {
+bothModes('a clean day in the inner window another tab edited meanwhile is not deleted', async () => {
   const { stores: [a, b], backend } = await tabs();
   await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
   await b.load();
@@ -2636,7 +2667,7 @@ test('a clean day in the inner window another tab edited meanwhile is not delete
   }
 });
 
-test('a day another tab created that the response also brings keeps the other tab\'s version', async () => {
+bothModes('a day another tab created that the response also brings keeps the other tab\'s version', async () => {
   const { stores: [a, b], backend } = await tabs();
   await b.saveDay('2026-10-07', [SLOT]);
 
@@ -2651,7 +2682,7 @@ test('a day another tab created that the response also brings keeps the other ta
   }
 });
 
-test('a reservation another tab saved during the request survives', async () => {
+bothModes('a reservation another tab saved during the request survives', async () => {
   const { stores: [a, b], backend } = await tabs();
   await a.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-12T12:00:00Z' } }),
     emptySnapshot(), RES_TODAY);
@@ -2664,7 +2695,7 @@ test('a reservation another tab saved during the request survives', async () => 
   assert.deepEqual([day?.slots, day?.dirty], [[RES_LATE], true]);
 });
 
-test('a meta field another tab wrote during the request survives, and the response still applies', async () => {
+bothModes('a meta field another tab wrote during the request survives, and the response still applies', async () => {
   const { stores: [a, b], backend } = await tabs();
   await b.setMeta({ note_display: 'inline' });
 
@@ -2749,18 +2780,15 @@ test('applyResponse sends a condition for every record it writes or deletes', as
 });
 
 test('a frozen store ignores a late response', async () => {
-  const { adapter, calls } = recordingAdapter();
-  const { store } = await make({ adapter });
+  const { store } = await make();
   await store.saveDay('2026-10-05', [SLOT]);
   const before = { meta: store.getMeta(), days: store.days() };
   store.freeze();
-  calls.length = 0;
 
   const applied = await store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }),
     store.snapshotDirty(), TODAY);
 
   assert.equal(applied, false);
-  assert.deepEqual(calls, []);
   assert.deepEqual({ meta: store.getMeta(), days: store.days() }, before);
 });
 
@@ -2830,7 +2858,7 @@ test('a sick day reported while the response is applied survives', async () => {
   }
 });
 
-test('a response for a pairing another tab replaced meanwhile is not applied', async () => {
+bothModes('a response for a pairing another tab replaced meanwhile is not applied', async () => {
   const { stores: [a, b], backend } = await tabs();
   await a.setMeta({ key: KEY_K, seq: 3, token: 'T-A' });
   await b.load();

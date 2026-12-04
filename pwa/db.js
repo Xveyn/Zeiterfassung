@@ -1,7 +1,7 @@
 // pwa/db.js
 // IndexedDB-Adapter für `store.js`: drei Object Stores (`entries`: Schlüssel = Datum,
-// `meta`: ein Datensatz unter dem Schlüssel `meta`, `reservations`). Dünne Schicht ohne
-// eigene Logik — die steckt in `store.js` und ist in Node getestet; hier prüft ein Test mit
+// `meta`: ein Datensatz unter dem Schlüssel `meta`, `reservations`). Dünne Schicht: die
+// Fachlogik steckt in `store.js` und ist in Node getestet; hier prüft ein Test mit
 // einer Attrappe Form und Fehlerpfade, das echte IndexedDB wird von Hand im Browser geprüft.
 //
 // Vertrag (gleich dem von `memory-adapter.js`):

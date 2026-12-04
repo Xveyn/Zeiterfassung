@@ -12,8 +12,8 @@
 //
 // Jede mutierende Methode für Tage und Reservierungen (und `applyResponse`) ändert den Cache synchron und ruft danach
 // EINMAL `_commit(ops)` (schreibt über `adapter.batch`): ein Tag und das neue Token werden nie getrennt geschrieben.
-// Transaktionen entstehen in Aufrufreihenfolge, eine zusätzliche Warteschlange braucht
-// es nicht. Scheitert das Schreiben, wirft die Methode; der Cache ist dem Speicher dann
+// Transaktionen für Tage und Reservierungen entstehen in Aufrufreihenfolge, eine zusätzliche Warteschlange braucht
+// es dafür nicht. Scheitert das Schreiben, wirft die Methode; der Cache ist dem Speicher dann
 // voraus, und die Oberfläche meldet den Fehler. `applyResponse` schreibt dabei bedingt (s. dort).
 //
 // Jede andere Änderung der Meta läuft über `updateMeta`: es liest die Meta frisch, rechnet die Änderung auf diesem
@@ -308,7 +308,8 @@ export class Store {
       return;
     }
     // Ein `setMeta`, dessen Schreiben noch nicht begonnen hat, zählt hier nicht als offen; sein Wert bleibt trotzdem.
-    this._meta = this._withPendingMeta(normalizeMeta(stored?.value));
+    // Die Zähler-Regel gilt auch hier: hat ein Tab mit älterer PWA die ganze Meta zurückgeschrieben, sinkt `seq` nicht.
+    this._meta = this._keepCounter(this._withPendingMeta(normalizeMeta(stored?.value)));
   }
 
   /** Liest Tage, Reservierungen und den Meta-Datensatz aus dem Adapter, ohne den Cache anzufassen. */
@@ -1012,7 +1013,7 @@ export class Store {
    *  Das Fenster der PWA ist enger als das des Desktops (die PWA kennt nur ihr eigenes
    *  Datum): Randtage gehören dem Desktop.
    *
-   *  Geschrieben wird bedingt: hat sich ein Datensatz seit dem Rechnen geändert, lädt es neu und rechnet erneut,
+   *  Geschrieben wird bedingt: hat sich ein Datensatz seit dem Stand, auf dem gerechnet wurde, geändert, lädt es neu und rechnet erneut,
    *  höchstens `MAX_WRITE_ATTEMPTS` Mal, dann gilt der Stand der Datenbank und es wirft den `StaleWriteError`.
    *  Liefert `true`, wenn die Antwort angewandt ist, `false`, wenn der Store eingefroren ist oder inzwischen eine
    *  andere Kopplung gilt (die Antwort gehört dann zur alten).
@@ -1052,6 +1053,9 @@ export class Store {
    *  geschrieben hat und auf dem die Rechnung beruht.
    *  @param {{ store: string, op: string, key: string, value?: any }[]} ops
    *  @returns {{ store: string, key: string, baseline: any }[]} */
+  // Invariante: Die Bezugspunkte des Adapters bewegt nur `Store.load()`, das zugleich den Speicher erneuert. Ein
+  // `getAll` am Adapter dieses Stores außerhalb davon (heute `vault.migrate()`) verschöbe sie ohne Erneuerung und
+  // schaltete den Schutz von `applyResponse` still ab.
   _baselines(ops) {
     const expect = new Map();
     for (const { store, key } of ops) {

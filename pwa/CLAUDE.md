@@ -1233,7 +1233,9 @@ Issue #490.
   des ersten länger, überschreibt es in der Datenbank das spätere (im Review zu #564 mit künstlich langsamem
   Schlüsselzugriff nachgestellt). Für die Meta und `applyResponse` fängt das die Bedingung ab, für Tage und Reservierungen
   (Tag speichern, leeren, Reservierung speichern), die unbedingt schreiben, nicht. Nötig ist eine Verkettung der
-  Schreibvorgänge in `vault.batch`.
+  Schreibvorgänge in `vault.batch`. **Ebenso offen:** `vault.migrate()` ruft `getAll` am Adapter des Stores und bewegt
+  damit dessen Bezugspunkte (s. „Mehrere Tabs (#277)“); `main()` ruft es nach `store.load()`, erreichbar nur mit
+  Verschlüsselung an und ohne Web Locks. Nötig ist `migrate` vor `store.load()` oder ein erneutes Laden danach.
 - **Schlüssel fehlt oder Datensatz nicht lesbar.** `getAll` wirft `VaultError` (`key_unavailable`, `unreadable`,
   `unsupported`), ein solcher Datensatz gilt nie als leer. `main()` zeigt dann `vaultView` (Text aus
   `messages.describeVaultError`) statt der App: bei `key_unavailable`/`unreadable` „Neu koppeln“ mit Rückfrage (`wipe()`
@@ -1271,11 +1273,18 @@ hat (dieselbe Kopplung, höherer `seq`): mit dem eigenen Stand käme `409 replay
 
 Die Meta schreibt jeder Tab bedingt (`updateMeta`, s. „Module“, `store.js`): Einstellungen, Krankheit und Kategorien
 rechnen ihren Patch auf dem frisch gelesenen Stand, ein veralteter Tab überschreibt keine Felder eines anderen. **Zähler-Regel:**
-innerhalb einer Kopplung sinkt `seq` nie; steht im Speicher ein höherer `seq` derselben Kopplung, kommen `seq`, `token`
-und `token_expires_at` von dort. Der Zähler der Anfrage kommt aus dem von `updateMeta` zurückgegebenen Stand (`sync.js`).
+innerhalb einer Kopplung sinkt `seq` nie, in `updateMeta` wie in `load()`; steht im Speicher ein höherer `seq` derselben
+Kopplung, kommen `seq`, `token` und `token_expires_at` von dort (auch wenn ein Tab mit älterer PWA die ganze Meta mit
+niedrigerem Zähler zurückgeschrieben hat). Der Zähler der Anfrage kommt aus dem von `updateMeta` zurückgegebenen Stand (`sync.js`).
 `applyResponse` wartet, bis kein Meta-Schreiben dieses Tabs läuft, und schreibt jeden Datensatz, den es berührt, bedingt;
 bei Abweichung `_settle()`, `load()`, neu rechnen (höchstens fünfmal), dann der Fehler. Liegt eine andere Kopplung im
 Speicher, wird die Antwort verworfen (`false`); ein eingefrorener Store schreibt nichts.
+„Gesendet und unverändert“ erkennt `applyResponse` nur an `dirty_version`: speichert ein veralteter Tab während der
+Anfrage denselben Tag (Reservierung, Krankheitstag) mit derselben Versionsnummer über einen unbedingten Schreibweg,
+ersetzt der Abgleich nach dem Neuladen dessen Stand durch den des Desktops. Das ist kein Rückschritt gegenüber früher und
+entsteht nur über die genannten unbedingten Wege. Die Bezugspunkte des Adapters bewegt nur `Store.load()`; ein `getAll`
+am Adapter des Stores außerhalb davon (heute `vault.migrate()`) verschöbe sie, ohne den Speicher zu erneuern, und schaltete
+den Schutz von `applyResponse` still ab.
 Offen: die übrigen Schreibwege eines veralteten Tabs für Tage und Reservierungen (Tag speichern, leeren, Reservierung
 speichern) schreiben weiter unbedingt auf ihren einmal gelesenen Stand.
 
