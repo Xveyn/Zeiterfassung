@@ -90,7 +90,7 @@
 - `cleanShift(raw): Shift|null`
 - `shiftPause(slot, defaults, date): number` — die geplante Pause, wenn sie > 0 ist. Sonst die Pause aus `resolveSlotDefaults(defaults, slot.kategorie, weekdayKey(date))`, ohne `defaults` 0. Das ist der **Kategorie**-Standard laut Spec und weicht bewusst von `suggestedRow` ab, das die globale Pause nimmt.
 - `buildShift({date, slot, started, defaults}): Shift`
-- `shiftStandsFor(reservationSlots, actualSlots, shift): number` — Position in `reservationSlots` des offenen Slots (über `openReservationSlots(…, true)`) mit gleicher Kategorie, gleichem Beginn und gleichem Ende, sonst `-1`.
+- `shiftStandsFor(reservationSlots, actualSlots, shift, date): number` — Position in `reservationSlots` des offenen Slots (über `openReservationSlots(…, true)`) mit gleicher Kategorie, gleichem Beginn und gleichem Ende, sonst `-1`. Ist `shift.date !== date` (oder keine Schicht), immer `-1`: eine Schicht steht nur am eigenen Tag für einen Slot.
 - `withoutShiftSlot(reservation, day, shift, date)` — die Reservierung ohne den Slot, den `shiftStandsFor` wählt. Ohne Schicht oder an einem anderen Tag bleibt sie unverändert. Gedacht für die Vorbelegung #376.
 - `checkinRows({date, today, meta, reservation, day}): {index, slot, text, state: 'ready'|'blocked'}[]`
   - `index` ist die Position in `reservation.slots`, dieselbe wie in der Plan-Id.
