@@ -5,8 +5,10 @@
 // Elemente. Summen nur über ganze Minuten (`minutes.js`).
 import {
   addDays, dayMinutes, formatDateDe, formatMinutes, isIsoDate, isoWeek, mondayOf, normalizeSlots,
-  parseTime, slotMinutes, snapTime, validateSlots, weekDays,
+  parseTime, slotMinutes, slotText, snapTime, validateSlots, weekDays, WEEKDAYS,
 } from './minutes.js';
+
+export { WEEKDAYS, slotText };
 import { blocksLan } from './browser-policy.js';
 import { categoryRows, timesSummary } from './categories.js';
 import { WEEKDAY_KEYS, resolveSlotDefaults, weekdayKey } from './defaults.js';
@@ -19,8 +21,6 @@ import { MAX_SICK_BLOCK_DAYS, reservationDatesIn, sickRange, workBlockedDates } 
 import { DEFAULT_SLOT_ORDER, sortedSlots } from './slot-order.js';
 import { LEGACY_AHEAD_DAYS, aheadDays, olderState } from './window-policy.js';
 
-export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-
 /** Titel des Tages-Editors: Wochentag (Kurzform wie in der Wochenliste) und deutsches Datum,
  *  `Mi, 04.11.2026`. Was kein ISO-Datum ist, bleibt, wie es ist. */
 export function dayTitle(iso) {
@@ -30,12 +30,6 @@ export function dayTitle(iso) {
 const SKEW_WARN_MS = 120000;
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-
-export function slotText(slot) {
-  const pause = Number.isInteger(slot.pause) && slot.pause > 0 ? ` · ${slot.pause} min Pause` : '';
-  const category = typeof slot.kategorie === 'string' && slot.kategorie ? ` · ${slot.kategorie}` : '';
-  return `${slot.start}–${slot.end}${pause}${category}`;
-}
 
 export const NOTE_DISPLAY_OPTIONS = [
   { value: 'line', label: 'Eigene Zeile' },

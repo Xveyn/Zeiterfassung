@@ -2905,3 +2905,31 @@ test('a pairing stored in this tab while the response waits for a meta write win
   for (const meta of [stored, store.getMeta()]) assert.deepEqual([meta.key, meta.token], [KEY_N, 'T-N']);
   assert.equal(store.getDay('2026-10-07'), null);
 });
+
+test('a stored meta without check-in fields loads with the defaults', async () => {
+  const { store } = await make();
+  const meta = store.getMeta();
+  assert.equal(meta.checkin_enabled, false);
+  assert.equal(meta.checkin_remind_in, 0);
+  assert.equal(meta.checkin_remind_out, 0);
+  assert.deepEqual(meta.checkin_off_categories, []);
+  assert.equal(meta.checkin_shift, null);
+});
+
+test('stored check-in fields are cleaned on load', async () => {
+  const adapter = createMemoryAdapter();
+  const first = new Store(adapter, clock());
+  await first.load();
+  await first.setMeta({
+    checkin_enabled: true, checkin_remind_in: -5, checkin_remind_out: null, checkin_off_categories: ['A', 3],
+    checkin_shift: { date: '2026-10-08', slot: { start: 'kaputt' }, started: '08:00', pause: 0 },
+  });
+  const second = new Store(adapter, clock());
+  await second.load();
+  const meta = second.getMeta();
+  assert.equal(meta.checkin_enabled, true);
+  assert.equal(meta.checkin_remind_in, -5);
+  assert.equal(meta.checkin_remind_out, null);
+  assert.deepEqual(meta.checkin_off_categories, ['A']);
+  assert.equal(meta.checkin_shift, null);
+});

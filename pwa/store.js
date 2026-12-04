@@ -31,8 +31,11 @@ import {
 import { aheadDays } from './window-policy.js';
 import { blockSignature, categoryRows, validateCategoryRows } from './categories.js';
 import { checkNote } from './notes.js';
+import { cleanShift, normalizeCheckinOffset } from './checkin.js';
 import { MAX_SICK_BLOCK_DAYS, sickRange } from './sick.js';
 import { StaleWriteError } from './write-guard.js';
+
+/** @typedef {import('./checkin.js').Shift} Shift */
 
 /** Ein Krankheitstag des Handys (Meta `sick`, Schlüssel = Datum). `minutes` ist `null`, solange der Desktop sie
  *  nicht gerechnet hat; ein Tombstone trägt 0. Versionen wie bei den Tagen.
@@ -89,6 +92,11 @@ import { StaleWriteError } from './write-guard.js';
  * @property {{ modified_at: string, dirty_version: number, synced_version: number, error: string | null } | null} categories_edit
  * @property {boolean} sick_capable          Desktop kennt Krankheitstage (Feld `sick_days` der Antwort)
  * @property {Record<string, SickRecord>} sick  Krankheitstage je Datum, in der Meta statt in einem eigenen Object Store
+ * @property {boolean} checkin_enabled      Check-in & Check-out bei Reservierungen eingeschaltet; gerätelokal
+ * @property {number | null} checkin_remind_in   Minuten relativ zum geplanten Beginn (negativ = vorher), null = keine Erinnerung
+ * @property {number | null} checkin_remind_out  dasselbe relativ zum geplanten Ende
+ * @property {string[]} checkin_off_categories  Kategorien (nach Namen), für die es kein Check-in gibt
+ * @property {Shift | null} checkin_shift       die laufende Schicht
  * @property {boolean} excluded
  * @property {any[]} conflicts
  * @property {string} server_time
@@ -138,6 +146,11 @@ const DEFAULT_META = Object.freeze({
   categories_edit: null,      // Kategorien-Block des Handys: { modified_at, dirty_version, synced_version, error } oder null
   sick_capable: false,        // Desktop kennt Krankheitstage (Feld `sick_days`); sonst verborgen, nichts gesendet, nichts gelöscht
   sick: {},                   // Krankheitstage je Datum (SickRecord); in der Meta, damit die IndexedDB-`VERSION` 2 bleibt
+  checkin_enabled: false,     // Hauptschalter von Check-in & Check-out; gerätelokal, ohne Abgleich
+  checkin_remind_in: 0,       // Erinnerung zum Check-in: Minuten zum geplanten Beginn, null = aus
+  checkin_remind_out: 0,      // Erinnerung zum Check-out: Minuten zum geplanten Ende, null = aus
+  checkin_off_categories: [], // Kategorien ohne Check-in, nach Namen
+  checkin_shift: null,        // die laufende Schicht (cleanShift) oder null
   excluded: false,
   conflicts: [],
   server_time: '',
@@ -186,7 +199,17 @@ function cleanSickRecords(raw) {
  *  @returns {Meta} */
 function normalizeMeta(stored) {
   const meta = { ...structuredClone(DEFAULT_META), ...(isObject(stored) ? stored : {}) };
-  return { ...meta, sick_capable: meta.sick_capable === true, sick: cleanSickRecords(meta.sick) };
+  return {
+    ...meta,
+    sick_capable: meta.sick_capable === true,
+    sick: cleanSickRecords(meta.sick),
+    checkin_enabled: meta.checkin_enabled === true,
+    checkin_remind_in: normalizeCheckinOffset(meta.checkin_remind_in),
+    checkin_remind_out: normalizeCheckinOffset(meta.checkin_remind_out),
+    checkin_off_categories: Array.isArray(meta.checkin_off_categories)
+      ? meta.checkin_off_categories.filter((name) => typeof name === 'string') : [],
+    checkin_shift: cleanShift(meta.checkin_shift),
+  };
 }
 
 function signature(slots) {
