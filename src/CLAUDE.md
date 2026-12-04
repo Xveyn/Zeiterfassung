@@ -164,6 +164,15 @@ selbst per `root.after`.
 - `tray_check()` ist „Nach Updates suchen" aus dem Tray: übergeht den Throttle,
   meldet **immer** einen Toast, blockt den Doppelklick über
   `_update_check_running`.
+- **Zwischenstand des Updates-Tabs (#579):** Start-Check
+  (`BackgroundTaskRunner.check_update`), Tray-Check und der Check des Tabs
+  schreiben nach einer **erfolgreichen** Prüfung `update_cache`
+  (`updater.remember_check`: Release in der Form der GitHub-Antwort, Kanal,
+  Changelog). Den Changelog laden sie im selben Worker nur, wenn er zur
+  gebrauchten Version noch fehlt (`fetch_missing_changelog`); ein Fehler dabei
+  kostet nur den Text, nie Toast oder Banner. Eine gescheiterte Prüfung lässt
+  den Stand stehen. Aus dem Zwischenstand wird nie `persist` geschrieben und nie
+  der stille Download angestoßen — das bleibt an einer echten Prüfung.
 - `auto_updater` ist der `AutoUpdater` (R9), den der Coordinator selbst baut
   (`on_ready` = `banner.show_ready_to_install`); `App` reicht ihn an
   `open_settings_dialog`.
@@ -900,7 +909,10 @@ Wert.
   mit `on_progress`/`on_finished` an den laufenden Download, statt selbst zu
   laden. Der Ein-Klick-Weg des Tabs belegt denselben Guard
   (`acquire_manual`/`release_manual`) und entscheidet seinen Ausgang über
-  `manual_outcome(ok, dialog_alive)`. Der stille Weg persistiert unabhängig
+  `manual_outcome(ok, dialog_alive)`. `is_ready(release)` sagt nur lesend, ob
+  für ein Release schon eine geprüfte Datei auf das Beenden wartet (der
+  Updates-Tab zeigt damit „Update bereit“ aus dem gespeicherten Stand, ohne
+  `maybe_start`). Der stille Weg persistiert unabhängig
   davon, ob ein Dialog offen ist — die „Dialog zu"-Hälfte der alten
   Vier-Felder-Tabelle gibt es nur noch für den manuellen Weg.
 - `holidays_de.py`, `paths.py` (`get_base_path` Frozen-vs-Repo), `updater.py`
@@ -1227,7 +1239,13 @@ Schreibschutz-Exception, Hook nach dem Löschen — beim SMTP-Konto das Passwort
 Schlüsselbund, erst nach erfolgreichem Schreiben). Eine weitere Liste derselben Bauform
 ist eine neue `RecordListKind`, keine Kopie; getestet in `test_record_list_tab(s).py`.
 `tab_updates` startet seinen Live-Check
-bewusst erst per `<<NotebookTabChanged>>`, nicht schon beim Dialog-Öffnen;
+bewusst erst per `<<NotebookTabChanged>>`, nicht schon beim Dialog-Öffnen; bis
+dahin und während der Prüfung zeigt er den gespeicherten Stand (`update_cache`,
+nur bei passendem Kanal) und zeichnet nach der Antwort nur neu, was sich
+ändert (`_render` über `tab_rules.render_changes`, Ansicht aus
+`tab_rules.cached_updates_view`/`updates_view`; vor der Antwort ändert sich nur
+der Knopf „Prüfe…“, eine Antwort während eines laufenden Installierens zeichnet
+nichts, #579);
 `oauth_task.py` = H5-OAuth-Toggle-Builder; Dark-Styling weiter via
 `theme.apply_notebook_style`).
 `GoogleTab` ist seit R4-Stufe 1 (#51) in Sektionsmethoden gebaut —

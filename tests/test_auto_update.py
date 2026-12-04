@@ -178,6 +178,24 @@ def test_a_pending_download_is_reused_and_only_made_visible_again(monkeypatch):
     assert ready.releases == [rel]
 
 
+def test_is_ready_tells_without_side_effects_whether_this_release_waits_for_quit(monkeypatch):
+    """#579: der Updates-Tab zeigt beim Öffnen „Update bereit“ aus dem
+    gespeicherten Stand, ohne `maybe_start` (kein Banner, kein Download)."""
+    pending = {"auto_update_enabled": True,
+               "pending_update_path": r"C:\Temp\Zeiterfassung_Setup-4711-ab12cd34.exe",
+               "pending_update_release_id": "1.9.0"}
+    updater, _, runner, ready, _ = _updater(monkeypatch, pending)
+    assert updater.is_ready(_Rel()) is True
+    assert runner.jobs == [] and ready.releases == []
+
+    for changes in ({"auto_update_enabled": False}, {"pending_update_path": ""},
+                    {"pending_update_release_id": "1.8.0"}):
+        updater, _, _, _, _ = _updater(monkeypatch, {**pending, **changes})
+        assert updater.is_ready(_Rel()) is False, changes
+    updater, _, _, _, _ = _updater(monkeypatch, pending, supported=False)
+    assert updater.is_ready(_Rel()) is False
+
+
 _OLD_FILE = r"C:\Temp\Zeiterfassung_Setup-4711-ab12cd34.exe"
 
 

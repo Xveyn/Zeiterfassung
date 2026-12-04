@@ -14,9 +14,11 @@ das frühere `save_settings` still auf einen Fallback setzte, tut es hier auch.
 import datetime
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
+from src.changelog import release_notes_for_display
+from src.updater import cached_changelog, read_update_cache, resolve_check_result
 from src.default_times import MODE_GENERAL, mode_code, spread
 from src.devices import sanitize_device_name
 from src.box_relay import BOX_IDLE_DAYS
@@ -352,7 +354,7 @@ CHANGELOG_MIN_LINES = 4
 CHANGELOG_MAX_LINES = 12
 
 
-def changelog_heading(result: Mapping[str, Any], installed_id: str) -> str:
+def changelog_heading(result: Mapping[str, Any]) -> str:
     """Überschrift der Changelog-Box: sagt, zu welcher Version der Text
     gehört. Pre-Releases tragen generierte Notes und behaupten deshalb keinen
     „Changelog"."""
@@ -377,6 +379,108 @@ def changelog_expected(result: Mapping[str, Any]) -> bool:
     weder eine Version zum Nachladen noch Release-Notes — die Box bliebe leer
     und wird dann ausgeblendet."""
     return bool(result["changelog_version"] or result["changelog_notes"])
+
+
+CHANGELOG_UNAVAILABLE = "Changelog konnte nicht geladen werden."
+
+
+@dataclass(frozen=True)
+class UpdatesView:
+    """Was der Updates-Tab zeigt (#579). Zwei gleiche Modelle heißen: nichts
+    neu zeichnen — so bleibt der Tab bei unveränderter Antwort still."""
+    status_text: str
+    status_kind: str           # current | available | failed
+    heading: str
+    changelog: str | None      # None: Box ausgeblendet
+    show_download: bool
+    latest_release: Any        # Release für „Update installieren" oder None
+
+
+def updates_view(release: Any, result: Mapping[str, Any],
+                 changelog_text: str | None) -> UpdatesView:
+    """Modell zu einem Prüfergebnis (`updater.resolve_check_result` über
+    `release`). `changelog_text` ist der Abschnitt aus CHANGELOG.md für
+    `result["changelog_version"]` (geladen oder zwischengespeichert), None,
+    wenn er nicht zu bekommen war. Pre-Releases zeigen ihre Notes."""
+    if not changelog_expected(result):
+        changelog = None
+    elif result["changelog_notes"] is not None:
+        changelog = release_notes_for_display(result["changelog_notes"])
+    else:
+        changelog = changelog_text or CHANGELOG_UNAVAILABLE
+    return UpdatesView(
+        status_text=result["status_text"],
+        status_kind=update_status_kind(release, result["show_download"]),
+        heading=changelog_heading(result),
+        changelog=changelog,
+        show_download=bool(result["show_download"]),
+        latest_release=result["latest_release"],
+    )
+
+
+def cached_updates_view(raw: Any, include_prereleases: bool,
+                        installed_id: str) -> UpdatesView | None:
+    """Anzeige aus dem gespeicherten Stand (`updater.read_update_cache`): nur
+    bei passendem Kanal, und nicht, wenn der gebrauchte Changelog fehlt — dann
+    stünde „konnte nicht geladen werden“ da, obwohl nichts geladen wurde. Der
+    Status wird aus Release und installierter Version neu berechnet."""
+    cache = read_update_cache(raw, include_prereleases)
+    if cache is None:
+        return None
+    result = resolve_check_result(installed_id, cache.release)
+    version = result["changelog_version"]
+    text = cached_changelog(raw, version) if version else None
+    if version and text is None:
+        return None
+    return updates_view(cache.release, result, text)
+
+
+@dataclass(frozen=True)
+class RenderChanges:
+    """Was der Tab beim Zeigen einer Ansicht anfassen muss (`render_changes`)."""
+    status: bool                # Statuszeile neu setzen
+    box: str | None             # "show" | "hide" | None (unverändert)
+    heading: bool               # Überschrift neu setzen
+    text: bool                  # Changelog-Text neu setzen (und Höhe anpassen)
+    download: str | None        # "pack" | "forget" | None (unverändert)
+
+
+def render_changes(previous: UpdatesView | None, view: UpdatesView,
+                   status_shown: tuple[str, str] | None,
+                   download_shown: bool) -> RenderChanges:
+    """Vergleicht `view` mit dem, was angezeigt wird: der zuletzt gezeigten
+    Ansicht, der Statuszeile (die schreiben auch Auto- und Selbst-Update) und
+    dem Installieren-Knopf. Eine gleiche Antwort fasst nichts an (#579)."""
+    changelog_changed = previous is None or previous.changelog != view.changelog
+    heading_changed = previous is None or previous.heading != view.heading
+    box = None
+    if view.changelog is None:
+        if previous is None or previous.changelog is not None:
+            box = "hide"
+    elif previous is None or previous.changelog is None:
+        box = "show"
+    if view.show_download == download_shown:
+        download = None
+    else:
+        download = "pack" if view.show_download else "forget"
+    return RenderChanges(
+        status=status_shown != (view.status_text, view.status_kind),
+        box=box,
+        heading=view.changelog is not None and heading_changed,
+        text=view.changelog is not None and changelog_changed,
+        download=download,
+    )
+
+
+def failed_view(previous: UpdatesView | None, status_text: str) -> UpdatesView:
+    """Eine gescheiterte Prüfung warnt in der Statuszeile; Changelog und
+    Installieren-Knopf behalten den letzten Stand (ein Netzausfall macht ein
+    gefundenes Update nicht ungültig)."""
+    if previous is None:
+        return UpdatesView(status_text=status_text, status_kind="failed",
+                           heading=CHANGELOG_DEFAULT_HEADING, changelog=None,
+                           show_download=False, latest_release=None)
+    return replace(previous, status_text=status_text, status_kind="failed")
 
 
 # ---- API (#92) --------------------------------------------------------------

@@ -1,23 +1,24 @@
 """Tab „Updates": Update-Status, Changelog und Check-Häufigkeit."""
 
 import logging
+import math
 import os
 import platform
 import sys
 import tempfile
 import tkinter as tk
+import tkinter.font as tkfont
 import webbrowser
+from dataclasses import replace
 
 from src.auto_update import manual_outcome
-from src.changelog import (
-    fetch_changelog_entry, parse_changelog_markdown, release_notes_for_display,
-)
+from src.changelog import fetch_changelog_entry, parse_changelog_markdown
 from src.dialogs.settings_dialog.fields import FieldSet
 from src.dialogs.settings_dialog.form_model import SaveOutcome
 from src.dialogs.settings_dialog.tab_rules import (
-    CHANGELOG_DEFAULT_HEADING, changelog_box_lines, changelog_expected,
-    changelog_heading, last_check_line, update_button_views,
-    update_status_kind, update_status_text, update_tab_updates,
+    CHANGELOG_DEFAULT_HEADING, cached_updates_view, changelog_box_lines,
+    failed_view, last_check_line, render_changes, update_button_views,
+    update_status_text, update_tab_updates, updates_view,
 )
 from src.self_update import (
     UpdateBlocked, apply_linux, apply_windows, discard_download,
@@ -31,8 +32,9 @@ from src.theme import (
     set_button_style, set_button_text, themed_showerror,
 )
 from src.updater import (
-    FREQUENCY_OPTIONS, REPO, check_for_update_outcome, pick_asset_url,
-    resolve_check_result, today_iso,
+    FREQUENCY_OPTIONS, REPO, UPDATE_CACHE_KEY, cached_changelog,
+    check_for_update_outcome, fetch_missing_changelog, pick_asset_url,
+    remember_check, resolve_check_result, today_iso,
 )
 from src.version import (
     UPDATES_UNSUPPORTED_HINT, installed_release_id, updates_supported,
@@ -78,6 +80,13 @@ class UpdatesTab:
         # Update-Download (R9) — der Tab fährt keinen eigenen stillen Lauf.
         self._auto_updater = auto_updater
         self._latest_release = None
+        # Was gerade angezeigt wird (tab_rules.UpdatesView) und welcher
+        # Statustext in der Zeile steht: neu gezeichnet wird nur, was sich
+        # ändert (#579). Die Statuszeile schreiben auch Auto-Update und
+        # Selbst-Update, deshalb wird sie getrennt verfolgt.
+        self._view = None
+        self._status_shown = None
+        self._download_shown = False
         self._checked = False
         self._checking = False
         self._updating = False
@@ -107,6 +116,12 @@ class UpdatesTab:
         btn_row = tk.Frame(body, bg=BG)
         self._check_btn = primary_button(btn_row, "Jetzt prüfen", self._check_now)
         self._check_btn.pack(side=tk.LEFT)
+        # Feste Breite: „Prüfe…“ ist schmaler, und der Installieren-Knopf
+        # daneben rückte sonst bei jeder Prüfung seitwärts (#579).
+        check_label = self._check_btn._label
+        check_font = tkfont.Font(font=check_label.cget("font"))
+        check_label.config(width=math.ceil(
+            check_font.measure("Jetzt prüfen") / check_font.measure("0")))
         self._can_self_update = supports_self_update(
             platform.system(), getattr(sys, "frozen", False))
         self._download_btn = secondary_button(
@@ -124,12 +139,12 @@ class UpdatesTab:
             self._set_status(UPDATES_UNSUPPORTED_HINT)
         self._restyle_buttons()
 
-        # Direkt unter Status und Knöpfen (#132): bisher trennten drei
-        # Optionszeilen den Changelog von dem, wozu er gehört. Beim Aufbau
-        # bleiben Label + Text gegridded: ihre Breite fließt in die einmal
-        # festgenagelte Reiterbreite (`pin_notebook_width`) ein. Ausgeblendet
-        # werden sie erst, wenn ein Prüfergebnis ohne Changelog eintrifft
-        # (`_show_changelog`) — das läuft immer nach dem Dialogaufbau.
+        # Direkt unter Status und Knöpfen (#132). Beim Aufbau bleiben Label +
+        # Text gegridded: ihre Breite fließt in die einmal festgenagelte
+        # Reiterbreite (`pin_notebook_width`) ein. Ein gespeicherter Stand
+        # füllt sie schon im Aufbau (nur einer mit Changelog, `_cached_view`);
+        # ausgeblendet werden sie erst, wenn ein Prüfergebnis ohne Changelog
+        # eintrifft (`_show_changelog`) — das läuft immer nach dem Aufbau.
         self._changelog_label = tk.Label(
             body, text=CHANGELOG_DEFAULT_HEADING, font=FONT, bg=BG, fg=TEXT,
             anchor="w",
@@ -144,6 +159,11 @@ class UpdatesTab:
         self._changelog_text.tag_configure("bold", font=FONT_BOLD)
         self._changelog_text.tag_configure("hanging_indent", lmargin1=0, lmargin2=20)
         self._changelog_text.config(state="disabled")
+        # Im Aufbau kennt die Box nur ihre Wunschbreite; gestreckt auf die
+        # Reiterbreite brechen weniger Zeilen um. Die Höhe deshalb neu zählen,
+        # sobald sich die Breite ändert (vor dem ersten Zeichnen).
+        self._fitted_width = None
+        self._changelog_text.bind("<Configure>", self._on_changelog_configure, add="+")
 
         form.section("Optionen")
         current_frequency = settings.get("update_check_frequency")
@@ -181,6 +201,15 @@ class UpdatesTab:
         if self.auto_update_var is not None:
             fields.add("auto_update_enabled", self.auto_update_var)
         self.fields = fields
+
+        # Der letzte erfolgreiche Stand steht sofort da (#579); die Prüfung
+        # beim ersten Zeigen des Tabs ändert ihn nur, wenn die Antwort anders
+        # ausfällt. Noch im Aufbau: die Box ist gegridded, ihre Breite geht in
+        # die Reiterbreite ein.
+        if self._updates_supported:
+            cached = self._cached_view()
+            if cached is not None:
+                self._render(cached)
 
     def values(self):
         return self.fields.values()
@@ -222,9 +251,58 @@ class UpdatesTab:
 
     def _set_status(self, text, kind="muted"):
         """Statuszeile setzen: Text (mit Symbol je Art) und Farbe."""
+        self._status_shown = (text, kind)
         self._status_label.config(text=update_status_text(kind, text),
                                   fg=_STATUS_COLORS[kind])
 
+    def _cached_view(self):
+        """Anzeige aus dem gespeicherten Stand (`tab_rules.cached_updates_view`),
+        nur mit Changelog: eine ausgeblendete Box im Aufbau ginge nicht in die
+        Reiterbreite ein. Schreibt nichts und startet nichts."""
+        try:
+            view = cached_updates_view(
+                self._settings.get(UPDATE_CACHE_KEY),
+                bool(self.prerelease_var.get()), installed_release_id())
+        except Exception:
+            # Der Stand ist eine Hilfe beim Öffnen; was immer ihn unlesbar
+            # macht, darf den Einstellungen-Dialog nicht am Öffnen hindern.
+            logging.getLogger(__name__).warning(
+                "Updates-Tab: gespeicherter Stand nicht lesbar", exc_info=True)
+            return None
+        if view is None or view.changelog is None:
+            return None
+        return self._with_ready(view)
+
+    def _with_ready(self, view):
+        """Liegt das Update schon geprüft bereit (Auto-Update), sagt die
+        Statuszeile das gleich — sonst wechselte sie nach jeder Prüfung von
+        „verfügbar“ auf „bereit“. Nur gelesen, ohne `maybe_start`."""
+        release = view.latest_release
+        if release is not None and self._auto_updater.is_ready(release):
+            return replace(view, status_text=_STATUS_READY, status_kind="ready")
+        return view
+
+    def _render(self, view):
+        """Zeigt `view` an und fasst dabei nur an, was sich gegenüber der
+        Anzeige ändert (`tab_rules.render_changes`)."""
+        changes = render_changes(self._view, view, self._status_shown,
+                                 self._download_shown)
+        self._view = view
+        self._latest_release = view.latest_release
+        if changes.status:
+            self._set_status(view.status_text, view.status_kind)
+        if changes.box is not None:
+            self._show_changelog(changes.box == "show")
+        if changes.heading:
+            self._changelog_label.config(text=view.heading)
+        if changes.text:
+            self._set_changelog(view.changelog)
+        if changes.download == "pack":
+            self._download_btn.pack(side=tk.LEFT, padx=(8, 0))
+        elif changes.download == "forget":
+            self._download_btn.pack_forget()
+        self._download_shown = view.show_download
+        self._restyle_buttons()
     def _show_changelog(self, visible):
         """Blendet Changelog-Label und -Box ein bzw. aus. `grid_remove` merkt
         sich die Grid-Optionen, `grid()` stellt sie wieder her."""
@@ -254,102 +332,102 @@ class UpdatesTab:
         self._changelog_text.config(state="disabled")
         self._fit_changelog_height()
 
-    def _fit_changelog_height(self):
+    def _fit_changelog_height(self, settle=True):
         """Höhe der Box an den Inhalt anpassen (`tab_rules.changelog_box_lines`).
         Gezählt werden Anzeigezeilen, also mit Umbruch; dafür muss die Box
-        ihre Breite kennen, deshalb vorher `update_idletasks`."""
-        self._changelog_text.update_idletasks()
-        counted = self._changelog_text.count("1.0", "end-1c", "displaylines")
+        ihre Breite kennen, deshalb vorher `update_idletasks` — außer aus dem
+        `<Configure>` der Box, dort steht die Breite schon fest und `update`
+        bringt die Zeilenmaße auf den Stand."""
+        if settle:
+            self._changelog_text.update_idletasks()
+        self._fitted_width = self._changelog_text.winfo_width()
+        counted = self._changelog_text.count("1.0", "end-1c", "update", "displaylines")
         lines = counted[0] if isinstance(counted, tuple) else int(counted or 0)
         self._changelog_text.config(height=changelog_box_lines(lines))
+
+    def _on_changelog_configure(self, event):
+        """Neue Breite der Box: Zeilen neu zählen (eine Höhenänderung allein
+        löst nichts aus, sonst riefe sich das selbst wieder auf)."""
+        if self._fitted_width is not None and event.width != self._fitted_width:
+            self._fit_changelog_height(settle=False)
 
     def _check_now(self):
         # self._updating: während ein Selbst-Update läuft (Download/Prüf-
         # /Installier-Phase), darf "Jetzt prüfen" nicht dazwischenfunken —
-        # sonst leert es self._latest_release und _finish_checking() aktiviert
-        # die Knöpfe wieder, obwohl das Update noch läuft.
+        # sonst ersetzte es self._latest_release und _finish_checking()
+        # aktivierte die Knöpfe wieder, obwohl das Update noch läuft.
         if self._checking or self._updating or not self._updates_supported:
             return
         self._checking = True
-        self._latest_release = None
         set_button_text(self._check_btn, "Prüfe…")
         self._restyle_buttons()
-        self._set_status("Prüfe…")
-        self._download_btn.pack_forget()
-        # Zurücksetzen, sonst bliebe die Pre-Release-Beschriftung stehen,
-        # wenn jemand das Häkchen abwählt und erneut prüft.
-        self._changelog_label.config(text=CHANGELOG_DEFAULT_HEADING)
-        self._set_changelog("")
+        # Bis zur Antwort bleibt die Anzeige stehen (#579); nur ohne jeden
+        # Stand gibt es nichts zu halten.
+        if self._view is None:
+            self._set_status("Prüfe…")
 
         # Tk-Variable im UI-Thread lesen und als Wert in die Closure geben —
         # nie aus dem Daemon-Thread. Bewusst der AKTUELLE Checkbox-Zustand,
         # nicht der gespeicherte: sonst wirkt das Häkchen erst nach Speichern
         # und erneutem Öffnen des Dialogs.
         include_prereleases = bool(self.prerelease_var.get())
+        cache = self._settings.get(UPDATE_CACHE_KEY)
 
         def fn():
-            return check_for_update_outcome(REPO, include_prereleases)
+            outcome = check_for_update_outcome(REPO, include_prereleases)
+            if outcome.release is None:
+                return outcome, None
+            # Der Changelog kommt im selben Worker: einmal je Version, danach
+            # aus dem gespeicherten Stand. Ein Fehler dabei kostet nur den Text.
+            try:
+                changelog = fetch_missing_changelog(
+                    cache, outcome.release, installed_release_id(),
+                    lambda version: fetch_changelog_entry(REPO, version))
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Updates-Tab: Changelog nicht geladen", exc_info=True)
+                changelog = None
+            return outcome, changelog
 
-        def on_done(outcome):
+        def on_done(answer):
+            outcome, changelog = answer
+            if outcome.release is not None:
+                # Den Stand auch dann merken, wenn der Dialog inzwischen zu ist:
+                # er ist die Anzeige des nächsten Öffnens.
+                remember_check(self._settings, outcome.release,
+                               include_prereleases, changelog)
             if not self.frame.winfo_exists():
                 return
             result = resolve_check_result(
                 installed_release_id(), outcome.release, outcome.failure)
-            self._latest_release = result["latest_release"]
-            self._set_status(
-                result["status_text"],
-                update_status_kind(outcome.release, result["show_download"]))
+            self._finish_checking()
             if outcome.release is not None:
                 # Erfolgreich geprüft (auch wenn nichts Neues da ist): das
                 # Datum gilt wie beim Tray-Check auch für den Hintergrund-Check.
                 self._settings.set("last_update_check_at", today_iso())
-                self._last_check_label.config(
-                    text=last_check_line(today_iso()))
-            if result["show_download"]:
-                self._download_btn.pack(side=tk.LEFT, padx=(8, 0))
-            self._restyle_buttons()
-            if result["persist"]:
-                self._settings.set_many(result["persist"])
+                self._last_check_label.config(text=last_check_line(today_iso()))
+                if result["persist"]:
+                    self._settings.set_many(result["persist"])
+            if self._updating:
+                # Installieren wurde während der Prüfung angeklickt: dessen
+                # Fortschritt bleibt in der Statuszeile, und kein stiller
+                # Download startet daneben.
+                return
+            if outcome.release is None:
+                # Gescheitert: die Warnung in der Statuszeile, der letzte
+                # Stand bleibt stehen.
+                self._render(failed_view(self._view, result["status_text"]))
+                return
+            version = result["changelog_version"]
+            text = (cached_changelog(self._settings.get(UPDATE_CACHE_KEY), version)
+                    if version else None)
+            self._render(self._with_ready(updates_view(outcome.release, result, text)))
             if self._latest_release is not None:
                 # Derselbe Check, der den Nutzer über den Knopf informiert,
                 # löst bei aktivem Häkchen zusätzlich den stillen
                 # Hintergrund-Download aus — kein eigener Timer (Regel 1 aus
                 # dem Design: "vorhandener Update-Check").
                 self._maybe_start_auto_update(self._latest_release)
-            if not changelog_expected(result):
-                # Abruf gescheitert (oder Pre-Release ohne Notes): eine leere
-                # Box wäre nur Rauschen.
-                self._finish_checking()
-                self._show_changelog(False)
-                return
-            self._show_changelog(True)
-            self._changelog_label.config(
-                text=changelog_heading(result, installed_release_id()))
-            if result["changelog_notes"] is not None:
-                # Pre-Release: die Notes liegen dem Payload bereits bei,
-                # kein zweiter Netzwerk-Call nötig. Es ist aber der
-                # GENERIERTE Body, kein kuratierter Changelog-Eintrag —
-                # `release_notes_for_display` lässt die reinen PR-Titel
-                # stehen (Links und Autorenangaben nützen in einem
-                # Text-Widget ohne Klick-Ziele nichts), und das Label
-                # behauptet kein "Changelog".
-                self._finish_checking()
-                self._set_changelog(
-                    release_notes_for_display(result["changelog_notes"]))
-                return
-            self._fetch_changelog(result["changelog_version"])
-
-        self._runner.run(fn, on_done)
-
-    def _fetch_changelog(self, version):
-        def fn():
-            return fetch_changelog_entry(REPO, version)
-
-        def on_done(text):
-            if not self.frame.winfo_exists():
-                return
-            self._finish_checking()
-            self._set_changelog(text or "Changelog konnte nicht geladen werden.")
 
         self._runner.run(fn, on_done)
 
