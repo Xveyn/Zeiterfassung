@@ -11,7 +11,10 @@ const isText = (value) => typeof value === 'string' && value.length > 0;
 /** Plan-Eintrag → Klartext des Blobs. */
 export function messageFor(item) {
   if (item.kind === 'send') return { k: 'send', t: Math.floor(item.fireAt.getTime() / 1000) };
-  return { k: item.kind, c: item.category.slice(0, MAX_CATEGORY_LENGTH), e: item.end, d: item.date };
+  const plain = { k: item.kind, c: item.category.slice(0, MAX_CATEGORY_LENGTH), e: item.end, d: item.date };
+  // Nur Check-in und Check-out tragen die Startzeit; die alten Blobs bleiben byte-gleich.
+  if (item.kind === 'checkin' || item.kind === 'checkout') plain.s = item.start;
+  return plain;
 }
 
 function reservationFields(plain) {
@@ -19,9 +22,18 @@ function reservationFields(plain) {
   return { category: plain.c, end: plain.e, date: plain.d };
 }
 
+/** Ist das geplante Ende am Tag `date` (Ortszeit, wie `wallTime` im Plan) erreicht? Ein unlesbarer
+ *  Tag zählt als vorbei: „war“ ist die neutralere Aussage. */
+function endHasPassed(date, end, now) {
+  const minutes = parseTime(end);
+  if (!isIsoDate(date) || minutes === null) return true;
+  const [y, m, d] = date.split('-').map(Number);
+  return now.getTime() >= new Date(y, m - 1, d, Math.floor(minutes / 60), minutes % 60).getTime();
+}
+
 /** Klartext → `{title, body, tag?}`. Unbrauchbares wird zur allgemeinen Benachrichtigung: der
  *  Service Worker darf einen Push nie unsichtbar lassen (Chrome verlangt eine Anzeige). */
-export function describe(plain) {
+export function describe(plain, now = new Date()) {
   const fields = plain && typeof plain === 'object' ? reservationFields(plain) : null;
   if (plain?.k === 'upcoming' && fields) {
     return { title: `Erinnerung: ${fields.category}`, body: `Deine Reservierung endet um ${fields.end} Uhr.`,
@@ -32,16 +44,46 @@ export function describe(plain) {
       body: `Die Reservierung bis ${fields.end} Uhr ist vorbei, es fehlt die Ist-Zeit.`,
       tag: `missed-${fields.date}-${fields.end}-${fields.category}` };
   }
+  if (plain?.k === 'checkin' && fields && parseTime(plain.s) !== null) {
+    return { title: `Check-in: ${fields.category}`, body: `Deine Reservierung beginnt um ${plain.s} Uhr.`,
+      tag: `checkin-${fields.date}-${plain.s}-${fields.category}` };
+  }
+  if (plain?.k === 'checkout' && fields) {
+    const verb = endHasPassed(fields.date, fields.end, now) ? 'war' : 'ist';
+    return { title: `Check-out: ${fields.category}`, body: `Geplantes Ende ${verb} ${fields.end} Uhr.`,
+      tag: `checkout-${fields.date}` };
+  }
   if (plain?.k === 'send' && Number.isInteger(plain.t)) {
     return { title: 'Arbeitszeiten senden', body: 'Zeit, die Arbeitszeiten zu senden.', tag: `send-${plain.t}` };
   }
   return { ...GENERAL };
 }
 
-/** Adresse, die ein Klick öffnet: bei Reservierungs-Erinnerungen der Tag, sonst die App. */
+/** Adresse, die ein Klick öffnet: bei Reservierungs-Erinnerungen der Tag, bei Check-in der Slot
+ *  (ohne Kategorie: Reservierungs-Slots eines Tages überlappen nicht), bei Check-out die laufende
+ *  Schicht, sonst die App. */
 export function clickTarget(plain, scope) {
+  if (plain?.k === 'checkin' && isIsoDate(plain.d) && parseTime(plain.s) !== null && parseTime(plain.e) !== null) {
+    return `${scope}?checkin=${plain.d}&s=${plain.s}&e=${plain.e}`;
+  }
+  if (plain?.k === 'checkout') return `${scope}?checkout=1`;
   if ((plain?.k === 'upcoming' || plain?.k === 'missed') && isIsoDate(plain.d)) return `${scope}?open=${plain.d}`;
   return scope;
+}
+
+/** Die Aktion, die eine Klick-Adresse (`location.search`) verlangt; nur gültige Werte zählen. */
+export function clickAction(search) {
+  const params = new URLSearchParams(search);
+  const date = params.get('checkin');
+  if (date !== null) {
+    const start = params.get('s');
+    const end = params.get('e');
+    if (isIsoDate(date) && parseTime(start) !== null && parseTime(end) !== null) return { type: 'checkin', date, start, end };
+  }
+  if (params.get('checkout') === '1') return { type: 'checkout' };
+  const open = params.get('open');
+  if (open !== null && isIsoDate(open)) return { type: 'day', date: open };
+  return null;
 }
 
 // --- Testbenachrichtigung (#340) -----------------------------------------------------------------

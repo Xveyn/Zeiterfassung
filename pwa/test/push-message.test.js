@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { clickTarget, describe, messageFor } from '../push-message.js';
+import { clickAction, clickTarget, describe, messageFor } from '../push-message.js';
 
 const item = (kind, extra = {}) => ({
   id: 'x', fireAt: new Date('2026-10-22T10:00:00Z'), kind, date: '2026-10-22', category: 'Projekt', end: '12:00', ...extra,
@@ -41,6 +41,51 @@ test('the click opens the day for reservation reminders and the app otherwise', 
   assert.equal(clickTarget({ k: 'send', t: 1 }, SCOPE), SCOPE);
   assert.equal(clickTarget({ k: 'upcoming', d: 'morgen' }, SCOPE), SCOPE);
   assert.equal(clickTarget(null, SCOPE), SCOPE);
+});
+
+// --- Check-in und Check-out (#582) ---------------------------------------------------------------
+
+test('check-in and check-out carry the start in the blob, the old kinds stay as they were', () => {
+  assert.deepEqual(messageFor(item('checkin', { start: '08:00' })), { k: 'checkin', c: 'Projekt', e: '12:00', d: '2026-10-22', s: '08:00' });
+  assert.deepEqual(messageFor(item('checkout', { start: '08:15' })), { k: 'checkout', c: 'Projekt', e: '12:00', d: '2026-10-22', s: '08:15' });
+  assert.equal('s' in messageFor(item('upcoming', { start: '08:00' })), false);
+});
+
+test('texts and tags of check-in and check-out', () => {
+  const inn = { k: 'checkin', c: 'Projekt', e: '12:00', d: '2026-10-22', s: '08:00' };
+  assert.deepEqual(describe(inn), { title: 'Check-in: Projekt', body: 'Deine Reservierung beginnt um 08:00 Uhr.',
+    tag: 'checkin-2026-10-22-08:00-Projekt' });
+  const out = { k: 'checkout', c: 'Projekt', e: '12:00', d: '2026-10-22', s: '08:00' };
+  assert.deepEqual(describe(out, new Date(2026, 9, 22, 12, 1)), { title: 'Check-out: Projekt',
+    body: 'Geplantes Ende war 12:00 Uhr.', tag: 'checkout-2026-10-22' });
+  assert.equal(describe(out, new Date(2026, 9, 22, 11, 59)).body, 'Geplantes Ende ist 12:00 Uhr.');
+  assert.equal(describe(out, new Date(2026, 9, 21, 20, 0)).body, 'Geplantes Ende ist 12:00 Uhr.');
+  assert.equal(describe(out, new Date(2026, 9, 23, 1, 0)).body, 'Geplantes Ende war 12:00 Uhr.');
+});
+
+test('unusable check-in and check-out blobs become the general notification', () => {
+  const general = { title: 'Erinnerung', body: 'Zeiterfassung öffnen.' };
+  assert.deepEqual(describe({ k: 'checkin', c: 'P', e: '12:00', d: '2026-10-22' }), general);
+  assert.deepEqual(describe({ k: 'checkin', c: 'P', e: '12:00', d: '2026-10-22', s: 'früh' }), general);
+  assert.deepEqual(describe({ k: 'checkout', c: 5, e: '12:00', d: '2026-10-22' }), general);
+});
+
+test('the click targets of check-in and check-out and their way back', () => {
+  const inn = clickTarget({ k: 'checkin', c: 'Projekt', e: '12:00', d: '2026-10-22', s: '08:00' }, SCOPE);
+  assert.equal(inn, `${SCOPE}?checkin=2026-10-22&s=08:00&e=12:00`);
+  assert.deepEqual(clickAction(new URL(inn).search), { type: 'checkin', date: '2026-10-22', start: '08:00', end: '12:00' });
+  const out = clickTarget({ k: 'checkout', c: 'P', e: '12:00', d: '2026-10-22', s: '08:00' }, SCOPE);
+  assert.equal(out, `${SCOPE}?checkout=1`);
+  assert.deepEqual(clickAction(new URL(out).search), { type: 'checkout' });
+  assert.deepEqual(clickAction('?open=2026-10-22'), { type: 'day', date: '2026-10-22' });
+  assert.equal(clickTarget({ k: 'checkin', d: '2026-10-22', s: '08:00' }, SCOPE), SCOPE);
+});
+
+test('clickAction accepts only valid values', () => {
+  for (const bad of ['', '?', '?open=morgen', '?checkin=2026-10-22', '?checkin=2026-10-22&s=8&e=12:00',
+    '?checkin=x&s=08:00&e=12:00', '?checkout=0', '?foo=1']) {
+    assert.equal(clickAction(bad), null, bad);
+  }
 });
 
 // --- Testbenachrichtigung (#340) ----------------------------------------------------------------
