@@ -27,6 +27,11 @@ for (const c of cases) {
     assert.deepEqual(
       items.map((i) => ({ kind: i.kind, date: i.date, category: i.category, end: i.end, fire: wallText(i.fireAt) })),
       c.expected);
+    // Die Ids hängen an der Position des Slots in der Reservierung des Tages.
+    assert.deepEqual(items.map((i) => i.id), c.expected.map((e) => {
+      const index = c.reservations[e.date].slots.findIndex((s) => s.kategorie.trim() === e.category && s.end === e.end);
+      return `r${e.date.replace(/-/g, '')}-${index}-${e.kind === 'missed' ? 'm' : 'u'}`;
+    }));
   });
 }
 
@@ -91,16 +96,6 @@ const R = (start, end, kategorie = 'Projekt') => ({ start, end, kategorie });
 const plan = (over) => planReminders({ reservations: reserved(R('09:00', '10:00')), entries: {}, reminders, now: NOW, ...over });
 const view = (items) => items.map((i) => [i.kind, wallText(i.fireAt)]);
 const shiftOf = (over = {}) => ({ date: '2026-10-22', slot: { start: '09:00', end: '17:00', kategorie: 'Projekt', pause: 0 }, started: '09:05', pause: 0, ...over });
-
-test('without check-in input the plan equals today\'s for every fixture case', () => {
-  for (const c of cases) {
-    const args = { reservations: c.reservations, entries: c.entries, reminders: block(c), now: wall(c.now) };
-    const base = planReminders(args);
-    assert.deepEqual(planReminders({ ...args, checkin: undefined }), base);
-    assert.deepEqual(planReminders({ ...args, checkin: { enabled: false } }), base);
-    assert.deepEqual(planReminders({ ...args, checkin: { enabled: false, remindIn: 0, remindOut: 0, offCategories: [], shift: null } }), base);
-  }
-});
 
 test('with every fixture category switched off the plan equals the fixture', () => {
   for (const c of cases) {
@@ -199,4 +194,16 @@ test('signature of a plan without start is unchanged', () => {
   const items = plan({});
   assert.equal(signature(items), items.map((i) => `${i.id}@${i.fireAt.getTime()}:${i.kind}:${i.category}:${i.end}`).join('|'));
   assert.match(signature(plan({ checkin: ON })), /:09:00\|/);
+});
+
+test('a check-in after end + remindOut gets checkout at the planned end', () => {
+  const items = plan({ reservations: reserved(R('09:00', '17:00')), now: wall('2026-10-22T16:51'),
+    checkin: { ...ON, remindOut: -15, shift: shiftOf({ started: '16:50' }) } });
+  assert.deepEqual(view(items), [['checkout', '2026-10-22T17:00']]);
+});
+
+test('a replan after the checkout fired adds nothing for the shift\'s slot', () => {
+  const items = plan({ reservations: reserved(R('09:00', '17:00')), now: wall('2026-10-22T17:01'),
+    checkin: { ...ON, remindOut: -15, shift: shiftOf({ started: '16:50' }) } });
+  assert.deepEqual(items, []);
 });

@@ -83,7 +83,13 @@ function checkoutItem(checkin) {
   if (!shift || remindOut === null) return [];
   const end = parseTime(shift.slot.end);
   if (end === null) return [];
-  const fireAt = new Date(wallTime(shift.date, end).getTime() + remindOut * 60000);
+  // Liegt der Zeitpunkt nicht nach dem Check-in (spät eingecheckt, negativer Abstand), kommt die Erinnerung zum
+  // geplanten Ende: der Schicht-Slot hat kein `missed` mehr und soll nie ohne Meldung bleiben. Ein zurückdatierter
+  // Beginn (früher als der echte Check-in) kann mit negativem Abstand trotzdem ohne Meldung bleiben (bekannte Grenze).
+  const planned = wallTime(shift.date, end);
+  const started = parseTime(shift.started);
+  let fireAt = new Date(planned.getTime() + remindOut * 60000);
+  if (started !== null && fireAt <= wallTime(shift.date, started)) fireAt = planned;
   return [{ id: `o${shift.date.replace(/-/g, '')}`, fireAt, kind: 'checkout', date: shift.date,
     category: shift.slot.kategorie, end: shift.slot.end, start: shift.started }];
 }
