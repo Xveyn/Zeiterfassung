@@ -26,11 +26,16 @@ function fakeFactory({ failOpen = false, throwOnSecondPut = false, failRequest =
           createObjectStore: (name) => created.push(name),
           close: () => { log.closed += 1; },
           transaction(_names, mode) {
+            // Wie der Browser: nach Commit oder Abbruch nimmt die Transaktion keine Anfragen mehr an.
+            const inactiveCheck = () => {
+              if (transaction.completed || transaction.aborted) throw new Error('TransactionInactiveError');
+            };
             const transaction = {
               pending: 0,
               aborted: false,
               objectStore: (name) => ({
                 get: (key) => {
+                  inactiveCheck();
                   const r = {};
                   transaction.pending += 1;
                   queueMicrotask(() => {
@@ -42,11 +47,12 @@ function fakeFactory({ failOpen = false, throwOnSecondPut = false, failRequest =
                   return r;
                 },
                 put: (value, key) => {
+                  inactiveCheck();
                   puts += 1;
                   if (throwOnSecondPut && puts === 2) throw new Error('DataCloneError');
                   data[name].set(key, value);
                 },
-                delete: (key) => data[name].delete(key),
+                delete: (key) => { inactiveCheck(); data[name].delete(key); },
                 getAllKeys: () => {
                   const r = {};
                   queueMicrotask(() => { r.result = [...data[name].keys()]; r.onsuccess(); });
@@ -60,6 +66,7 @@ function fakeFactory({ failOpen = false, throwOnSecondPut = false, failRequest =
               }),
             };
             transaction.abort = () => {
+              if (transaction.completed) throw new Error('InvalidStateError');
               log.aborted = true;
               transaction.aborted = true;
               queueMicrotask(() => transaction.onabort?.());

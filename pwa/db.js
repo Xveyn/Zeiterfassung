@@ -137,6 +137,7 @@ export function openDatabase(factory = globalThis.indexedDB, name = 'zeiterfassu
           } catch (error) {
             throw failure ?? error;          // der Abbruch trägt sonst nur den allgemeinen Text
           }
+          if (failure) throw failure;        // `abort()` kann auf einer schon beendeten Transaktion scheitern
           seen.rememberOps(ops);
         },
       });
