@@ -167,14 +167,14 @@ test('offset options and normalisation', () => {
 
 test('withoutShiftSlot drops exactly the slot shiftStandsFor picks', () => {
   const res = reservation(OTHER, PLAN);
-  assert.equal(shiftStandsFor(res.slots, [], SHIFT), 1);
+  assert.equal(shiftStandsFor(res.slots, [], SHIFT, TODAY), 1);
   assert.deepEqual(withoutShiftSlot(res, null, SHIFT, TODAY).slots, [OTHER]);
   assert.equal(withoutShiftSlot(res, null, null, TODAY), res);
   assert.equal(withoutShiftSlot(res, null, SHIFT, '2026-12-10'), res);
   assert.equal(withoutShiftSlot(null, null, SHIFT, TODAY), null);
   // ein erledigter Slot steht nicht mehr offen
   const done = { slots: [{ start: '09:00', end: '10:00', kategorie: 'Projekt', pause: 0 }], deleted: false };
-  assert.equal(shiftStandsFor(res.slots, done.slots, SHIFT), -1);
+  assert.equal(shiftStandsFor(res.slots, done.slots, SHIFT, TODAY), -1);
   assert.equal(withoutShiftSlot(res, done, SHIFT, TODAY), res);
 });
 
@@ -185,4 +185,17 @@ test('texts of the running shift and of the prompt', () => {
   assert.deepEqual(checkinPromptModel({ shift: { slot: PLAN }, nowTime: '08:07' }),
     { title: 'Check-in', start: '08:05', slotText: '08:00–12:00 · Projekt' });
   assert.equal(categoryChecksIn({ enabled: true, offCategories: [] }, ' Projekt '), true);
+});
+
+test('a shift of another day blocks but does not hide today\'s matching slot', () => {
+  const yesterday = { ...SHIFT, date: '2026-12-08' };
+  const result = rows({ meta: meta({ checkin_shift: yesterday }) });
+  assert.deepEqual(result.map((r) => [r.index, r.state]), [[0, 'blocked'], [1, 'blocked']]);
+});
+
+test('shiftStandsFor returns -1 for a shift of another day', () => {
+  const slots = [PLAN, OTHER];
+  assert.equal(shiftStandsFor(slots, [], { ...SHIFT, date: '2026-12-08' }, TODAY), -1);
+  assert.equal(shiftStandsFor(slots, [], null, TODAY), -1);
+  assert.equal(shiftStandsFor(slots, [], SHIFT, TODAY), 0);
 });

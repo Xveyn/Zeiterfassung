@@ -113,11 +113,14 @@ function liveSlots(day) {
   return day && !day.deleted && Array.isArray(day.slots) ? day.slots : [];
 }
 
-/** Position in `reservationSlots` des offenen Slots, für den die Schicht steht (gleiche Kategorie, Beginn und Ende), sonst -1.
+/** Position in `reservationSlots` des offenen Slots, für den die Schicht an `date` steht (gleiche Kategorie, Beginn und
+ *  Ende), sonst -1. Eine Schicht steht nur an ihrem eigenen Tag für einen Slot.
  *  @param {any[]} reservationSlots
  *  @param {any[]} actualSlots
- *  @param {Shift} shift */
-export function shiftStandsFor(reservationSlots, actualSlots, shift) {
+ *  @param {Shift | null} shift
+ *  @param {string} date */
+export function shiftStandsFor(reservationSlots, actualSlots, shift, date) {
+  if (!shift || shift.date !== date) return -1;
   const open = openReservationSlots(reservationSlots, actualSlots, true);
   return reservationSlots.findIndex((slot) => open.includes(slot) && sameSlot(slot, shift.slot));
 }
@@ -129,8 +132,8 @@ export function shiftStandsFor(reservationSlots, actualSlots, shift) {
  *  @param {Shift | null} shift
  *  @param {string} date */
 export function withoutShiftSlot(reservation, day, shift, date) {
-  if (!shift || shift.date !== date || !reservation) return reservation;
-  const index = shiftStandsFor(reservation.slots, liveSlots(day), shift);
+  if (!reservation) return reservation;
+  const index = shiftStandsFor(reservation.slots, liveSlots(day), shift, date);
   if (index < 0) return reservation;
   return { ...reservation, slots: reservation.slots.filter((_slot, i) => i !== index) };
 }
@@ -150,7 +153,7 @@ export function checkinRows({ date, today, meta, reservation, day }) {
   if (!reservation || reservation.deleted || !Array.isArray(reservation.slots) || reservation.slots.length === 0) return [];
   const actual = liveSlots(day);
   const shift = cleanShift(meta.checkin_shift);
-  const running = shift ? shiftStandsFor(reservation.slots, actual, shift) : -1;
+  const running = shiftStandsFor(reservation.slots, actual, shift, date);
   const open = openReservationSlots(reservation.slots, actual, true);
   /** @type {{ index: number, slot: any, text: string, state: 'ready' | 'blocked' }[]} */
   const rows = [];
