@@ -97,6 +97,18 @@ const plan = (over) => planReminders({ reservations: reserved(R('09:00', '10:00'
 const view = (items) => items.map((i) => [i.kind, wallText(i.fireAt)]);
 const shiftOf = (over = {}) => ({ date: '2026-10-22', slot: { start: '09:00', end: '17:00', kategorie: 'Projekt', pause: 0 }, started: '09:05', pause: 0, ...over });
 
+test('a disabled checkin leaves every fixture plan and its signature unchanged', () => {
+  for (const c of cases) {
+    const args = { reservations: c.reservations, entries: c.entries, reminders: block(c), now: wall(c.now) };
+    const base = planReminders(args);
+    for (const checkin of [{ enabled: false }, { enabled: false, remindIn: 0, remindOut: 0, offCategories: [], shift: null }]) {
+      const items = planReminders({ ...args, checkin });
+      assert.deepEqual(items, base, c.name);
+      assert.equal(signature(items), signature(base), c.name);
+    }
+  }
+});
+
 test('with every fixture category switched off the plan equals the fixture', () => {
   for (const c of cases) {
     const names = new Set(Object.values(c.reservations).flatMap((d) => (d.slots ?? []).map((s) => s.kategorie)));
