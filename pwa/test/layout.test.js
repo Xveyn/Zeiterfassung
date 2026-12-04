@@ -338,7 +338,7 @@ test('a dialog footer with a delete button keeps Cancel and Save together: delet
   assert.match(rule('.buttons .button-group'), /display:\s*flex/);
   // Der Tages-Editor und „Kategorie bearbeiten“ bauen ihre Fußzeile über denselben Helfer.
   assert.match(views, /function footerButtons\(destructive, cancel, primary\)/);
-  assert.equal((views.match(/footerButtons\(/g) || []).length, 4);               // Definition + Editor, Kategorie, Check-out
+  assert.equal((views.match(/footerButtons\(/g) || []).length, 5);               // Definition + Editor, Kategorie, Check-out (2)
   assert.match(views, /footerButtons\(\s*clearButton,/);
   assert.match(views, /footerButtons\(\s*remove,/);
   assert.match(views, /button\('Tag leeren', \(\) => handlers\.clear\(active, dialog\), 'link destructive'\)/);
@@ -717,13 +717,15 @@ test('the check-out dialog checks its fields like the editor and asks before dis
   assert.match(out, /'Speichern'/);
 });
 
-test('a locked check-out offers only the reason and discarding', () => {
+test('a locked check-out offers the reason, discarding and a plain way out, nothing to save', () => {
   const out = fn('checkoutDialog');
   const locked = /if \(model\.lock\) \{([\s\S]*?)\n {2}\}\n/.exec(out)?.[1] ?? assert.fail('Sperrzweig fehlt');
   assert.match(locked, /model\.lock\.text/);
-  assert.match(locked, /discard/);
   assert.match(locked, /message/);                                     // ein gescheitertes Verwerfen steht auch hier
-  assert.doesNotMatch(locked, /Speichern|Abbrechen|shiftTimeField|type: 'submit'/);
+  // „Abbrechen“ schließt nur: ohne ihn bliebe in einer installierten Web-App ohne Zurück-Geste nur das Verwerfen.
+  // Dieselbe Fußzeile wie ohne Sperre, das Verwerfen links, „Abbrechen“ rechts.
+  assert.match(locked, /footerButtons\(\s*discard,\s*button\('Abbrechen', \(\) => \{ dialog\.close\(\); cancel\(\); \}\)\)/);
+  assert.doesNotMatch(locked, /Speichern|shiftTimeField|type: 'submit'/);
 });
 
 test('discarding waits for the result: a failure stays in the open dialog, the shift keeps running', () => {

@@ -579,7 +579,8 @@ Seite in `views.js` (`checkinDialog`, `checkoutDialog`, `checkinPage`), Ablauf i
   vergangenen Tag das geplante Ende, die Pause der Schicht, die Kategorie als Text und eine Notiz nur, wenn der Desktop
   Notizen kennt und der Tag keine trägt, die das Handy nicht kennt (`checkoutNotes`). „Check-in verwerfen“ (mit Rückfrage)
   entfernt die Schicht ohne Slot (`store.discardShift`). Die Sperre des Tages (`editLock(…, hasRecord: true)`, also ein
-  Krankheitstag) gilt beim Öffnen und beim Speichern; dann zeigt der Dialog nur den Grund und das Verwerfen. Jeder Fehler
+  Krankheitstag) gilt beim Öffnen und beim Speichern; dann zeigt der Dialog nur den Grund, „Check-in verwerfen“ und
+  „Abbrechen“, das nur schließt (eine installierte Web-App ohne Zurück-Geste hätte sonst nur das Verwerfen). Jeder Fehler
   bleibt im Dialog, die Schicht läuft weiter. Check-out und Verwerfen gelten nur der Schicht, für die der Dialog geöffnet
   wurde (`sameShift`: Tag, Start, Pause, Slot); läuft eine andere oder keine (zweiter Tab), lädt der Store neu, wirft
   `none` und schreibt nichts, der Dialog schließt still.

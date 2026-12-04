@@ -728,7 +728,8 @@ export function checkinDialog(model, { confirm, shiftStep = 0 }) {
 
 /** Check-out (Modell aus `checkoutModel`): Start, Ende, Pause und, mit `model.notes`, die Notiz; die Kategorie steht als
  *  Text. „Check-in verwerfen“ fragt nach. `save(values)` und `discard()` liefern eine Meldung oder `null`; mit einer
- *  Meldung bleibt der Dialog offen und zeigt sie. Bei einer Sperre (`model.lock`) bleiben nur der Grund und das Verwerfen. */
+ *  Meldung bleibt der Dialog offen und zeigt sie. Bei einer Sperre (`model.lock`) bleiben nur der Grund, das Verwerfen
+ *  und „Abbrechen“. */
 export function checkoutDialog(model, { save, discard: discardShift, cancel = () => {}, shiftStep = 0 }) {
   const dialog = h('dialog', { 'aria-labelledby': 'checkout-title' });
   const heading = h('h2', { id: 'checkout-title' }, model.title);
@@ -741,8 +742,11 @@ export function checkoutDialog(model, { save, discard: discardShift, cancel = ()
       });
   }, 'link destructive');
   if (model.lock) {
+    // „Abbrechen“ schließt nur: eine installierte Web-App ohne Zurück-Geste hätte sonst nur das Verwerfen als Ausweg.
     dialog.append(h('div', {}, heading, h('p', { id: 'checkout-lock' }, model.lock.text), message,
-      h('div', { class: 'buttons' }, discard)));
+      footerButtons(
+        discard,
+        button('Abbrechen', () => { dialog.close(); cancel(); }))));
     return openDialog(dialog);
   }
   const errors = { start: h('div', { class: 'field-error', role: 'status' }, ''),
