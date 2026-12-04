@@ -80,6 +80,19 @@ class AutoUpdater:
     def release_manual(self) -> None:
         self._busy = False
 
+    def is_ready(self, release: Any) -> bool:
+        """Liegt für `release` schon eine geprüfte Datei bereit, die beim
+        Beenden installiert wird? Liest nur die Settings: kein Banner, kein
+        Download (der Updates-Tab fragt das für den gespeicherten Stand)."""
+        if not bool(self._settings.get("auto_update_enabled")):
+            return False
+        if not supports_self_update(platform.system(),
+                                    getattr(sys, "frozen", False)):
+            return False
+        return bool(self._settings.get("pending_update_path")
+                    and self._settings.get("pending_update_release_id")
+                    == release.release_id)
+
     def maybe_start(self, release: Any,
                     on_progress: Callable[[str], None] | None = None,
                     on_finished: Callable[[bool], None] | None = None) -> str:
@@ -100,9 +113,7 @@ class AutoUpdater:
         if not supports_self_update(platform.system(),
                                     getattr(sys, "frozen", False)):
             return "unsupported"
-        if (self._settings.get("pending_update_path")
-                and self._settings.get("pending_update_release_id")
-                == release.release_id):
+        if self.is_ready(release):
             # Nicht erneut laden (sonst lädt jeder Check dieselben ~65 MB,
             # solange der Nutzer nicht beendet) — nur wieder sichtbar machen,
             # z.B. nach einem Neustart der App.

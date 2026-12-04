@@ -8,7 +8,8 @@ Keine Tk-Imports; UI-Layer ruft die Funktionen aus einem Worker-Thread.
 import json
 import logging
 from dataclasses import dataclass
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 from datetime import date
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -410,3 +411,160 @@ def check_for_update(repo: str, include_prereleases: bool,
     Fehler) — für den stillen Hintergrund-Check, der keinem Nutzer etwas
     erklären muss."""
     return check_for_update_outcome(repo, include_prereleases, timeout).release
+
+
+# ---- Zwischengespeicherter Stand des letzten Checks (#579) -------------------
+#
+# Der Updates-Tab zeigt beim Öffnen sofort den letzten erfolgreichen Stand und
+# ändert die Anzeige erst, wenn eine neue Prüfung etwas anderes ergibt; der
+# Changelog einer Version wird nur einmal geladen. Gerätelokal in
+# `settings.json` (nicht in SYNCED_SETTING_KEYS). Gespeichert wird das Release
+# in der Form der GitHub-Antwort und beim Lesen über `release_from_payload`
+# geprüft: die Datei ist Fremddaten. Der Statustext wird nie gespeichert,
+# sondern aus Release und installierter Version neu berechnet — nach einem
+# Update stimmt er so von selbst.
+
+UPDATE_CACHE_KEY = "update_cache"
+
+
+class _SettingsStore(Protocol):
+    def get(self, key: str, /) -> Any: ...
+    def set(self, key: str, value: Any, /) -> None: ...
+
+
+@dataclass(frozen=True)
+class UpdateCache:
+    release: Release
+    prereleases: bool          # Kanal, mit dem geprüft wurde
+    changelog_version: str     # "" ohne gespeicherten Changelog
+    changelog_text: str
+
+
+def release_to_payload(release: Release) -> dict[str, Any]:
+    """Release -> Objekt in der Form der GitHub-API, das `release_from_payload`
+    wieder liest."""
+    return {
+        "tag_name": f"v{release.release_id}",
+        "html_url": release.html_url,
+        "prerelease": release.is_prerelease,
+        "body": release.notes,
+        "assets": [{"name": a.name, "browser_download_url": a.url}
+                   for a in release.assets],
+    }
+
+
+def _changelog_part(raw: Any) -> tuple[str, str]:
+    part = raw.get("changelog") if isinstance(raw, dict) else None
+    if not isinstance(part, dict):
+        return "", ""
+    version, text = part.get("version"), part.get("text")
+    if not isinstance(version, str) or not isinstance(text, str):
+        return "", ""
+    return version, text
+
+
+def _clean_cached_payload(payload: Any) -> dict[str, Any] | None:
+    """Baut aus dem gespeicherten Release ein Objekt, das `release_from_payload`
+    sicher liest: Tag und Seite als Text mit lesbarer Kennung, sonst None;
+    Assets ohne Textform, Notes ohne Textform und ein Kanal-Flag ohne Bool-Form
+    fallen weg. Die Abruf-Wege fangen Typfehler über `_FETCH_ERRORS`, das Lesen
+    beim Öffnen des Tabs hat diesen Schutz nicht."""
+    if not isinstance(payload, dict):
+        return None
+    tag, html_url = payload.get("tag_name"), payload.get("html_url")
+    if not isinstance(tag, str) or not isinstance(html_url, str) or not tag or not html_url:
+        return None
+    try:
+        if parse_release_id(strip_tag_prefix(tag)) is None:
+            return None
+    except ValueError:      # Ziffernfolge über der Grenze von int()
+        return None
+    raw_assets = payload.get("assets")
+    assets = [
+        {"name": a["name"], "browser_download_url": a["browser_download_url"]}
+        for a in (raw_assets if isinstance(raw_assets, list) else [])
+        if isinstance(a, dict) and isinstance(a.get("name"), str)
+        and isinstance(a.get("browser_download_url"), str)
+    ]
+    body = payload.get("body")
+    return {
+        "tag_name": tag,
+        "html_url": html_url,
+        "prerelease": payload.get("prerelease") is True,
+        "body": body if isinstance(body, str) else "",
+        "assets": assets,
+    }
+
+
+def read_update_cache(raw: Any, include_prereleases: bool) -> UpdateCache | None:
+    """Der gespeicherte Stand, wenn er lesbar ist und mit demselben Kanal
+    geprüft wurde wie `include_prereleases` — sonst None. Ein Stand des
+    anderen Kanals zeigte nach dem Abwählen der Vorabversionen weiter
+    „Vorabversion verfügbar“."""
+    if not isinstance(raw, dict):
+        return None
+    release = release_from_payload(_clean_cached_payload(raw.get("release")))
+    prereleases = raw.get("prereleases")
+    if release is None or not isinstance(prereleases, bool):
+        return None
+    if prereleases != bool(include_prereleases):
+        return None
+    version, text = _changelog_part(raw)
+    return UpdateCache(release=release, prereleases=prereleases,
+                       changelog_version=version, changelog_text=text)
+
+
+def cached_changelog(raw: Any, version: str) -> str | None:
+    """Gespeicherter Changelog-Text zu `version`, unabhängig vom Kanal (der
+    Abschnitt einer Version in CHANGELOG.md ist derselbe); None ohne Treffer."""
+    stored_version, text = _changelog_part(raw)
+    if not text or stored_version != version:
+        return None
+    return text
+
+
+def changelog_to_fetch(raw: Any, release: Release, installed_id: str) -> str | None:
+    """Version, deren Changelog das Prüfergebnis braucht und die noch nicht
+    gespeichert ist; None, wenn keiner nachzuladen ist (Pre-Releases bringen
+    ihre Notes im Release mit)."""
+    version = resolve_check_result(installed_id, release)["changelog_version"]
+    if not version or cached_changelog(raw, version) is not None:
+        return None
+    return version
+
+
+def fetch_missing_changelog(raw: Any, release: Release, installed_id: str,
+                            fetch: Callable[[str], str | None]) -> tuple[str, str] | None:
+    """Lädt den Changelog, den das Prüfergebnis braucht, wenn er noch nicht
+    gespeichert ist — im Worker, zusammen mit der Prüfung. Liefert
+    `(Version, Text)` zum Speichern oder None (nichts gebraucht, schon da, oder
+    der Abruf scheiterte: dann wird nichts gespeichert, der nächste Check
+    versucht es wieder)."""
+    version = changelog_to_fetch(raw, release, installed_id)
+    if version is None:
+        return None
+    text = fetch(version)
+    return (version, text) if text else None
+
+
+def store_update_cache(raw: Any, release: Release, include_prereleases: bool,
+                       changelog: tuple[str, str] | None) -> dict[str, Any]:
+    """Neuer Stand nach einer erfolgreichen Prüfung. Ohne neuen Changelog
+    bleibt der bisher gespeicherte stehen; er hängt an seiner Version."""
+    version, text = changelog if changelog is not None else _changelog_part(raw)
+    stored: dict[str, Any] = {
+        "release": release_to_payload(release),
+        "prereleases": bool(include_prereleases),
+    }
+    if version and text:
+        stored["changelog"] = {"version": version, "text": text}
+    return stored
+
+
+def remember_check(settings: _SettingsStore, release: Release,
+                   include_prereleases: bool,
+                   changelog: tuple[str, str] | None) -> None:
+    """Schreibt den Stand einer erfolgreichen Prüfung. Eine gescheiterte
+    Prüfung ruft das nicht: der letzte Stand bleibt stehen."""
+    settings.set(UPDATE_CACHE_KEY, store_update_cache(
+        settings.get(UPDATE_CACHE_KEY), release, include_prereleases, changelog))

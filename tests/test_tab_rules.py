@@ -1207,21 +1207,21 @@ class _Rel:
     release_id = "1.26.0"
 
 
-@pytest.mark.parametrize("result,installed,expected", [
+@pytest.mark.parametrize("result,expected", [
     # Neuere Version: der Changelog gehört zu ihr.
-    (_result(changelog_version="1.26.0", latest_release=_Rel()), "1.25.2",
+    (_result(changelog_version="1.26.0", latest_release=_Rel()),
      "Neu in 1.26.0:"),
     # Aktuell: der Changelog der installierten Version.
-    (_result(changelog_version="1.25.2", latest_release=None), "1.25.2",
+    (_result(changelog_version="1.25.2", latest_release=None),
      "Änderungen in 1.25.2:"),
     # Pre-Release: generierte Notes, kein „Changelog".
-    (_result(changelog_notes="- fix: x", latest_release=_Rel()), "1.25.2",
+    (_result(changelog_notes="- fix: x", latest_release=_Rel()),
      "Enthaltene Änderungen:"),
     # Nichts zu zeigen: die neutrale Vorgabe.
-    (_result(latest_release=None), "1.25.2", "Changelog:"),
+    (_result(latest_release=None), "Changelog:"),
 ])
-def test_changelog_heading_says_whose_changelog_it_is(result, installed, expected):
-    assert tr.changelog_heading(result, installed) == expected
+def test_changelog_heading_says_whose_changelog_it_is(result, expected):
+    assert tr.changelog_heading(result) == expected
 
 
 @pytest.mark.parametrize("lines,expected", [

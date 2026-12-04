@@ -17,6 +17,9 @@ class _Rel:
         self.release_id = release_id
         self.version = release_id.split("-pre.")[0]
         self.is_prerelease = is_prerelease
+        self.html_url = f"https://x/v{release_id}"
+        self.assets = ()
+        self.notes = ""
 
 
 class _FakeSettings:
@@ -173,7 +176,7 @@ def test_on_update_check_result_persists_release_id_not_base_version(monkeypatch
 # --- Tray-Menüpunkt „Nach Updates suchen" ---------------------------------
 
 def _tray_app(monkeypatch, release, installed="1.19.1", settings_data=None,
-              failure="other"):
+              failure="other", changelog=None):
     """Coordinator-Harness mit gestubbtem Update-Check. `release` ist das
     Ergebnis von check_for_update — eine Release, None (kein Fund/kein Netz)
     oder eine Exception-Instanz, die der Stub wirft."""
@@ -190,7 +193,17 @@ def _tray_app(monkeypatch, release, installed="1.19.1", settings_data=None,
         return CheckOutcome(release)
 
     monkeypatch.setattr(coordinator_module, "check_for_update_outcome", fake_check)
+    fetched = []
+
+    def fake_fetch(repo, version):
+        fetched.append(version)
+        if isinstance(changelog, Exception):
+            raise changelog
+        return changelog
+
+    monkeypatch.setattr(coordinator_module, "fetch_changelog_entry", fake_fetch)
     fake = _Harness(tray=_FakeTray(), settings_data=settings_data or {})
+    fake.fetched = fetched
     return fake
 
 
@@ -263,6 +276,61 @@ def test_tray_check_is_possible_again_after_a_failure(monkeypatch):
     fake.coordinator.tray_check()
 
     assert len(fake._bg.jobs) == 1
+
+
+def test_tray_check_remembers_the_release_with_its_changelog(monkeypatch):
+    """#579: auch der Tray-Check füllt den Zwischenstand des Updates-Tabs."""
+    from src.updater import UPDATE_CACHE_KEY, read_update_cache
+
+    fake = _tray_app(monkeypatch, _Rel("1.20.0"), changelog="- Neu",
+                     settings_data={"update_toast_shown_version": ""})
+
+    fake.coordinator.tray_check()
+    fake._bg.flush()
+
+    cache = read_update_cache(fake.settings.get(UPDATE_CACHE_KEY), include_prereleases=False)
+    assert cache is not None and cache.release.release_id == "1.20.0"
+    assert (cache.changelog_version, cache.changelog_text) == ("1.20.0", "- Neu")
+    assert fake.fetched == ["1.20.0"]
+
+
+def test_tray_check_on_the_prerelease_channel_stores_that_channel(monkeypatch):
+    from src.updater import UPDATE_CACHE_KEY, read_update_cache
+
+    fake = _tray_app(monkeypatch, _Rel("1.20.0-pre.1", is_prerelease=True), installed="1.19.1",
+                     settings_data={"update_toast_shown_version": "",
+                                    "prerelease_updates_enabled": True})
+
+    fake.coordinator.tray_check()
+    fake._bg.flush()
+
+    raw = fake.settings.get(UPDATE_CACHE_KEY)
+    assert read_update_cache(raw, include_prereleases=True).release.release_id == "1.20.0-pre.1"
+    assert read_update_cache(raw, include_prereleases=False) is None
+    assert fake.fetched == []
+
+
+def test_tray_check_failure_keeps_the_stored_state(monkeypatch):
+    from src.updater import UPDATE_CACHE_KEY
+
+    fake = _tray_app(monkeypatch, None, failure="offline",
+                     settings_data={UPDATE_CACHE_KEY: {"stehen": "bleiben"}})
+
+    fake.coordinator.tray_check()
+    fake._bg.flush()
+
+    assert fake.settings.get(UPDATE_CACHE_KEY) == {"stehen": "bleiben"}
+    assert fake.fetched == []
+
+
+def test_tray_check_toasts_even_when_the_changelog_download_breaks(monkeypatch):
+    fake = _tray_app(monkeypatch, _Rel("1.20.0"), changelog=RuntimeError("kaputt"),
+                     settings_data={"update_toast_shown_version": ""})
+
+    fake.coordinator.tray_check()
+    fake._bg.flush()
+
+    assert len(fake._tray.messages) == 1 and "1.20.0" in fake._tray.messages[0]
 
 
 # --- Auslöser des stillen Downloads (die Policy selbst: test_auto_update.py) --

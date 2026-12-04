@@ -16,10 +16,18 @@ def _run_inline(fn, on_done):
     on_done(fn())
 
 
+class _DictSettings(dict):
+    """Settings-Stand-in: liest wie ein Dict, schreibt über `set` wie Settings."""
+
+    def set(self, key, value):
+        self[key] = value
+
+
 def _runner(**overrides):
+    settings = overrides.pop("settings", {})
     kw = dict(
         marshal=lambda cb: cb(),          # synchron ausfuehren
-        settings=overrides.pop("settings", {}),
+        settings=_DictSettings(settings) if type(settings) is dict else settings,
         base_path=overrides.pop("base_path", "."),
         reservation_store=overrides.pop("reservation_store", None),
         calendar_active=overrides.pop("calendar_active", lambda: False),
@@ -468,8 +476,15 @@ def test_reconcile_on_start_passes_store_only_when_reservations_enabled(monkeypa
 # --- Log (Xveyn#401): Ergebnis des Update-Checks --------------------------------------------------
 
 
-class _Rel:
-    release_id = "9.9.9"
+def _rel():
+    from src.updater import Release
+    return Release(version="9.9.9", html_url="https://x/v9.9.9", assets=())
+
+
+@pytest.fixture(autouse=True)
+def _no_changelog_download(monkeypatch):
+    """Der Start-Check lädt den Changelog mit (#579) — in Tests nie aus dem Netz."""
+    monkeypatch.setattr(bg, "fetch_changelog_entry", lambda repo, version: None)
 
 
 def _check_with(monkeypatch, release, installed="1.0.0"):
@@ -486,7 +501,7 @@ def _check_with(monkeypatch, release, installed="1.0.0"):
 def test_check_update_logs_newer_release(monkeypatch, caplog):
     import logging
     with caplog.at_level(logging.INFO, logger="src.background_tasks"):
-        _check_with(monkeypatch, _Rel())
+        _check_with(monkeypatch, _rel())
     assert [r.getMessage() for r in caplog.records] == [
         "Update-Check: installiert 1.0.0, neueste 9.9.9 (neuer)"]
 
@@ -494,7 +509,7 @@ def test_check_update_logs_newer_release(monkeypatch, caplog):
 def test_check_update_logs_up_to_date(monkeypatch, caplog):
     import logging
     with caplog.at_level(logging.INFO, logger="src.background_tasks"):
-        _check_with(monkeypatch, _Rel(), installed="9.9.9")
+        _check_with(monkeypatch, _rel(), installed="9.9.9")
     assert [r.getMessage() for r in caplog.records] == [
         "Update-Check: installiert 9.9.9, neueste 9.9.9 (aktuell)"]
 
@@ -587,3 +602,96 @@ def test_check_update_log_does_not_leak_exception_text(monkeypatch, caplog):
         r.check_update(on_result=lambda rel, newer: None)
     assert "URLError" in caplog.text
     assert "hunter2" not in caplog.text
+
+
+def _stable_release():
+    from src.updater import Release
+    return Release(version="1.30.1", html_url="https://x/v1.30.1", assets=(),
+                   release_id="1.30.1")
+
+
+def _check_once(r):
+    """Start-Check synchron: Worker und `on_done` laufen im Aufruf (wie
+    `_check_with`), damit kein Test auf einen Thread warten muss."""
+    got = {}
+    r.run = _run_inline
+    r.check_update(on_result=lambda rel, newer: got.update(rel=rel, newer=newer))
+    return got
+
+
+def test_check_update_remembers_the_release_and_loads_its_changelog_once(monkeypatch):
+    """#579: der Start-Check füllt den Zwischenstand des Updates-Tabs, samt
+    Changelog — geladen nur, solange er zu dieser Version noch fehlt."""
+    from src.updater import UPDATE_CACHE_KEY, read_update_cache
+
+    release = _stable_release()
+    fetched = []
+    monkeypatch.setattr(bg, "should_check", lambda last, freq: True)
+    monkeypatch.setattr(bg, "check_for_update", lambda repo, include: release)
+    monkeypatch.setattr(bg, "installed_release_id", lambda: "1.30.0")
+    monkeypatch.setattr(bg, "fetch_changelog_entry",
+                        lambda repo, version: fetched.append(version) or "- Neu")
+    r = _runner(settings={"last_update_check_at": None, "update_check_frequency": "daily",
+                          "prerelease_updates_enabled": False})
+
+    assert _check_once(r)["newer"] is True
+    _check_once(r)
+
+    cache = read_update_cache(r._settings[UPDATE_CACHE_KEY], include_prereleases=False)
+    assert cache is not None and cache.release == release
+    assert (cache.changelog_version, cache.changelog_text) == ("1.30.1", "- Neu")
+    assert fetched == ["1.30.1"]
+
+
+def test_check_update_keeps_the_stored_state_when_the_check_fails(monkeypatch):
+    from src.updater import UPDATE_CACHE_KEY
+
+    monkeypatch.setattr(bg, "should_check", lambda last, freq: True)
+    monkeypatch.setattr(bg, "check_for_update", lambda repo, include: None)
+    r = _runner(settings={"last_update_check_at": None, "update_check_frequency": "daily",
+                          UPDATE_CACHE_KEY: {"stehen": "bleiben"}})
+
+    assert _check_once(r) == {}                    # gescheitert: kein on_result
+    assert r._settings[UPDATE_CACHE_KEY] == {"stehen": "bleiben"}
+
+
+def test_check_update_on_the_prerelease_channel_stores_that_channel_without_download(monkeypatch):
+    """Pre-Releases bringen ihre Notes mit: kein Changelog-Abruf, und der Stand
+    trägt den Kanal, damit der Tab ihn nur mit gesetztem Häkchen zeigt."""
+    from src.updater import UPDATE_CACHE_KEY, Release, read_update_cache
+
+    pre = Release(version="1.30.1", html_url="https://x/pre", assets=(),
+                  release_id="1.30.1-pre.1", is_prerelease=True, notes="* fix: x")
+    fetched = []
+    monkeypatch.setattr(bg, "should_check", lambda last, freq: True)
+    monkeypatch.setattr(bg, "check_for_update", lambda repo, include: pre)
+    monkeypatch.setattr(bg, "installed_release_id", lambda: "1.30.1")
+    monkeypatch.setattr(bg, "fetch_changelog_entry",
+                        lambda repo, version: fetched.append(version) or "x")
+    r = _runner(settings={"last_update_check_at": None, "update_check_frequency": "daily",
+                          "prerelease_updates_enabled": True})
+
+    _check_once(r)
+
+    assert fetched == []
+    assert read_update_cache(r._settings[UPDATE_CACHE_KEY], include_prereleases=True).release == pre
+    assert read_update_cache(r._settings[UPDATE_CACHE_KEY], include_prereleases=False) is None
+
+
+def test_a_broken_changelog_download_does_not_stop_the_update_notice(monkeypatch):
+    from src.updater import UPDATE_CACHE_KEY, read_update_cache
+
+    def boom(repo, version):
+        raise RuntimeError("kaputt")
+
+    release = _stable_release()
+    monkeypatch.setattr(bg, "should_check", lambda last, freq: True)
+    monkeypatch.setattr(bg, "check_for_update", lambda repo, include: release)
+    monkeypatch.setattr(bg, "installed_release_id", lambda: "1.30.0")
+    monkeypatch.setattr(bg, "fetch_changelog_entry", boom)
+    r = _runner(settings={"last_update_check_at": None, "update_check_frequency": "daily",
+                          "prerelease_updates_enabled": False})
+
+    assert _check_once(r)["newer"] is True
+    cache = read_update_cache(r._settings[UPDATE_CACHE_KEY], include_prereleases=False)
+    assert cache is not None and cache.changelog_text == ""

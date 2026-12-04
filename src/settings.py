@@ -94,6 +94,10 @@ DEFAULTS = {
     "pending_update_path": "",
     "pending_update_sha256": "",
     "pending_update_release_id": "",
+    # Letzter erfolgreicher Update-Check samt Changelog (updater.UPDATE_CACHE_KEY,
+    # #579): der Updates-Tab zeigt ihn beim Öffnen sofort. Gerätelokal wie die
+    # übrigen Update-Schlüssel.
+    "update_cache": {},
     "default_start_mon": "08:00",
     "default_start_tue": "08:00",
     "default_start_wed": "08:00",

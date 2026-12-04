@@ -23,10 +23,12 @@ import sys
 from typing import Any, Callable, Protocol
 
 from src.auto_update import AutoUpdater
+from src.changelog import fetch_changelog_entry
 from src.self_update import apply_linux, apply_windows, discard_download, verify_file
 from src.updater import (
-    FAILURE_OTHER, REPO, CheckOutcome, check_for_update_outcome, is_newer,
-    manual_check_toast_text, today_iso, update_toast_text,
+    FAILURE_OTHER, REPO, UPDATE_CACHE_KEY, CheckOutcome, check_for_update_outcome,
+    fetch_missing_changelog, is_newer, manual_check_toast_text, remember_check,
+    today_iso, update_toast_text,
 )
 from src.version import (
     UPDATES_UNSUPPORTED_HINT, installed_release_id, updates_supported,
@@ -135,16 +137,36 @@ class UpdateCoordinator:
             return
         self._update_check_running = True
         include_prereleases = bool(self._settings.get("prerelease_updates_enabled"))
+        cache = self._settings.get(UPDATE_CACHE_KEY)
+        log = logging.getLogger(__name__)
 
-        def fn() -> CheckOutcome:
+        def fn() -> tuple[CheckOutcome, tuple[str, str] | None]:
             try:
-                return check_for_update_outcome(REPO, include_prereleases)
+                outcome = check_for_update_outcome(REPO, include_prereleases)
             except Exception:
-                logging.getLogger(__name__).exception(
-                    "Manueller Update-Check fehlgeschlagen")
-                return CheckOutcome(None, FAILURE_OTHER)
+                log.exception("Manueller Update-Check fehlgeschlagen")
+                return CheckOutcome(None, FAILURE_OTHER), None
+            if outcome.release is None:
+                return outcome, None
+            # Changelog für den Updates-Tab mitladen (#579); ein Fehler dabei
+            # darf den Toast nicht verhindern.
+            try:
+                changelog = fetch_missing_changelog(
+                    cache, outcome.release, installed_release_id(),
+                    lambda version: fetch_changelog_entry(REPO, version))
+            except Exception:
+                log.warning("Update-Check: Changelog nicht geladen", exc_info=True)
+                changelog = None
+            return outcome, changelog
 
-        self._runner.run(fn, self._on_tray_check_result)
+        def on_done(result: tuple[CheckOutcome, tuple[str, str] | None]) -> None:
+            outcome, changelog = result
+            self._on_tray_check_result(outcome)
+            if outcome.release is not None:
+                remember_check(self._settings, outcome.release,
+                               include_prereleases, changelog)
+
+        self._runner.run(fn, on_done)
 
     def _on_tray_check_result(self, outcome: CheckOutcome) -> None:
         """Ergebnis des manuellen Checks im UI-Thread: immer ein Toast.

@@ -17,7 +17,11 @@ from src.mail import fetch_user_email, refresh_token_if_needed, TokenAuthError, 
 from src.oauth_utils import TokenKeyringUnavailable
 from src import secret_migration
 from src.sync_runtime import run_calendar_reconcile, run_vacation_purge
-from src.updater import REPO, check_for_update, is_newer, should_check
+from src.changelog import fetch_changelog_entry
+from src.updater import (
+    REPO, UPDATE_CACHE_KEY, check_for_update, fetch_missing_changelog, is_newer,
+    remember_check, should_check,
+)
 from src.version import installed_release_id, updates_supported
 
 log = logging.getLogger(__name__)
@@ -207,6 +211,7 @@ class BackgroundTaskRunner:
                          "zuletzt geprüft %s", frequency, last_check)
             return
         include_prereleases = bool(self._settings.get("prerelease_updates_enabled"))
+        cache = self._settings.get(UPDATE_CACHE_KEY)
 
         def fn():
             try:
@@ -218,16 +223,27 @@ class BackgroundTaskRunner:
                 log.info("Update-Check: installiert %s, neueste %s (%s)",
                          installed_release_id(), release.release_id,
                          "neuer" if newer else "aktuell")
-                return (release, newer)
             except Exception:
                 log.exception("Update-Check fehlgeschlagen")
                 return None
+            # Den Changelog gleich mitladen, damit der Updates-Tab beim Öffnen
+            # vollständig ist (#579); einmal je Version. Ein Fehler dabei darf
+            # Toast und Banner nicht verhindern.
+            try:
+                changelog = fetch_missing_changelog(
+                    cache, release, installed_release_id(),
+                    lambda version: fetch_changelog_entry(REPO, version))
+            except Exception:
+                log.warning("Update-Check: Changelog nicht geladen", exc_info=True)
+                changelog = None
+            return (release, newer, changelog)
 
         def on_done(result):
             if result is None:
                 return
-            release, newer = result
+            release, newer, changelog = result
             on_result(release, newer)
+            remember_check(self._settings, release, include_prereleases, changelog)
 
         self.run(fn, on_done)
 
