@@ -116,11 +116,14 @@ test('every check-out and discard failure stays in the dialog, the shift keeps r
   assert.doesNotMatch(out + method('openCheckout') + method('promptCheckin'), /logFailure|debugLog|console\./);
 });
 
-test('startCheckin and openCheckout re-check this.locked after every await before a dialog opens', () => {
-  // Ein Dialog, der nach einem `await` öffnet, läge über einer inzwischen gezeigten Sperre (#490).
+test('ratchet: startCheckin and openCheckout re-check this.locked after every await before a dialog opens', () => {
+  // Ein Dialog, der nach einem `await` öffnet, läge über einer inzwischen gezeigten Sperre (#490). Heute öffnet keiner
+  // nach einem `await`; die Prüfung greift erst, wenn einer dazukommt. Damit sie dann nicht ins Leere läuft, muss jede
+  // Methode mindestens einen Öffner zeigen: findet das Herausschneiden der Methode oder das Muster nichts, ist der Test rot.
   const opener = /\b(checkinDialog|checkoutDialog|confirmDialog)\(|this\.(openDay|showDay)\(/g;
   for (const name of ['startCheckin', 'promptCheckin', 'openCheckout', 'showCheckout']) {
     const body = method(name);
+    assert.ok([...body.matchAll(opener)].length > 0, `${name}: kein Öffner gefunden, die Prüfung liefe ins Leere`);
     for (const match of body.matchAll(opener)) {
       const before = body.slice(0, match.index);
       const lastAwait = before.lastIndexOf('await ');
