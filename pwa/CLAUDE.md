@@ -625,7 +625,8 @@ Check-in ist der Plan samt Signatur genau der ohne das Feature (`reminder-plan-c
   ist dort „schlimmstenfalls zwei Meldungen, nie keine“ (`src/mobile_reminders.py::phone_covers`).
 - **`checkout`** (Id `o<Tag>`) zum geplanten Ende + `checkin_remind_out`, nur für die laufende Schicht, auch wenn Feature
   oder Kategorie inzwischen aus sind; er ersetzt `missed` am Slot der Schicht. Liegt der Zeitpunkt nicht nach dem Check-in
-  (spät eingecheckt, negativer Abstand), kommt er zum geplanten Ende. **Ausnahme:** steht „Erinnerung zum Check-out“ auf
+  (spät eingecheckt, negativer Abstand), gilt das geplante Ende, sofern es noch bevorsteht; sonst kommt keiner (s.
+  „Bekannte Grenzen“, Check-in nach dem geplanten Ende). **Ausnahme:** steht „Erinnerung zum Check-out“ auf
   „aus“, behält der Slot der Schicht sein `missed` (sofern der Desktop Reservierungs-Erinnerungen an hat), sonst bliebe
   eine laufende Schicht ohne jede Meldung.
 - **Unabhängig von den Erinnerungen des Desktops** wird geplant und gesendet, sobald `checkinRemindersActive` gilt (Feature
@@ -666,6 +667,10 @@ Check-in ist der Plan samt Signatur genau der ohne das Feature (`reminder-plan-c
   „An · Desktop sendet noch keine“), auch wenn Check-in-Erinnerungen laufen.
 - **Zurückdatierter Start:** liegt der Start früher als der echte Check-in und ist der Abstand zum Check-out negativ, kann
   die Erinnerung zum Check-out trotzdem ausbleiben (ihr Zeitpunkt liegt nach dem Start, aber schon vorbei).
+- **Check-in nach dem geplanten Ende** (bei positivem Abstand: nach Ende plus Abstand): es kommt keine Erinnerung zum
+  Check-out. Ihr Zeitpunkt fiele auf das geplante Ende, geplant wird aber nur Künftiges, und `missed` hat der Slot der
+  Schicht nicht mehr. Die Woche zeigt die laufende Schicht weiter, ab dem nächsten Tag mit dem Hinweis auf den fehlenden
+  Check-out.
 - **`editLock(…, hasRecord: true)`** hebt für den Tag der Schicht die Fenstersperre (#273) auf. Ein Check-out, der länger
   als das Lesefenster vergessen wird, schreibt in einen Tag, den das Handy nicht mehr sicher kennt. Praktisch nicht
   erreichbar: der Dialog öffnet bei jedem Start.

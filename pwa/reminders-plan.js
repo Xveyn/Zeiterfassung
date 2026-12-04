@@ -84,8 +84,8 @@ function checkoutItem(checkin) {
   const end = parseTime(shift.slot.end);
   if (end === null) return [];
   // Liegt der Zeitpunkt nicht nach dem Check-in (spät eingecheckt, negativer Abstand), kommt die Erinnerung zum
-  // geplanten Ende: der Schicht-Slot hat kein `missed` mehr und soll nie ohne Meldung bleiben. Ein zurückdatierter
-  // Beginn (früher als der echte Check-in) kann mit negativem Abstand trotzdem ohne Meldung bleiben (bekannte Grenze).
+  // geplanten Ende, sofern es noch bevorsteht: der Schicht-Slot hat kein `missed` mehr. Ohne Meldung bleiben ein
+  // Check-in nach dem geplanten Ende und ein zurückdatierter Beginn mit negativem Abstand (bekannte Grenzen).
   const planned = wallTime(shift.date, end);
   const started = parseTime(shift.started);
   let fireAt = new Date(planned.getTime() + remindOut * 60000);
