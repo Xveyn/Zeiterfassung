@@ -5,8 +5,10 @@
 // Elemente. Summen nur über ganze Minuten (`minutes.js`).
 import {
   addDays, dayMinutes, formatDateDe, formatMinutes, isIsoDate, isoWeek, mondayOf, normalizeSlots,
-  parseTime, slotMinutes, snapTime, validateSlots, weekDays,
+  parseTime, slotMinutes, slotText, snapTime, validateSlots, weekDays, WEEKDAYS,
 } from './minutes.js';
+
+export { WEEKDAYS, slotText };
 import { blocksLan } from './browser-policy.js';
 import { categoryRows, timesSummary } from './categories.js';
 import { WEEKDAY_KEYS, resolveSlotDefaults, weekdayKey } from './defaults.js';
@@ -15,11 +17,10 @@ import { describeError } from './messages.js';
 import { checkNote, groupKey, noteSuggestions } from './notes.js';
 import { openReservationSlots, pendingReservationMinutes, reservationBlockVisible, validateReservationSlots } from './reservations.js';
 import { describeState } from './push-policy.js';
+import { runningWeekText, shiftStandsFor } from './checkin.js';
 import { MAX_SICK_BLOCK_DAYS, reservationDatesIn, sickRange, workBlockedDates } from './sick.js';
 import { DEFAULT_SLOT_ORDER, sortedSlots } from './slot-order.js';
 import { LEGACY_AHEAD_DAYS, aheadDays, olderState } from './window-policy.js';
-
-export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 
 /** Titel des Tages-Editors: Wochentag (Kurzform wie in der Wochenliste) und deutsches Datum,
  *  `Mi, 04.11.2026`. Was kein ISO-Datum ist, bleibt, wie es ist. */
@@ -30,12 +31,6 @@ export function dayTitle(iso) {
 const SKEW_WARN_MS = 120000;
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-
-export function slotText(slot) {
-  const pause = Number.isInteger(slot.pause) && slot.pause > 0 ? ` · ${slot.pause} min Pause` : '';
-  const category = typeof slot.kategorie === 'string' && slot.kategorie ? ` · ${slot.kategorie}` : '';
-  return `${slot.start}–${slot.end}${pause}${category}`;
-}
 
 export const NOTE_DISPLAY_OPTIONS = [
   { value: 'line', label: 'Eigene Zeile' },
@@ -156,7 +151,7 @@ function liveSick(sickDays, date) {
 /** @param {{ getDay: (date: string) => any, getReservation?: (date: string) => any, [key: string]: any }} options */
 export function weekModel({ getDay, anchor, today, conflictDates = [], windowDays = 0, aheadDays = LEGACY_AHEAD_DAYS,
   getReservation = () => null, reservationsEnabled = false, slotOrder = DEFAULT_SLOT_ORDER, noteDisplay = 'line',
-  sickDays = {}, sickEnabled = false }) {
+  sickDays = {}, sickEnabled = false, shift = null }) {
   const conflicts = new Set(conflictDates);
   const dates = weekDays(anchor);
   const week = dates.map((date, index) => {
@@ -168,6 +163,9 @@ export function weekModel({ getDay, anchor, today, conflictDates = [], windowDay
     const planned = visible ? getReservation(date) : null;
     const reservation = planned && !planned.deleted && planned.slots.length > 0 ? planned : null;
     const sickRecord = sickEnabled ? liveSick(sickDays, date) : null;
+    // Die Schicht steht für ihren offenen Slot; ohne passenden Slot bleibt nur ihre eigene Zeile.
+    const standing = reservation ? shiftStandsFor(reservation.slots, slots, shift, date) : -1;
+    const running = shift && shift.date === date ? { text: runningWeekText(shift) } : null;
     const sickMinutes = sickRecord && Number.isInteger(sickRecord.minutes) ? sickRecord.minutes : null;
     return {
       date,
@@ -189,7 +187,7 @@ export function weekModel({ getDay, anchor, today, conflictDates = [], windowDay
       conflict: conflicts.has(date),
       // Einladung auf leeren Tagen, an denen Eintragen geht (nicht außerhalb des Fensters, nicht mit Reservierung, nicht
       // an einem Krankheitstag: dort ist die Arbeitszeit gesperrt).
-      addHint: (!day || cleared) && !reservation && !sickRecord
+      addHint: (!day || cleared) && !reservation && !sickRecord && !running
         && !(date > addDays(today, aheadDays) || (windowDays > 0 && date < addDays(today, -windowDays)))
         ? (visible ? 'Eintragen oder planen' : 'Eintragen') : '',
       // Krankheit zählt nicht in `minutes`/`totalMinutes` („Woche gesamt“ ist reine Ist-Zeit, wie „Gesamt“ im Bericht);
@@ -200,10 +198,13 @@ export function weekModel({ getDay, anchor, today, conflictDates = [], windowDay
         dirty: sickRecord.dirty_version > sickRecord.synced_version,
         error: typeof sickRecord.error === 'string' ? sickRecord.error : null,
       },
+      // Die laufende Schicht zählt nicht in `minutes`; sie erscheint auch an einem vergangenen Tag.
+      running,
       // Reservierungen zählen nicht in `minutes`/`totalMinutes`; vergangene Tage zeigen nie eine.
       reservationVisible: visible,
       reservation: reservation && {
-        slots: sortedSlots(openReservationSlots(reservation.slots, slots, date === today), slotOrder).map(slotText), dirty: reservation.dirty, error: reservation.error },
+        slots: sortedSlots(openReservationSlots(reservation.slots, slots, date === today)
+          .filter((slot) => slot !== reservation.slots[standing]), slotOrder).map(slotText), dirty: reservation.dirty, error: reservation.error },
       // An einem Krankheitstag steht nichts mehr aus: die Reservierung bleibt zu sehen, zählt aber nicht.
       pendingMinutes: reservation && !sickRecord ? pendingReservationMinutes(reservation.slots, slots, date === today) : 0,
     };
@@ -244,7 +245,7 @@ export function statusModel({ paired, online, syncing, pending, lastSyncAt, time
 export const STORAGE_HINT_QUIET_MS = 7 * 86400000;
 
 export function hintsModel({ lastError, excluded, skewMs, persistent, updateReady, conflictCount, errorDays, errorEnv = {},
-  dismissedAt = 0, now = Date.now(), persistRefused = false }) {
+  dismissedAt = 0, now = Date.now(), persistRefused = false, missingCheckout = null }) {
   const hints = [];
   const install = iosInstallHint(errorEnv);
   if (install) hints.push({ id: 'ios-install', kind: 'info', text: install, action: null });
@@ -261,6 +262,7 @@ export function hintsModel({ lastError, excluded, skewMs, persistent, updateRead
     hints.push({ id: 'rejected', kind: 'warn', action: null,
       text: `${errorDays} ${errorDays === 1 ? 'Tag wurde' : 'Tage wurden'} vom Desktop abgelehnt — bitte prüfen.` });
   }
+  if (missingCheckout) hints.push({ id: 'checkout', kind: 'warn', text: missingCheckout.text, action: 'checkout' });
   if (excluded) {
     hints.push({ id: 'excluded', kind: 'info', action: null,
       text: 'Dieses Handy war länger offline als die letzte Kompaktierung am Desktop. Am Desktop gelöschte Einträge bleiben gelöscht.' });
@@ -904,8 +906,8 @@ export function reachedAfterSyncError(error) {
  *  (LAN) oder der Relay hat die Anfrage angenommen (auch wenn der Desktop schwieg: die Abmeldung liegt dann in der Box);
  *  `openDays`: danach noch nicht übertragene Tage; `desktopUnpair`: der Desktop kennt die Abmeldung. Der Desktop erfährt
  *  vom Trennen nur, wenn er sie kennt und der Weg dorthin offen war. Fehlt eine Angabe, gilt die vorsichtige Lesart. */
-/** @param {{ reached?: boolean, openDays?: number, desktopUnpair?: boolean }} [state] */
-export function unpairDialogModel({ reached, openDays = 0, desktopUnpair = false } = {}) {
+/** @param {{ reached?: boolean, openDays?: number, desktopUnpair?: boolean, running?: import('./checkin.js').Shift | null }} [state] */
+export function unpairDialogModel({ reached, openDays = 0, desktopUnpair = false, running = null } = {}) {
   const open = Number.isInteger(openDays) && openDays > 0 ? openDays : 0;
   const summary = open > 0
     ? { kind: 'warn', text: open === 1 ? '1 Änderung ist noch nicht am Desktop.' : `${open} Änderungen sind noch nicht am Desktop.` }
@@ -916,6 +918,8 @@ export function unpairDialogModel({ reached, openDays = 0, desktopUnpair = false
     notifiesDesktop,
     warnDesktop: notifiesDesktop ? null
       : 'Der Desktop erfährt nichts vom Trennen. Das Gerät bleibt dort in der Liste, bis du es unter Einstellungen → Mobil entfernst oder widerrufst.',
+    runningText: running
+      ? `Ein laufender Check-in (${running.slot.kategorie ? `${running.slot.kategorie}, ` : ''}seit ${running.started}) wird gelöscht.` : null,
     canRetry: open > 0,
     confirmLabel: open > 0 ? 'Trotzdem löschen' : 'Ja, trennen und löschen',
   };

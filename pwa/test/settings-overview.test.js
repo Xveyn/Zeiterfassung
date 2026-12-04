@@ -92,6 +92,19 @@ test('a null sub-object counts as missing', () => {
   assert.equal(row(o, 'push').status, 'Aus');
 });
 
+test('the check-in row sits between notifications and controls and only with reservations', () => {
+  const ids = (o) => o.groups[0].rows.map((r) => r.id);
+  const meta = { checkin_enabled: false, categories: ['A'] };
+
+  assert.deepEqual(ids(settingsOverview({ checkin: { meta, pushState: 'off' } })), ['push', 'checkin', 'controls', 'security']);
+  assert.deepEqual(ids(settingsOverview({ checkin: null })), ['push', 'controls', 'security']);
+  assert.deepEqual(ids(settingsOverview({})), ['push', 'controls', 'security']);
+  const r = row(settingsOverview({ checkin: { meta, pushState: 'off' } }), 'checkin');
+  assert.deepEqual([r.title, r.symbol, r.status, r.attention], ['Check-in & Check-out', 'checkin', 'Aus', null]);
+  const on = row(settingsOverview({ checkin: { meta: { ...meta, checkin_enabled: true }, pushState: 'off' } }), 'checkin');
+  assert.deepEqual([on.status, on.attention], ['An · alle Kategorien', 'info']);
+});
+
 test('the project links of the about page all point into the one repository', () => {
   assert.match(PROJECT_URL, /^https:\/\/github\.com\/[^/]+\/[^/]+$/);
   assert.equal(ISSUES_URL, `${PROJECT_URL}/issues`);

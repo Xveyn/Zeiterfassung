@@ -192,3 +192,12 @@ export function localIsoDate(date) {
 export function utcStamp(date) {
   return `${date.toISOString().slice(0, 19)}Z`;
 }
+
+/** Kurznamen der Wochentage, Montag zuerst. */
+export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+export function slotText(slot) {
+  const pause = Number.isInteger(slot.pause) && slot.pause > 0 ? ` · ${slot.pause} min Pause` : '';
+  const category = typeof slot.kategorie === 'string' && slot.kategorie ? ` · ${slot.kategorie}` : '';
+  return `${slot.start}–${slot.end}${pause}${category}`;
+}

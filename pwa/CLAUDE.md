@@ -15,7 +15,13 @@ ES-Module flach im Ordner:
   ganze Minuten. `snapTime`/`TIME_STEP_MINUTES`: die Zeitauswahl rastet auf **5 Minuten** wie die Auswahl am
   Desktop (`theme.palette.TIME_VALUES`): `step` 300 am `<input type="time">`, gerundet wird beim Übernehmen
   (`change`), nicht beim Tippen; bereits gespeicherte Zeiten (z. B. 08:03 vom Desktop) bleiben unverändert, bis das
-  Feld geändert wird. Die Pause rastet ebenso (`snapPause`, `step` 5, Desktop: `PAUSE_VALUES`).
+  Feld geändert wird. Die Pause rastet ebenso (`snapPause`, `step` 5, Desktop: `PAUSE_VALUES`). Dazu `WEEKDAYS`
+  (Kurznamen Mo–So) und `slotText` (ein Slot als Text, „08:00–12:00 · 30 min Pause · Projekt“), geteilt von
+  `view-model.js` und `checkin.js`.
+- `checkin.js` — Check-in & Check-out bei Reservierungen (#582), DOM-frei, mit `// @ts-check`, s. „Check-in & Check-out“:
+  Einstellungen und Abstände (`checkinSettings`, `CHECKIN_OFFSETS`), die laufende Schicht (`cleanShift`, `buildShift`,
+  `shiftPause`, `shiftStandsFor`), wann ein Slot eincheckbar ist (`checkinRows`), die Modelle von Rückfrage, Check-out,
+  Seite und Übersicht sowie die Eingabe des Erinnerungsplans (`checkinPlanInput`).
 - `defaults.js` — Vorbelegung der Zeiten aus den Standardzeiten des Desktops
   (#288). `resolveSlotDefaults` ist das Gegenstück zu
   `category_defaults.resolve_slot_defaults`; der **Gleichlauf** hängt an
@@ -75,7 +81,8 @@ ES-Module flach im Ordner:
   `relay-transport.js` — `RelayTransport`, der Weg über die Box (s. „Relay-Abgleich“).
 - `lock.js` — App-Sperre über die Geräte-Entsperrung (#490, Stufe 2), DOM-frei und getestet, s. „App-Sperre“: Frist
   (`shouldLock`, `normalizeLockDelay`), WebAuthn (`lockSupport`, `createLockCredential`, `unlockWithCredential`), der Ablauf ohne
-  Oberfläche (`createLockController`, `enableLock`, `disableLock`), Text und Modell des Abschnitts (`lockErrorText`, `lockModel`).
+  Oberfläche (`createLockController` mit `openDay`/`openAction`, `enableLock`, `disableLock`), Text und Modell des Abschnitts
+  (`lockErrorText`, `lockModel`).
 - `unpair.js` — Ablauf von „Trennen und lokale Daten löschen“ (#499), DOM-frei und getestet, s. „Trennen“:
   `createUnpairRunner` (Reihenfolge der Schritte, Fehlerregeln, ein geteilter Lauf).
 - `vault.js` — Verschlüsselung der lokalen IndexedDB-Inhalte (#490, Stufe 1), DOM-frei und getestet, s. „Lokale
@@ -93,7 +100,7 @@ ES-Module flach im Ordner:
   verworfen. Wechsel beim Loslassen, die Woche folgt dem Finger nicht. Auf iOS noch nicht geprüft.
 - `shift-policy.js` — ein waagerechter Zug auf den Zeitfeldern eines Slots verschiebt Start und Ende gemeinsam (#500),
   s. „Zeiten verschieben“: `mayStartShift`, `stepsForDistance`, `shiftWindow`, `shiftLabel`, dazu die Schrittweite
-  (`SHIFT_STEPS`, `normalizeShiftStep`, `shiftOptions`).
+  (`SHIFT_STEPS`, `normalizeShiftStep`, `shiftOptions`). `shiftTime` verschiebt eine einzelne Zeit (Check-in, Check-out).
 - `browser-policy.js` — Engine hinter dem Browser (`browserKind`: chromium / firefox / ios / safari / unknown;
   jeder Browser auf dem iPhone ist WebKit) und `blocksLan` (sperrt eine https-Seite den Zugriff auf
   `http://<LAN-IP>`?). Nur dazu, die Meldung „Desktop nicht erreichbar“ **nach** einem Fehlschlag um die
@@ -146,8 +153,8 @@ ES-Module flach im Ordner:
   Cache-Name, Vorab-Cache-Liste `PRECACHE`, `shouldHandle` (nur eigene, vorab
   gecachte GET-Anfragen). **API-Antworten und Anfragen an den Desktop gehen nie
   durch den Service Worker.** Seit #331 trägt `sw.js` auch die Handler für `push`
-  (zeigt **immer** eine Benachrichtigung) und `notificationclick` (öffnet die App am
-  Tag), s. „Benachrichtigungen“. `sw.js` selbst ist nicht in `PRECACHE`.
+  (zeigt **immer** eine Benachrichtigung) und `notificationclick` (öffnet die App mit der
+  Aktion der Benachrichtigung), s. „Benachrichtigungen“. `sw.js` selbst ist nicht in `PRECACHE`.
 
 `PRECACHE` und die Dateien unter `pwa/` müssen übereinstimmen: der Test
 `test/shell.test.js` verlangt, dass jede Laufzeitdatei gelistet ist. Nicht
@@ -165,7 +172,7 @@ cd pwa && node --test
 Der CI-Job `pwa` (`.github/workflows/test.yml`) läuft mit Node 22.
 
 **Typprüfung (#513):** `npm run typecheck` (`tsc --noEmit` über JSDoc, CI-Job `typecheck-js`, Required Check). Geprüft
-wird nur, was `// @ts-check` am Dateianfang trägt: heute `store.js`, `sync.js`, `view-model.js`, `slot-order.js`, `sick.js` und `write-guard.js`. Die
+wird nur, was `// @ts-check` am Dateianfang trägt: heute `store.js`, `sync.js`, `view-model.js`, `slot-order.js`, `sick.js`, `write-guard.js` und `checkin.js`. Die
 Liste wächst pro PR; TypeScript ist die einzige devDependency, zur Laufzeit bleibt die PWA ohne Abhängigkeiten.
 
 ## Vertrag gegen Drift
@@ -503,7 +510,9 @@ Jeder Ist-Zeit-Slot kann eine einzeilige Notiz tragen (Feld `notiz`, Regeln in `
 Im Tages-Editor verschiebt ein waagerechter Zug auf den Zeitfeldern eines Slots **Start und Ende gemeinsam**: nach
 rechts später, nach links früher; Dauer, Pause und Kategorie bleiben. Gedacht für den Fall, dass die Ist-Zeit aus der
 Reservierung vorbelegt ist und nur ihre Lage abweicht. Die Regeln stehen DOM-frei in `shift-policy.js`,
-`views.js::slotSection` (`watchShift`) sammelt die Pointer-Events; beide Reiter (Arbeitszeit, Reservierung) haben die Geste.
+`views.js::bindShiftGesture` sammelt die Pointer-Events (im Editor über `slotSection`, in den Dialogen über
+`shiftTimeField`); beide Reiter (Arbeitszeit, Reservierung) haben die Geste. Rückfrage zum Check-in und Check-out-Dialog
+nutzen dieselbe Einstellung, dort verschiebt ein Zug aber nur die berührte Zeit (s. „Check-in & Check-out“).
 
 - **Die Zeit läuft beim Ziehen mit**, alle `STEP_PX` (28 px) ein Schritt; ein kurzer Wisch ist ein Schritt. Bricht der
   Browser die Geste ab (`pointercancel`), bleibt stehen, was bis dahin verschoben war (WebKit wechselt mitunter mitten im
@@ -531,6 +540,141 @@ Reservierung vorbelegt ist und nur ihre Lage abweicht. Die Regeln stehen DOM-fre
   Auf einem iPhone (Safari) kam der Zug am 2026-11-10 auf echten Zeitfeldern einer Testseite an, schon mit `pan-y`
   allein. Die fertige PWA lief danach auf einem iOS-Gerät und einem Android-Gerät (Chrome); die dabei gefundene
   Überlappung der Zeitfelder auf iOS ist #511. **Offen:** Firefox auf Android.
+
+## Check-in & Check-out (#582)
+
+Zu einem Reservierungs-Slot von heute checkt man ein, wenn die Arbeit beginnt, und aus, wenn sie endet; daraus wird ein
+gewöhnlicher Ist-Slot. Alles ist gerätelokal: kein Feld auf dem Draht, `PROTOCOL` und die IndexedDB-`VERSION` bleiben, ein
+Desktop jeder Version sieht nur den fertigen Slot. Regeln DOM-frei in `checkin.js`, Schreiben in `store.js`, Dialoge und
+Seite in `views.js` (`checkinDialog`, `checkoutDialog`, `checkinPage`), Ablauf in `app.js`. Standard: aus.
+
+- **Meta** (ohne Abgleich, bereinigt in `normalizeMeta`): `checkin_enabled` (Hauptschalter, `false`), `checkin_remind_in`
+  und `checkin_remind_out` (Minuten relativ zum geplanten Beginn bzw. Ende aus `CHECKIN_OFFSETS`, negativ = vorher,
+  `null` = aus, Standard 0 = pünktlich, Unbekanntes wird 0), `checkin_off_categories` (die **ausgeschalteten** Kategorien
+  nach Namen: eine neue oder am Desktop umbenannte gilt als an) und `checkin_shift`, die laufende Schicht
+  `{date, slot, started, pause}` oder `null` (`cleanShift` verwirft Unbrauchbares). `slot` ist eine **Kopie** des
+  Reservierungs-Slots (Beginn, Ende, Kategorie, geplante Pause): ändert oder löscht der Desktop die Reservierung, läuft die
+  Schicht mit ihrer Kopie weiter. `pause` bestimmt `shiftPause` beim Check-in: die geplante, wenn sie > 0 ist, sonst die
+  Pause der Kategorie aus den Standardzeiten (`resolveSlotDefaults`, nicht die globale), ohne Standardzeiten 0.
+- **Eincheckbar** (`checkinRows`) ist ein Slot, wenn alles gilt: Hauptschalter und `reservations_enabled` an, der Tag ist
+  heute (Ortszeit), kein lebender Krankheitstag (nur mit `sick_capable`), der Slot ist offen (`openReservationSlots`), hat
+  eine Kategorie, und deren Schalter ist an (`categoryChecksIn`). Slots ohne Kategorie nie: nach dem Auschecken verknüpfte
+  sie nichts mit der Reservierung, der Slot bliebe offen. Kein Zeitfenster. Es läuft immer nur eine Schicht; solange eine
+  läuft, ist jede Zeile `blocked` („erst Check-out“).
+- **Wofür die Schicht steht:** `shiftStandsFor(slots, actual, shift, date)` liefert den offenen Slot mit gleicher Kategorie,
+  gleichem Beginn und Ende, nur am Tag der Schicht, sonst -1. Dieser Slot fehlt in „geplant …“ der Woche, in den
+  eincheckbaren Zeilen und in der Vorbelegung des Editors (`withoutShiftSlot`); ohne passenden Slot steht die Schicht nur
+  als eigene Zeile da.
+- **Check-in.** Der Reiter „Arbeitszeit“ des Editors zeigt über den Zeilen den Abschnitt „Geplant“ (nur ohne Sperre) mit
+  „Check-in“ je Zeile (`checkinParts`). `startCheckin` fragt erst nach, wenn der Editor geändert ist (`isDirty()`,
+  `DISCARD_EDITS`); `promptCheckin` rechnet die Zeilen mit dem Stand von jetzt neu (ist der Slot nicht mehr bereit, öffnet
+  der Tag neu) und zeigt die Rückfrage mit dem Start `snapTime(jetzt)`, änderbar. Bestätigen prüft `editLock` und schreibt
+  über `store.checkin` (`updateMeta`); läuft im frischen Stand schon eine Schicht (anderer Tab), wirft es `CheckinError`
+  `running` und lädt neu, die Woche zeigt die laufende. Danach schließen Rückfrage und Editor.
+- **Während der Schicht** steht in der Woche am Tag „● läuft seit 08:05 · Projekt“, auch an einem vergangenen Tag, und kein
+  „Eintragen“. Sie zählt nicht in die Tagessumme, der Slot bleibt unter „Noch ausstehend“. Der Editor ihres Tages zeigt oben
+  „Läuft seit …“ mit „Check-out“, **auch bei gesperrter Arbeitszeit und wenn Feature, Kategorie oder Reservierungen
+  inzwischen aus sind**: eine laufende Schicht bleibt immer sichtbar und auscheckbar.
+- **Check-out** (`openCheckout`, Rückfrage bei geändertem Editor): Start vom Check-in, Ende jetzt (gerundet) oder an einem
+  vergangenen Tag das geplante Ende, die Pause der Schicht, die Kategorie als Text und eine Notiz nur, wenn der Desktop
+  Notizen kennt und der Tag keine trägt, die das Handy nicht kennt (`checkoutNotes`). „Check-in verwerfen“ (mit Rückfrage)
+  entfernt die Schicht ohne Slot (`store.discardShift`). Die Sperre des Tages (`editLock(…, hasRecord: true)`, also ein
+  Krankheitstag) gilt beim Öffnen und beim Speichern; dann zeigt der Dialog nur den Grund, „Check-in verwerfen“ und
+  „Abbrechen“, das nur schließt (eine installierte Web-App ohne Zurück-Geste hätte sonst nur das Verwerfen). Jeder Fehler
+  bleibt im Dialog, die Schicht läuft weiter. Check-out und Verwerfen gelten nur der Schicht, für die der Dialog geöffnet
+  wurde (`sameShift`: Tag, Start, Pause, Slot); läuft eine andere oder keine (zweiter Tab), lädt der Store neu, wirft
+  `none` und schreibt nichts, der Dialog schließt still.
+- **Auschecken ist ein Schreibvorgang** (`Store.checkout` → `_writeCheckout`, in der Warteschlange der Meta): erst
+  `_settle()` (ein eigenes offenes `saveDay` kommt an), dann Meta und Tag frisch lesen, den Slot anhängen und durch
+  `_dayRecord` schicken, dieselbe Regel wie `saveDay` (Sortierung, `validateSlots` samt Überlappung, Notizen, Signatur,
+  Stempel; scheitert sie: `invalid` mit deren Text). Die Versionsnummer liegt mindestens eins über der im Speicher: nach
+  einem an der Datenbank gescheiterten `saveDay` trägt er schon die nächste, ein Abgleich kann sie gesendet haben, und
+  dessen Antwort hielte den ausgecheckten Tag sonst für bestätigt. Tag und Meta (`checkin_shift: null`) gehen in **einem** `batch`,
+  bedingt auf beide Bezugspunkte; bei `StaleWriteError` von vorn, bis `MAX_WRITE_ATTEMPTS`. Der Speicher folgt erst nach
+  Erfolg. So gibt es nie einen Slot ohne Ende der Schicht und nie eine verlorene Schicht. Vom ersten Lesen bis zum
+  letzten Versuch tut `markDayError` für diesen Tag nichts (`_checkoutDay`, gesetzt in `checkout`): die Ablehnung gilt
+  der Fassung davor, und sein unbedingtes Schreiben überschriebe den ausgecheckten Slot, auch eines, das vor dem
+  Schreiben des Check-outs beginnt und danach ankommt. Danach ist es ein gewöhnlicher Slot, der mit dem nächsten Abgleich geht.
+- **Vergessener Check-out.** Liegt der Tag der Schicht zurück (`forgottenCheckout`), steht in der Woche der nicht
+  schließbare Hinweis „Check-out vom Mo 07.12. fehlt“ mit „Check-out“, und beim Start (Kaltstart, Neuladen) öffnet einmal
+  der Check-out-Dialog, außer eine Klick-Adresse gewinnt (s. „Benachrichtigungen“). Ein Ende nach Mitternacht gibt es nicht.
+- **Wisch-Geste** (#500) in Rückfrage und Check-out-Dialog mit derselben Schrittweite (`shift_step_minutes`), aber je Zug
+  **nur die berührte Zeit** (`shiftTimeField` → `shiftTime`, Hinweis „↔ Ziehen verschiebt diese Zeit“): beide Zeiten sind
+  einzeln gemessen. Jedes Feld hat eigenen Hinweis und Rücksetz-Timer; `.time-shift` (`touch-action: pan-y`) nur bei
+  Schrittweite > 0. Eine Zeit bleibt zwischen 00:00 und 23:59, die andere begrenzt sie nicht (Ende vor Start meldet der
+  Dialog wie der Editor). Die Seite „Bedienung“ sagt es mit `reservations_enabled` in einem Satz dazu.
+- **Einstellungs-Seite** „Check-in & Check-out“ (`checkinPage`, Modell `checkinPageModel`), in der Übersicht zwischen
+  „Benachrichtigungen“ und „Bedienung“, nur mit `reservations_enabled`: Hauptschalter, die zwei Abstände, je Kategorie ein
+  Schalter; sind Erinnerungen gesetzt und Push nicht `on` (`remindersNeedPush`), ein Hinweis mit Knopf „Benachrichtigungen“.
+  Status „Aus“, „An · alle Kategorien“ oder „An · 2 von 4 Kategorien“, `info` bei fehlendem Push. Die Handler geben nach
+  dem Schreiben das frische Modell zurück, die Seite gleicht jeden Schalter daran ab.
+- **Trennen** löscht die Schicht mit der Meta; die Rückfrage nennt sie (`unpairDialogModel`, `runningText`).
+- **Nicht im Debug-Protokoll:** Rückfrage und Check-out (`promptCheckin`, `openCheckout`, `showCheckout`) rufen weder
+  `logFailure` noch das Protokoll; Tag, Uhrzeiten und Kategorie der Schicht kommen dort nie hin
+  (`test/checkin-wiring.test.js` hält das am Quelltext fest).
+
+**Erinnerungen** (`reminders-plan.js`, Eingabe `checkinPlanInput`). Mit ausgeschaltetem Feature und für Kategorien ohne
+Check-in ist der Plan samt Signatur genau der ohne das Feature (`reminder-plan-cases.json` gilt unverändert). Sonst:
+
+- **`checkin`** (Id `r<Tag>-<Index>-c`) zum Beginn + `checkin_remind_in`, heute bis heute + 14 wie die übrigen, für jeden
+  Slot einer eincheckbaren Kategorie, die am Tag noch nicht als Ist-Zeit erfasst ist, außer dem der Schicht. Ein solcher
+  Slot bekommt kein „endet um …“ (`upcoming`), auch wenn die Erinnerung zum Check-in „aus“ ist.
+- **„Zeit nicht erfasst“ (`missed`) bleibt** zum Ende, solange am Slot nicht eingecheckt ist, auch mit beiden Abständen auf
+  „aus“, sofern der Desktop Reservierungs-Erinnerungen fürs Handy an hat (`reminders.reservation.enabled`). Grund: mit
+  „Toast am Desktop unterdrücken“ entfällt die Meldung des Desktops, sobald das Handy die Erinnerungen übernimmt; zugesagt
+  ist dort „schlimmstenfalls zwei Meldungen, nie keine“ (`src/mobile_reminders.py::phone_covers`).
+- **`checkout`** (Id `o<Tag>`) zum geplanten Ende + `checkin_remind_out`, nur für die laufende Schicht, auch wenn Feature
+  oder Kategorie inzwischen aus sind; er ersetzt `missed` am Slot der Schicht. Liegt der Zeitpunkt nicht nach dem Check-in
+  (spät eingecheckt, negativer Abstand), gilt das geplante Ende, sofern es noch bevorsteht; sonst kommt keiner (s.
+  „Bekannte Grenzen“, Check-in nach dem geplanten Ende). **Ausnahme:** steht „Erinnerung zum Check-out“ auf
+  „aus“, behält der Slot der Schicht sein `missed` (sofern der Desktop Reservierungs-Erinnerungen an hat), sonst bliebe
+  eine laufende Schicht ohne jede Meldung.
+- **Unabhängig von den Erinnerungen des Desktops** wird geplant und gesendet, sobald `checkinRemindersActive` gilt (Feature
+  an mit Erinnerung zum Check-in, oder eine laufende Schicht mit Erinnerung zum Check-out): ohne `reminders`-Block (älterer
+  Desktop) wie mit leerem Block (am Desktop aus: `reservation.enabled` und `send.enabled` falsch) entstehen dann nur
+  `checkin` und `checkout`. Nötig sind Push `on` und ein Relay-Geheimnis. Fällt der letzte Grund weg, geht der leere Plan
+  hinaus, damit am Relay nichts stehen bleibt; ohne Block genau einmal (`push_signature` war nicht leer), danach überspringt
+  `syncPushPlan`.
+- **Blob und Texte** (`push-message.js`): `checkin` und `checkout` tragen zusätzlich `s` (Beginn des Slots bzw. der
+  Schicht), die übrigen Arten bleiben byte-gleich. „Check-in: Projekt“ / „Deine Reservierung beginnt um 08:00 Uhr.“,
+  „Check-out: Projekt“ / „Geplantes Ende war 12:00 Uhr.“ („ist“ vor dem Ende, zur Zeit der Anzeige). Der `tag` trägt den
+  Beginn (`checkin-<Tag>-<Beginn>-<Kategorie>`, `checkout-<Tag>-<Beginn>`): bei zwei Schichten an einem Tag ersetzt die
+  zweite Erinnerung zum Check-out eine noch stehende erste nicht. Ohne lesbares `s` zeigt der Service Worker die
+  allgemeine „Erinnerung“, ebenso ein Service Worker älteren Stands.
+- **Klickziele** ohne Kategorie: `?checkin=<Tag>&s=<Beginn>&e=<Ende>` (Reservierungs-Slots eines Tages überlappen nicht,
+  Beginn und Ende reichen) und `?checkout=1`. `App.runClickAction` öffnet über `lockCtl.openAction` und rechnet erst beim
+  Ausführen: ist der Slot bereit (`findCheckinRow`, `state === 'ready'`), die Rückfrage, sonst der Tag.
+
+**Bekannte Grenzen.**
+
+- **Zwei Slots derselben Kategorie am Tag:** nach dem Auschecken des späteren erledigt die bestehende Regel den früheren
+  (#438); der spätere bleibt offen und eincheckbar.
+- **Ohne Netz beim Einchecken** erreicht der neue Plan den Relay erst später: die Erinnerung zum Check-out kann ausbleiben,
+  eine zum Check-in noch kommen (ein Tipp öffnet dann den Tag).
+- **Der Desktop** weiß nichts vom Check-in; sein Toast „Zeit nicht erfasst“ kommt weiter, außer „Toast am Desktop
+  unterdrücken“ ist an.
+- **Zwei gekoppelte Handys** haben je eine eigene Schicht.
+- **Ein noch offener Tab mit älterer PWA** (Übergang beim Deploy) schreibt die Meta als Ganzes (#549 wirkt nur für Tabs,
+  die es schon haben). Ein veralteter Tab rechnet den Plan aus seinem Stand und kann eine Erinnerung zum Check-in
+  zurückbringen.
+- **Ein veralteter zweiter Tab**, der denselben Tag danach speichert, überschreibt den ausgecheckten Slot (#277).
+- **Check-in um 23:55:** das Ende rastet höchstens auf 23:55 (`snapTime` deckelt), ein Slot braucht Ende nach Start;
+  auschecken lässt er sich nur mit früher gelegtem Start, sonst bleibt Verwerfen.
+- **Die Rückfrage rechnet beim Bestätigen nicht neu** (nur beim Öffnen): bleibt sie über Mitternacht offen oder erledigt
+  ein Abgleich den Slot inzwischen, gilt der Check-in trotzdem.
+- **„Krank melden“** geht während der Schicht; danach sperrt der Krankheitstag den Check-out (der Dialog bietet nur
+  Verwerfen und Abbrechen). Auschecken geht erst wieder nach „Krankheit entfernen“.
+- **Seite „Benachrichtigungen“** sagt ohne `reminders`-Block „Der Desktop sendet noch keine Erinnerungen …“ (Übersicht:
+  „An · Desktop sendet noch keine“), auch wenn Check-in-Erinnerungen laufen.
+- **Zurückdatierter Start:** liegt der Start früher als der echte Check-in und ist der Abstand zum Check-out negativ, kann
+  die Erinnerung zum Check-out trotzdem ausbleiben (ihr Zeitpunkt liegt nach dem Start, aber schon vorbei).
+- **Check-in nach dem geplanten Ende** (bei positivem Abstand: nach Ende plus Abstand): es kommt keine Erinnerung zum
+  Check-out. Ihr Zeitpunkt fiele auf das geplante Ende, geplant wird aber nur Künftiges, und `missed` hat der Slot der
+  Schicht nicht mehr. Die Woche zeigt die laufende Schicht weiter, ab dem nächsten Tag mit dem Hinweis auf den fehlenden
+  Check-out.
+- **`editLock(…, hasRecord: true)`** hebt für den Tag der Schicht die Fenstersperre (#273) auf. Ein Check-out, der länger
+  als das Lesefenster vergessen wird, schreibt in einen Tag, den das Handy nicht mehr sicher kennt. Praktisch nicht
+  erreichbar: der Dialog öffnet bei jedem Start.
 
 ## Einstellungen › Kategorien: Anzeige (#461)
 
@@ -750,15 +894,22 @@ ist nie Voraussetzung: ohne ihn läuft alles wie vorher, ein Fehler bleibt ein H
   der Python-Test in `tests/test_mobile_contract.py` prüft, dass jeder Eintrag am Desktop genau zu seinem
   Zeitpunkt fällig wird und eine Minute davor nicht. Gerechnet wird in der Zeitzone des Handys, bei
   jedem Abgleich und jeder Änderung neu. Die **Sende-Zeitpunkte** rechnet der Desktop (Feiertage,
-  Wochenend-Verschiebung) und schickt sie als UTC-Liste.
+  Wochenend-Verschiebung) und schickt sie als UTC-Liste. Dazu kommen die Arten `checkin` und `checkout` aus den
+  Einstellungen von Check-in & Check-out und der laufenden Schicht (`checkinPlanInput`), auch ohne `reminders`-Block;
+  Regeln im Abschnitt „Check-in & Check-out“.
 - **`push-blob.js`** — der Text einer Benachrichtigung reist als AES-256-GCM-Blob durch den Relay,
   mit einem eigenen, nicht extrahierbaren Schlüssel in der eigenen IndexedDB `zeiterfassung-push`
   (Seite **und** Service Worker lesen sie; die Haupt-Datenbank behält ihre `VERSION`). Bewusst nicht
   `k_dev`: der Desktop braucht diesen Schlüssel nie.
-- **`push-message.js`** — Klartext des Blobs (`{k, c, e, d}` bzw. `{k:'send', t}`), Texte und Klick-Ziel.
+- **`push-message.js`** — Klartext des Blobs (`{k, c, e, d}`, bei `checkin`/`checkout` dazu `s`, bzw. `{k:'send', t}`),
+  Texte und Klick-Ziel.
   Der Service Worker zeigt **immer** eine Benachrichtigung (Chrome verlangt das, `userVisibleOnly`):
   ist das Entschlüsseln gescheitert, die allgemeine „Erinnerung“. Gleicher `tag` ersetzt, statt zu
-  verdoppeln. Ein Klick öffnet die App am Tag (`?open=<Tag>`, eine offene bekommt `OPEN_DAY`).
+  verdoppeln. Ein Klick öffnet die App mit seiner Aktion (`clickTarget`, gelesen von `clickAction`): `?open=<Tag>` den Tag,
+  `?checkin=<Tag>&s=<Beginn>&e=<Ende>` (ohne Kategorie) die Rückfrage zum Check-in, `?checkout=1` den Check-out-Dialog.
+  Eine offene App bekommt dieselbe Aktion als Nachricht des Service Workers (`OPEN_DAY`, `OPEN_CHECKIN`, `OPEN_CHECKOUT`).
+  Beim Start entfernt `openFromLink` die Parameter immer aus der Adresse; eine Klick-Adresse gewinnt, sonst öffnet einmal
+  der Check-out einer vergessenen Schicht. Check-in und Check-out öffnen über `lockCtl.openAction` (s. „App-Sperre“).
   **Bewusst kein `icon`** an `showNotification` (#355/#356): Chrome unter Android zeigt in der
   Kopfzeile ohnehin das App-Icon der installierten Web-App, das große `icon-192` erschien rechts
   ein zweites Mal. Seitdem erscheint dort ein grauer Kreis mit „X“ (vermutlich Chromes
@@ -770,8 +921,9 @@ ist nie Voraussetzung: ohne ihn läuft alles wie vorher, ein Fehler bleibt ein H
   Geheimnis dieses Handys (`relay_secret` in der Meta) ist Identität und Bearer und steht in keinem
   Fehlertext.
 - **`push-policy.js`** — Zustand (`unsupported`/`denied`/`off`/`needs_resubscribe`/`on`) und die
-  Entscheidung, wann gesendet wird: nur bei `on` und vorhandenem `reminders`-Block, bei neuer
-  Signatur oder nach 12 h.
+  Entscheidung, wann gesendet wird (`shouldSchedule`): nur bei `on`, bei neuer Signatur oder nach 12 h. Ob es überhaupt
+  etwas zu planen gibt (`reminders`-Block, Check-in-Erinnerungen oder ein zuletzt gesendeter Plan), prüft `push-sync.js`
+  vorher und gibt `remindersPresent` als wahr weiter.
 - **`push-sync.js`** — ein Durchgang (`syncPushPlan`): Plan aus dem **lokalen Speicher** rechnen und, wenn er sich
   geändert hat, verschlüsselt senden; liefert `skipped`/`unchanged`/`sent`, wirft bei einem Relay-Fehler (die Signatur
   bleibt dann alt, der nächste Durchgang sendet den aktuellen Stand).
@@ -795,9 +947,12 @@ fällig wird. Deshalb:
 
 **Testbenachrichtigung (#340).** Im Abschnitt „Benachrichtigungen“ (nur im Zustand `on` mit Relay-Geheimnis) sendet „Testbenachrichtigung senden“ über `RelayClient.sendTest` (`POST /v1/test`) sofort einen Push, ohne den Zeitplan anzufassen. Der Relay schickt die feste, unverschlüsselte Nutzlast `TEST_PAYLOAD` (`push-message.js`, ein Test hält sie gleich der des Relays, s. `relay/CLAUDE.md`); der Service Worker erkennt sie **vor** dem Entschlüsseln und zeigt `describeTest()`, eine ältere Web-App zeigt die allgemeine Benachrichtigung. Das Ergebnis steht als Text im Abschnitt (`testResultText`, gleiche Texte wie am Desktop, `tab_rules.test_push_text`). Die `RelayError`-Arten der Testroute: `gone`, `too_soon`, `rate_limited`, `unknown_route` (alter Relay), `push_failed`; die beiden `429` trennt der Fehlercode im Body. Bei `push_failed` trägt `RelayError.cause` die Ursache aus dem Body (Status des Push-Dienstes, `network`, `build`), `testResultText(kind, cause)` hängt sie an („… nicht angenommen (Antwort 403).“; #473).
 
-**Feature-Erkennung.** Ohne `reminders` in der Antwort (älterer Desktop, oder am Desktop aus) plant die
-PWA nichts und schickt dem Desktop auch kein Relay-Geheimnis: die Anfrage trägt `push:
-{relay_secret}` nur, wenn die letzte Antwort einen `reminders`-Block hatte. Gegenstück am Desktop:
+**Feature-Erkennung.** Ohne `reminders` in der Antwort (älterer Desktop) plant die PWA keine Reservierungs- und
+Sende-Erinnerungen und schickt dem Desktop kein Relay-Geheimnis: die Anfrage trägt `push: {relay_secret}` nur, wenn die
+letzte Antwort einen `reminders`-Block hatte. Hat der Desktop die Erinnerungen fürs Handy aus, kommt der Block leer
+(`reservation.enabled` und `send.enabled` falsch): das Geheimnis geht hinaus, geplant wird daraus nichts. Die Erinnerungen
+von Check-in & Check-out hängen an keinem von beiden: sie plant und sendet das Handy auch ohne Block oder mit leerem
+(s. „Check-in & Check-out“). Gegenstück am Desktop:
 `src/mobile_reminders.py` (Block bauen, Geheimnis lesen), `src/mobile_relay_store.py` (Ablage),
 `src/CLAUDE.md`. Der Desktop sendet den Block **immer**, auch ausgeschaltet (leer): fehlte er dann, bliebe
 der alte Plan am Relay stehen. Vertrag: `test/fixtures/reminders-contract.json` (Python:
@@ -879,8 +1034,9 @@ in `docs/datenschutz.md`, Abschnitt 11 (die Zusage zu den Geheimnissen in Abschn
 ## App-Sperre (#490)
 
 Eine **Komfort-Sperre** für die Oberfläche, kein Schutz der gespeicherten Daten (die Verschlüsselung ist `vault.js`, getrennt und
-noch aus). `lock.js` hält die Regeln **und den Ablauf** (`createLockController`: Start, Verlassen/Zurückkehren, Entsperren, vorgemerkter Tag),
-`views.js::lockSection`/`lockDialog` und `app.js` nur die Oberfläche. Sie verlässt sich auf WebAuthn mit
+noch aus). `lock.js` hält die Regeln **und den Ablauf** (`createLockController`: Start, Verlassen/Zurückkehren, Entsperren,
+vorgemerkter Tag oder vorgemerkte Aktion), `views.js::lockSection`/`lockDialog` und `app.js` nur die Oberfläche. Sie verlässt sich
+auf WebAuthn mit
 einem Plattform-Authenticator und `userVerification: required`; Verifizierung kann auch die Geräte-PIN sein, die Texte sagen darum
 „Geräte-Entsperrung“ statt „Biometrie“ (nur der Fehltext `no_authenticator` nennt „Bildschirmsperre oder Biometrie“ als
 das, was fehlt).
@@ -903,7 +1059,9 @@ das, was fehlt).
   `pagehide`/`pageshow` für den Back-Forward-Cache), wenn die Frist abgelaufen ist (`shouldLock`; eine zurückgestellte Uhr sperrt). Gesperrt
   löst das Zurückkehren keinen Abgleich aus; das Entsperren holt ihn nach. Ein erfolgreiches Entsperren löscht die Verlassen-Zeit: zeigt der
   Browser während der Abfrage `hidden` und danach `visible`, sperrte „Sofort“ sonst gleich wieder.
-- **Nichts öffnet sich über der Sperre.** Ein später geöffneter modaler Dialog läge über ihr. Deshalb merkt `openDay` den Tag vor, und
+- **Nichts öffnet sich über der Sperre.** Ein später geöffneter modaler Dialog läge über ihr. Deshalb merkt `openDay` den Tag vor und
+  `openAction` eine Aktion (Check-in, Check-out); der Controller hält genau einen Merker, einen Tag oder eine Aktion, die letzte
+  Anforderung ersetzt die andere, und die Aktion läuft nach `onUnlock`, mit `locked` falsch.
   `openSettings` bricht nach seinem `await` ab, wenn inzwischen gesperrt ist; ebenso liefert `settingsPageModel` gesperrt `null`, und `open` in `views.js` öffnet dann keine Seite (Fenster: Klick auf „Einstellungen“ und im selben Zug Verlassen
   und Zurückkehren). Wer künftig nach einem `await` einen Dialog öffnet, prüft `this.locked` ebenso.
 - **Hängt die Abfrage,** beendet `unlockWithCredential` sie nach 65 s als „abgebrochen“ (ein Browser, der `timeout` ignoriert, ließe sonst
@@ -913,7 +1071,8 @@ das, was fehlt).
   Zurück-Geste schlösse die Sperre (`layout.test.js` hält das fest). Escape (`cancel`) schließt sie nicht; ein zweites Escape, das Chrome
   trotz `preventDefault` durchlässt, öffnet sie über den `close`-Handler sofort wieder. Ein bereits offener Dialog bleibt darunter mit
   allen Eingaben erhalten und ist nach dem Entsperren wieder bedienbar (in Chromium mit Mausklicks geprüft). Ein Klick auf eine
-  Benachrichtigung während der Sperre öffnet den Tag erst danach (`pendingDay`), sonst läge der Editor über der Sperre.
+  Benachrichtigung während der Sperre öffnet den Tag oder den Dialog erst danach (`pendingDay`/`pendingAction`), sonst läge er
+  über der Sperre.
 - **Geprüft wird** (`unlockWithCredential`): Challenge, Typ `webauthn.get`, Credential-ID, der rpId-Hash der Authenticator-Daten und die
   Flags „Anwesenheit“ **und** „Verifizierung“. **Nicht** die Signatur: ohne Server gäbe es niemanden, dem sie etwas belegte, und Skript in
   der Seite umgeht die Sperre ohnehin.

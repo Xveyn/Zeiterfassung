@@ -3,7 +3,8 @@
 // wenn er sich geändert hat, verschlüsselt senden. Der Plan hängt nur am Speicher des Handys: eine eben eingetragene
 // Zeit nimmt ihre Erinnerung heraus, auch wenn der Desktop sie nie gesehen hat (#507).
 import { localIsoDate, utcStamp } from './minutes.js';
-import { planReminders, signature } from './reminders-plan.js';
+import { checkinPlanInput } from './checkin.js';
+import { checkinRemindersActive, planReminders, signature } from './reminders-plan.js';
 import { messageFor } from './push-message.js';
 import { seal } from './push-blob.js';
 import { shouldSchedule } from './push-policy.js';
@@ -18,7 +19,11 @@ import { syncSchedule } from './relay-client.js';
  *  Durchgang nach. */
 export async function syncPushPlan({ store, state, client, keys, getSubscription, now = () => new Date(), aborted = () => false }) {
   const meta = store.getMeta();
-  if (state !== 'on' || !meta.reminders || !meta.relay_secret) return 'skipped';
+  if (state !== 'on' || !meta.relay_secret) return 'skipped';
+  const checkin = checkinPlanInput(meta);
+  // Ohne Erinnerungen am Desktop und ohne Check-in-Erinnerungen ist nichts zu planen; war zuletzt etwas gesendet,
+  // geht einmal der leere Plan hinaus, damit am Relay nichts stehen bleibt.
+  if (!meta.reminders && !checkinRemindersActive(checkin) && !(meta.push_signature)) return 'skipped';
   const moment = now();
   const today = localIsoDate(moment);
   const since = (dates) => dates.filter((date) => date >= today);
@@ -26,7 +31,7 @@ export async function syncPushPlan({ store, state, client, keys, getSubscription
     reservations: meta.reservations_enabled
       ? Object.fromEntries(since(store.reservationDates()).map((date) => [date, store.getReservation(date)])) : {},
     entries: Object.fromEntries(since(store.days()).map((date) => [date, store.getDay(date)])),
-    reminders: meta.reminders, now: moment,
+    reminders: meta.reminders, checkin, now: moment,
   });
   const plan = signature(items);
   const sentAt = moment.getTime();

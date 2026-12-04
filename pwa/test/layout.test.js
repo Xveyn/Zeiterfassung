@@ -338,7 +338,7 @@ test('a dialog footer with a delete button keeps Cancel and Save together: delet
   assert.match(rule('.buttons .button-group'), /display:\s*flex/);
   // Der Tages-Editor und „Kategorie bearbeiten“ bauen ihre Fußzeile über denselben Helfer.
   assert.match(views, /function footerButtons\(destructive, cancel, primary\)/);
-  assert.equal((views.match(/footerButtons\(/g) || []).length, 3);               // Definition + zwei Aufrufer
+  assert.equal((views.match(/footerButtons\(/g) || []).length, 5);               // Definition + Editor, Kategorie, Check-out (2)
   assert.match(views, /footerButtons\(\s*clearButton,/);
   assert.match(views, /footerButtons\(\s*remove,/);
   assert.match(views, /button\('Tag leeren', \(\) => handlers\.clear\(active, dialog\), 'link destructive'\)/);
@@ -403,6 +403,50 @@ test('the time row of a slot leaves horizontal drags to the shift gesture, but o
   // Ohne `pan-y` bricht der Browser einen waagerechten Zug nach wenigen Bewegungen ab (`pointercancel`, #500).
   assert.match(rule('.slot .row.shiftable, .slot .row.shiftable input'), /touch-action:\s*pan-y/);
   assert.doesNotMatch(rule('form .row'), /touch-action/);
+});
+
+test('slotSection binds the gesture through bindShiftGesture with SHIFT_HINT and shiftWindow', () => {
+  // Der Editor verschiebt Start und Ende gemeinsam; Zug, Fenster-Listener und Klick-Sperre teilt er mit den Dialogen.
+  const section = fn('slotSection');
+  assert.match(section, /bindShiftGesture\(\{/);
+  assert.match(section, /idleText: SHIFT_HINT\b/);
+  assert.match(section, /stepMinutes: shiftStep\b/);
+  assert.match(section, /shiftWindow\(row\.start, row\.end, 0, shiftStep\)/);
+  assert.match(section, /shiftWindow\(origin\.start, origin\.end, steps, shiftStep\)/);
+  // Ohne neuen Schritt wird nichts geschrieben und kein `onChange` gemeldet: nur ein neuer Schritt ist eine Eingabe.
+  assert.match(section, /if \(next\.start === row\.start && next\.end === row\.end\) return next\.steps;/);
+  // Die Pointer-Events des Zugs sammelt nur die Bindung (das `pointerdown` am Dokument gehört der Notizliste).
+  assert.doesNotMatch(section, /line\.addEventListener|window\.(?:add|remove)EventListener|pointermove|pointerup|pointercancel/);
+  assert.doesNotMatch(section, /mayStartShift|stepsForDistance|SHIFT_CLICK_GUARD_MS|SHIFT_LABEL_MS/);
+  // Zeile und Hinweis bleiben, wie sie waren: Klasse und Hinweis nur bei eingeschalteter Geste.
+  assert.match(section, /h\('div', \{ class: shiftStep > 0 \? 'row shiftable' : 'row' \}, startField, endField\)/);
+  assert.match(section, /shiftStep > 0 && h\('div', \{ class: 'shift-hint', 'aria-hidden': 'true' \}, SHIFT_HINT\)/);
+});
+
+test('the click guard and the window pointerup/pointercancel live in bindShiftGesture', () => {
+  const bind = fn('bindShiftGesture');
+  assert.match(bind, /mayStartShift\(\{ pointerType: event\.pointerType, width: window\.innerWidth, startX: event\.clientX \}\)/);
+  assert.match(bind, /const origin = begin\(\);\s*if \(origin === null\) return;/);
+  // Am Fenster: verlässt der Finger den Bildschirm, kommt das Ende nicht mehr am Feld an.
+  assert.match(bind, /window\.addEventListener\('pointerup', finish\);\s*window\.addEventListener\('pointercancel', finish\);/);
+  assert.match(bind, /window\.removeEventListener\('pointerup', finish\);\s*window\.removeEventListener\('pointercancel', finish\);/);
+  assert.match(bind, /if \(drag\.moved\) guardUntil = event\.timeStamp \+ SHIFT_CLICK_GUARD_MS;/);
+  assert.match(bind, /line\.addEventListener\('click', \(event\) => \{\s*if \(event\.timeStamp < guardUntil\) \{ event\.stopPropagation\(\); event\.preventDefault\(\); \}\s*\}, true\);/);
+  // Der Hinweis zeigt beim Ziehen die Verschiebung und kehrt danach zum Ruhetext des Aufrufers zurück.
+  assert.match(bind, /if \(steps === null \|\| steps === drag\.steps\) return;/);
+  assert.match(bind, /hint\.textContent = shiftLabel\(steps \* stepMinutes\);/);
+  assert.match(bind, /hint\.textContent = idleText; hint\.classList\.remove\('live'\); \}, SHIFT_LABEL_MS\)/);
+  // Die Bindung kennt weder Zeile noch Regel: die liefern `begin` und `apply`.
+  assert.doesNotMatch(bind, /shiftWindow|shiftTime|SHIFT_HINT|refs|onChange|update\(\)/);
+  // Nur sie hängt den Zug ans Fenster und setzt die Klick-Sperre.
+  assert.equal(views.match(/window\.addEventListener\('pointer(?:up|cancel)'/g).length, 2);
+  assert.equal(views.match(/SHIFT_CLICK_GUARD_MS/g).length, 2);           // Definition und Bindung
+});
+
+test('a single time field with the gesture allows vertical scrolling only', () => {
+  // Wie die Zeile im Editor: ohne `pan-y` auf Feld und Eingabe bricht Chromium den waagerechten Zug ab (#500).
+  assert.match(rule('.time-shift, .time-shift input'), /touch-action:\s*pan-y/);
+  assert.match(views, /\bSHIFT_HINT_SINGLE = '↔ Ziehen verschiebt diese Zeit';/);
 });
 
 test('a slot box never grows wider than the dialog: a fieldset is at least as wide as its content by default', () => {
@@ -596,4 +640,131 @@ test('the week shows sick hours as an own line under the worked time, only when 
 test('after a page closes, focus goes to the page still above the overview, else to the overview', () => {
   const settings = settingsSource();
   assert.match(settings, /focusByKey\(pages\.length === 0 \? body : pages\.at\(-1\), focusLater\)/);
+});
+
+test('dayRow draws day.running and ACTION_LABELS knows checkout', () => {
+  const row = fn('dayRow');
+  assert.match(row, /day\.running && h\('div', \{ class: 'running-line' \}, day\.running\.text\)/);
+  assert.match(row, /day\.running \? `, \$\{day\.running\.text\}`/, 'das aria-label nennt den Lauf');
+  assert.match(views, /ACTION_LABELS = \{[^}]*checkout: 'Check-out'/);
+});
+
+test('the running hint stays visible under a lock, the planned section does not', () => {
+  const parts = fn('checkinParts');
+  assert.match(parts, /const planned = !lock && /);
+  assert.doesNotMatch(parts.slice(parts.indexOf('const running'), parts.indexOf('const planned')), /lock/);
+  assert.match(parts, /erst Check-out/);
+  const dialog = fn('editorDialog');
+  assert.match(dialog, /runningHint\.hidden = kind !== 'work'/);
+  assert.match(dialog, /plannedSection\.hidden = kind !== 'work'/);
+});
+
+test('editorDialog has no cancel guard; it only exposes isDirty', () => {
+  const dialog = fn('editorDialog');
+  assert.match(dialog, /dialog\.isDirty = \(\) => edited\.work \|\| edited\.reservation/);
+  assert.match(dialog, /button\('Abbrechen', \(\) => dialog\.close\(\)\)/);
+  assert.doesNotMatch(dialog, /addEventListener\('cancel'|oncancel/);
+});
+
+test('new flex rows honour [hidden]', () => {
+  assert.match(css, /\.checkin-row\[hidden\][^{]*\{\s*display:\s*none/);
+  assert.match(css, /\.checkin-planned\[hidden\][^{]*\{\s*display:\s*none/);
+  assert.match(css, /\.running-hint\[hidden\][^{]*\{\s*display:\s*none/);
+});
+
+test('the editor keeps its shift gesture bound', () => {
+  assert.ok(views.includes('if (shiftHint) watchShift(row, index, timeRow, shiftHint);'));
+});
+
+// --- Check-in-Rückfrage und Check-out-Dialog ---------------------------------------------------------------
+
+test('checkinDialog and checkoutDialog open through openDialog and add no showModal of their own', () => {
+  for (const name of ['checkinDialog', 'checkoutDialog']) {
+    const source = fn(name);
+    assert.match(source, /openDialog\(dialog\);/, `${name} öffnet nicht über openDialog`);
+    assert.doesNotMatch(source, /showModal/);
+  }
+  assert.match(views, /export function checkinDialog\(model, \{/);
+  assert.match(views, /export function checkoutDialog\(model, \{/);
+  assert.equal((views.match(/\.showModal\(\)/g) || []).length, 3);
+});
+
+test('the dialogs use their own element ids, none of them the id of another dialog', () => {
+  const source = fn('checkinDialog') + fn('checkoutDialog');
+  assert.match(source, /'checkin-title'/);
+  assert.match(source, /'checkout-title'/);
+  assert.doesNotMatch(source, /'confirm-title'|'category-title'|'sick-title'/);
+});
+
+test('the check-out dialog binds one gesture per time field with the single hint, each with its own hint element', () => {
+  const field = fn('shiftTimeField');
+  assert.match(field, /bindShiftGesture\(\{/);
+  assert.match(field, /idleText: SHIFT_HINT_SINGLE/);
+  assert.match(field, /shiftTime\(/);
+  assert.match(field, /class: stepMinutes > 0 \? 'time-shift' : ''/);                  // die Geste nur mit Schrittweite
+  assert.match(field, /h\('div', \{ class: 'shift-hint', 'aria-hidden': 'true' \}/);   // je Feld ein eigener Hinweis: kein gemeinsamer Timer
+  assert.match(field, /if \(next\.time === input\.value\) return next\.steps;/);       // apply läuft bei jeder Bewegung
+  assert.equal((fn('checkoutDialog').match(/shiftTimeField\(\{/g) || []).length, 2);   // Start und Ende
+  assert.match(fn('checkinDialog'), /shiftTimeField\(\{/);
+});
+
+test('the check-out dialog checks its fields like the editor and asks before discarding', () => {
+  const out = fn('checkoutDialog');
+  assert.match(out, /rowProblems\(/);
+  assert.match(out, /footerButtons\(\s*discard,\s*button\('Abbrechen'/);
+  assert.match(out, /'Check-in verwerfen'/);
+  assert.match(out, /confirmDialog\(\{ title: 'Check-in verwerfen\?'/);
+  assert.match(out, /'Speichern'/);
+});
+
+test('a locked check-out offers the reason, discarding and a plain way out, nothing to save', () => {
+  const out = fn('checkoutDialog');
+  const locked = /if \(model\.lock\) \{([\s\S]*?)\n {2}\}\n/.exec(out)?.[1] ?? assert.fail('Sperrzweig fehlt');
+  assert.match(locked, /model\.lock\.text/);
+  assert.match(locked, /message/);                                     // ein gescheitertes Verwerfen steht auch hier
+  // „Abbrechen“ schließt nur: ohne ihn bliebe in einer installierten Web-App ohne Zurück-Geste nur das Verwerfen.
+  // Dieselbe Fußzeile wie ohne Sperre, das Verwerfen links, „Abbrechen“ rechts.
+  assert.match(locked, /footerButtons\(\s*discard,\s*button\('Abbrechen', \(\) => \{ dialog\.close\(\); cancel\(\); \}\)\)/);
+  assert.doesNotMatch(locked, /Speichern|shiftTimeField|type: 'submit'/);
+});
+
+test('discarding waits for the result: a failure stays in the open dialog, the shift keeps running', () => {
+  const out = fn('checkoutDialog');
+  assert.match(out, /async \(\) => \{\s*const failure = await discardShift\(\);\s*if \(failure\) message\.textContent = failure; else dialog\.close\(\);\s*\}/);
+  assert.ok(out.indexOf("id: 'checkout-message'") < out.indexOf('if (model.lock)'), 'die Meldung entsteht vor dem Sperrzweig');
+});
+
+test('the hint line of the dialogs is muted text and its live value normal text', () => {
+  assert.match(rule('.slot .shift-hint, .time-shift .shift-hint'), /color: var\(--muted\)/);
+  assert.match(rule('.slot .shift-hint.live, .time-shift .shift-hint.live'), /color: var\(--text\)/);
+});
+
+test('the check-in page opens through openDialog like every settings page', () => {
+  assert.match(views, /const PAGES = \{[^}]*checkin: checkinPage/);
+  const page = fn('checkinPage');
+  assert.match(page, /settingsPage\(\{ id: 'checkin', title: PAGE_TITLES\.checkin/);
+  assert.doesNotMatch(page, /showModal/);
+  assert.match(page, /role: 'switch'/);
+  assert.match(page, /ctx\.open\('push'/);
+  // Ohne Hauptschalter sind Erinnerungen und Kategorien ausgegraut.
+  assert.match(page, /control\.disabled = !model\.enabled/);
+});
+
+test('the check-in page follows the saved state and never leaves a control disabled', () => {
+  const page = fn('checkinPage');
+  // Der Hinweis ist immer gebaut und folgt dem Modell über `hidden`.
+  assert.doesNotMatch(page, /model\.needsPush &&/);
+  assert.match(page, /push\.hidden = !model\.needsPush/);
+  // Jede Änderung: sperren, speichern, im `finally` aus dem (neuen oder vorigen) Modell zeichnen und entsperren.
+  assert.match(page, /control\.disabled = true;\s*try \{\s*model = await save\(\);[\s\S]*?\} catch \(error\) \{[\s\S]*?\} finally \{\s*sync\(\);/);
+  assert.match(page, /main\.disabled = false;/);
+  for (const handler of ['setCheckinEnabled', 'setCheckinOffset', 'setCheckinCategory']) assert.match(page, new RegExp(`handlers\\.${handler}\\(`));
+});
+
+test('the drag sentence of the controls page mentions check-in only with the flag', () => {
+  assert.match(fn('shiftSection'), /checkin \? ' Beim Check-in und Check-out verschiebt der Zug nur die berührte Zeit\.' : ''/);
+});
+
+test('the unpair dialog shows the running shift text', () => {
+  assert.match(fn('unpairDialog'), /model\.runningText/);
 });

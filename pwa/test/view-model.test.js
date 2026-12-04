@@ -1685,3 +1685,75 @@ test('a sick day locks the reservation too, with the same way out; other days st
   assert.equal(reservationLock({ date: '2026-10-05', meta: sickMeta({ '2026-10-05': sickRecord(450) }, { sick_capable: false }) }), null);
   assert.equal(reservationLock({ date: '2026-10-05', meta: sickMeta({ '2026-10-05': { ...sickRecord(450), deleted: true } }) }), null);
 });
+
+// --- Check-in: laufende Schicht in Woche, Hinweis, Trennen ----------------------------------------------
+
+const SHIFT = { date: '2026-10-08', slot: { start: '09:00', end: '12:00', kategorie: 'Projekt', pause: 0 }, started: '09:05', pause: 0 };
+const shiftWeek = (reservationMap, shift, extra = {}) => weekModel({
+  getDay: days(extra.days ?? {}), anchor: '2026-10-08', today: '2026-10-08',
+  getReservation: reservations(reservationMap), reservationsEnabled: true, shift });
+
+test('the week shows the running shift instead of its open slot', () => {
+  const week = shiftWeek({ '2026-10-08': reserved([RES_SLOT, { start: '13:00', end: '15:00', kategorie: 'Projekt' }]) }, SHIFT);
+  const day = week.days[3];
+
+  assert.deepEqual(day.running, { text: '● läuft seit 09:05 · Projekt' });
+  assert.deepEqual(day.reservation.slots, ['13:00–15:00 · Projekt']);
+  assert.equal(week.days.filter((d) => d.running).length, 1);
+});
+
+test('a shift without matching slot shows as its own line', () => {
+  const week = shiftWeek({}, SHIFT);
+
+  assert.deepEqual(week.days[3].running, { text: '● läuft seit 09:05 · Projekt' });
+  assert.equal(week.days[3].reservation, null);
+  assert.equal(week.days[3].addHint, '');
+});
+
+test('a shift on a past day shows its line even where reservations are hidden', () => {
+  const past = { ...SHIFT, date: '2026-10-07' };
+  const week = shiftWeek({ '2026-10-07': reserved([RES_SLOT]) }, past);
+
+  assert.equal(week.days[2].reservationVisible, false);
+  assert.deepEqual(week.days[2].running, { text: '● läuft seit 09:05 · Projekt' });
+  assert.equal(week.days[2].addHint, '');
+  assert.equal(week.days[3].running, null);
+});
+
+test('the shift is not counted in the week total and keeps its slot pending', () => {
+  const map = { '2026-10-08': reserved([RES_SLOT]) };
+  const without = shiftWeek(map, null);
+  const running = shiftWeek(map, SHIFT);
+
+  assert.equal(running.totalMinutes, without.totalMinutes);
+  assert.equal(running.pendingMinutes, without.pendingMinutes);
+  assert.ok(running.pendingMinutes > 0);
+});
+
+test('without a shift the week model is unchanged', () => {
+  const map = { '2026-10-08': reserved([RES_SLOT]) };
+  const base = weekModel({ getDay: days({}), anchor: '2026-10-08', today: '2026-10-08',
+    getReservation: reservations(map), reservationsEnabled: true });
+  const nulled = shiftWeek(map, null);
+
+  assert.deepEqual(nulled.days.map(({ running, ...rest }) => rest), base.days.map(({ running, ...rest }) => rest));
+  assert.ok(nulled.days.every((d) => d.running === null));
+});
+
+test('the missing checkout hint appears only for a past shift and is not dismissible', () => {
+  const find = (over) => hintsModel({ ...none, ...over }).find((hint) => hint.id === 'checkout');
+
+  assert.equal(find({}), undefined);
+  assert.equal(find({ missingCheckout: null }), undefined);
+  const hint = find({ missingCheckout: { date: '2026-10-07', text: 'Check-out vom Mi 07.10. fehlt' } });
+  assert.deepEqual(hint, { id: 'checkout', kind: 'warn', text: 'Check-out vom Mi 07.10. fehlt', action: 'checkout' });
+});
+
+test('the unpair dialog names a running shift', () => {
+  const model = unpairDialogModel({ ...unpairInput(), running: SHIFT });
+
+  assert.equal(model.runningText, 'Ein laufender Check-in (Projekt, seit 09:05) wird gelöscht.');
+  assert.equal(unpairDialogModel(unpairInput()).runningText, null);
+  assert.equal(unpairDialogModel({ ...unpairInput(), running: { ...SHIFT, slot: { ...SHIFT.slot, kategorie: '' } } }).runningText,
+    'Ein laufender Check-in (seit 09:05) wird gelöscht.');
+});

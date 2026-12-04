@@ -22,6 +22,10 @@
 // Änderungen eines Tabs laufen nacheinander durch eine Warteschlange: die spätere gewinnt, und eigene Aufrufe
 // verbrauchen einander keine Versuche. Der Speicher übernimmt danach den geschriebenen Stand; `setMeta` mischt seinen
 // Patch zusätzlich sofort ein. Gibt `updateMeta` auf, gilt im Speicher der zuletzt gelesene Stand der Datenbank.
+//
+// Die laufende Schicht von Check-in & Check-out (#582) steht in der Meta (`checkin_shift`). Einchecken und Verwerfen
+// laufen über `updateMeta`. Auschecken schreibt Tag und Meta zusammen und bedingt, durch die Meta-Warteschlange, und
+// den Speicher erst nach Erfolg: es gibt nie einen Slot ohne Ende der Schicht und nie eine verlorene Schicht.
 import { addDays, isIsoDate, localIsoDate, normalizeSlots, utcStamp, validateSlots } from './minutes.js';
 import { normalizeSlotOrder, sortedSlots } from './slot-order.js';
 import {
@@ -31,8 +35,11 @@ import {
 import { aheadDays } from './window-policy.js';
 import { blockSignature, categoryRows, validateCategoryRows } from './categories.js';
 import { checkNote } from './notes.js';
+import { checkoutNotes, cleanShift, normalizeCheckinOffset } from './checkin.js';
 import { MAX_SICK_BLOCK_DAYS, sickRange } from './sick.js';
 import { StaleWriteError } from './write-guard.js';
+
+/** @typedef {import('./checkin.js').Shift} Shift */
 
 /** Ein Krankheitstag des Handys (Meta `sick`, Schlüssel = Datum). `minutes` ist `null`, solange der Desktop sie
  *  nicht gerechnet hat; ein Tombstone trägt 0. Versionen wie bei den Tagen.
@@ -89,6 +96,11 @@ import { StaleWriteError } from './write-guard.js';
  * @property {{ modified_at: string, dirty_version: number, synced_version: number, error: string | null } | null} categories_edit
  * @property {boolean} sick_capable          Desktop kennt Krankheitstage (Feld `sick_days` der Antwort)
  * @property {Record<string, SickRecord>} sick  Krankheitstage je Datum, in der Meta statt in einem eigenen Object Store
+ * @property {boolean} checkin_enabled      Check-in & Check-out bei Reservierungen eingeschaltet; gerätelokal
+ * @property {number | null} checkin_remind_in   Minuten relativ zum geplanten Beginn (negativ = vorher), null = keine Erinnerung
+ * @property {number | null} checkin_remind_out  dasselbe relativ zum geplanten Ende
+ * @property {string[]} checkin_off_categories  Kategorien (nach Namen), für die es kein Check-in gibt
+ * @property {Shift | null} checkin_shift       die laufende Schicht
  * @property {boolean} excluded
  * @property {any[]} conflicts
  * @property {string} server_time
@@ -138,6 +150,11 @@ const DEFAULT_META = Object.freeze({
   categories_edit: null,      // Kategorien-Block des Handys: { modified_at, dirty_version, synced_version, error } oder null
   sick_capable: false,        // Desktop kennt Krankheitstage (Feld `sick_days`); sonst verborgen, nichts gesendet, nichts gelöscht
   sick: {},                   // Krankheitstage je Datum (SickRecord); in der Meta, damit die IndexedDB-`VERSION` 2 bleibt
+  checkin_enabled: false,     // Hauptschalter von Check-in & Check-out; gerätelokal, ohne Abgleich
+  checkin_remind_in: 0,       // Erinnerung zum Check-in: Minuten zum geplanten Beginn, null = aus
+  checkin_remind_out: 0,      // Erinnerung zum Check-out: Minuten zum geplanten Ende, null = aus
+  checkin_off_categories: [], // Kategorien ohne Check-in, nach Namen
+  checkin_shift: null,        // die laufende Schicht (cleanShift) oder null
   excluded: false,
   conflicts: [],
   server_time: '',
@@ -156,6 +173,44 @@ export const MAX_WRITE_ATTEMPTS = 5;
 function retryPause(attempt) {
   const cap = 5 * 2 ** Math.min(attempt - 1, 3);
   return new Promise((resolve) => { setTimeout(resolve, cap * (0.5 + Math.random() / 2)); });
+}
+
+/** @typedef {'running' | 'none' | 'sick' | 'invalid'} CheckinErrorKind */
+
+/** @type {Record<CheckinErrorKind, string>} */
+const CHECKIN_TEXTS = {
+  running: 'Auf diesem Handy läuft schon ein Check-in.',
+  none: 'Es läuft kein Check-in.',
+  sick: 'An diesem Tag bist du krank gemeldet.',
+  invalid: 'Der Check-in ist ungültig.',
+};
+
+/** Ein abgelehntes Einchecken oder Auschecken; geschrieben wurde dann nichts. `kind`: `running` (es läuft schon eine
+ *  Schicht, `shift` ist sie), `none` (die Schicht, für die der Aufruf gilt, läuft nicht mehr), `sick` (der Tag der Schicht
+ *  ist ein Krankheitstag), `invalid` (die Schicht ist unbrauchbar oder der Slot besteht die Prüfung des Tages-Editors
+ *  nicht; dann deren Text). */
+export class CheckinError extends Error {
+  /** @param {CheckinErrorKind} kind
+   *  @param {string} [message]
+   *  @param {Shift | null} [shift] */
+  constructor(kind, message = CHECKIN_TEXTS[kind], shift = null) {
+    super(message);
+    this.name = 'CheckinError';
+    this.kind = kind;
+    this.shift = shift;
+  }
+}
+
+/** Ist `fresh` (aus der Datenbank) die Schicht `expected`, für die ein Dialog offen ist? Verglichen werden Tag, Start,
+ *  Pause und der eingecheckte Slot: ein anderer Tab kann inzwischen verworfen und neu eingecheckt haben, und dessen
+ *  Schicht darf ein veralteter Dialog weder schließen noch verwerfen.
+ *  @param {Shift | null} fresh
+ *  @param {Shift | null | undefined} expected */
+function sameShift(fresh, expected) {
+  if (!fresh || !expected?.slot) return false;
+  return fresh.date === expected.date && fresh.started === expected.started && fresh.pause === expected.pause
+    && fresh.slot.start === expected.slot.start && fresh.slot.end === expected.slot.end
+    && fresh.slot.kategorie === expected.slot.kategorie;
 }
 
 const MAX_RESERVATIONS_PER_REQUEST = 400;      // Gegenstück zu `MAX_RESERVATIONS` in src/mobile_reservations.py
@@ -186,7 +241,17 @@ function cleanSickRecords(raw) {
  *  @returns {Meta} */
 function normalizeMeta(stored) {
   const meta = { ...structuredClone(DEFAULT_META), ...(isObject(stored) ? stored : {}) };
-  return { ...meta, sick_capable: meta.sick_capable === true, sick: cleanSickRecords(meta.sick) };
+  return {
+    ...meta,
+    sick_capable: meta.sick_capable === true,
+    sick: cleanSickRecords(meta.sick),
+    checkin_enabled: meta.checkin_enabled === true,
+    checkin_remind_in: normalizeCheckinOffset(meta.checkin_remind_in),
+    checkin_remind_out: normalizeCheckinOffset(meta.checkin_remind_out),
+    checkin_off_categories: Array.isArray(meta.checkin_off_categories)
+      ? meta.checkin_off_categories.filter((name) => typeof name === 'string') : [],
+    checkin_shift: cleanShift(meta.checkin_shift),
+  };
 }
 
 function signature(slots) {
@@ -200,6 +265,34 @@ function validRecord(date, record) {
   return Array.isArray(entry.slots) && typeof entry.modified_at === 'string'
     && typeof entry.deleted === 'boolean'
     && Number.isInteger(record.dirty_version) && Number.isInteger(record.synced_version);
+}
+
+/** Ein gespeicherter Tag (Object Store `entries`).
+ * @typedef {object} DayRecord
+ * @property {{ slots: any[], modified_at: string, device_id?: string, deleted: boolean }} entry
+ * @property {number} dirty_version
+ * @property {number} synced_version
+ * @property {string | null} error
+ * @property {boolean} notes_known
+ * @property {string | null} notes_base
+ */
+
+/** Ein gelesener Datensatz eines Tages in der Form des Stores, oder `null`, wenn er unbrauchbar ist: er wird dann
+ *  übersprungen, nie geworfen. Für `_read` (je Zeile) und `checkout`.
+ *  @param {string} date
+ *  @param {any} value
+ *  @returns {DayRecord | null} */
+function storedDay(date, value) {
+  if (!isObject(value)) return null;
+  const record = {
+    entry: value.entry,
+    dirty_version: value.dirty_version,
+    synced_version: Number.isInteger(value.synced_version) ? value.synced_version : 0,
+    error: typeof value.error === 'string' ? value.error : null,
+    notes_known: value.notes_known === true,
+    notes_base: typeof value.notes_base === 'string' ? value.notes_base : null,
+  };
+  return validRecord(date, record) ? record : null;
 }
 
 /** Schlüssel eines geschriebenen Datensatzes (Object Store und Schlüssel), für `Store._commit` und `load()`. */
@@ -236,6 +329,8 @@ export class Store {
     this._pendingMeta = [];
     /** @type {Promise<void>} Ende der Warteschlange der Meta-Änderungen dieses Tabs; scheitert nie. */
     this._metaQueue = Promise.resolve();
+    /** @type {string | null} Der Tag, den ein Check-out gerade schreibt (s. `markDayError`). */
+    this._checkoutDay = null;
     this._frozen = false;
   }
 
@@ -328,15 +423,8 @@ export class Store {
   async _read() {
     const days = new Map();
     for (const { key, value } of await this._adapter.getAll('entries')) {
-      const record = isObject(value) ? {
-        entry: value.entry,
-        dirty_version: value.dirty_version,
-        synced_version: Number.isInteger(value.synced_version) ? value.synced_version : 0,
-        error: typeof value.error === 'string' ? value.error : null,
-        notes_known: value.notes_known === true,
-        notes_base: typeof value.notes_base === 'string' ? value.notes_base : null,
-      } : null;
-      if (record && validRecord(key, record)) days.set(key, record);
+      const record = storedDay(key, value);
+      if (record) days.set(key, record);
     }
     const reservations = new Map();
     for (const { key, value } of await this._adapter.getAll('reservations')) {
@@ -427,17 +515,17 @@ export class Store {
    *  @param {(fresh: Meta) => Partial<Meta> | null | undefined} fn
    *  @returns {Promise<Meta>} */
   async updateMeta(fn) {
-    return this._queueMeta(fn, null);
+    return this._queueMeta(() => this._writeMeta(fn, null));
   }
 
-  /** Hängt eine Änderung an die Warteschlange der Meta: sie beginnt erst, wenn die vorige fertig ist, gleich ob
-   *  gelungen oder gescheitert. So schreibt ein Tab seine Änderungen in Aufrufreihenfolge (die spätere gewinnt), und
-   *  ein Neuversuch entsteht nur durch ein Schreiben von außerhalb der Warteschlange.
-   *  @param {(fresh: Meta) => Partial<Meta> | null | undefined} fn
-   *  @param {{ patch: Partial<Meta> } | null} own  Eintrag des `setMeta`-Aufrufs in `_pendingMeta`
-   *  @returns {Promise<Meta>} */
-  _queueMeta(fn, own) {
-    const run = this._metaQueue.then(() => this._writeMeta(fn, own));
+  /** Hängt eine Aufgabe an die Warteschlange der Meta (eine Änderung, ein Check-out): sie beginnt erst, wenn die
+   *  vorige fertig ist, gleich ob gelungen oder gescheitert. So schreibt ein Tab seine Änderungen in Aufrufreihenfolge
+   *  (die spätere gewinnt), und ein Neuversuch entsteht nur durch ein Schreiben von außerhalb der Warteschlange.
+   *  @template T
+   *  @param {() => Promise<T>} task
+   *  @returns {Promise<T>} */
+  _queueMeta(task) {
+    const run = this._metaQueue.then(task);
     this._metaQueue = run.then(() => {}, () => {});
     return run;
   }
@@ -445,7 +533,7 @@ export class Store {
   /** Der Körper von `updateMeta`. Gibt es nach `MAX_WRITE_ATTEMPTS` auf, gilt im Speicher der zuletzt gelesene Stand
    *  mit den Patches der übrigen laufenden `setMeta`-Aufrufe: nichts halb angewandt, der eigene Patch entfällt.
    *  @param {(fresh: Meta) => Partial<Meta> | null | undefined} fn
-   *  @param {{ patch: Partial<Meta> } | null} own
+   *  @param {{ patch: Partial<Meta> } | null} own  Eintrag des `setMeta`-Aufrufs in `_pendingMeta`
    *  @returns {Promise<Meta>} */
   async _writeMeta(fn, own) {
     const settle = () => {
@@ -527,7 +615,7 @@ export class Store {
     const own = { patch: structuredClone(patch) };
     this._meta = { ...this._meta, ...structuredClone(own.patch) };
     this._pendingMeta.push(own);
-    await this._queueMeta(() => own.patch, own);
+    await this._queueMeta(() => this._writeMeta(() => own.patch, own));
   }
 
   _stampAfter(previous, foreign = false) {
@@ -581,8 +669,36 @@ export class Store {
    *  unverändert, ein `notiz: ""` von dort löschte am Desktop. */
   async saveDay(date, slots, { notesKnown = false } = {}) {
     if (!isIsoDate(date)) throw new Error(`Ungültiges Datum: ${date}`);
+    const old = this._days.get(date);
+    const carries = Array.isArray(slots) && slots.some((slot) => typeof slot?.notiz === 'string');
+    const known = notesKnown || (carries && old?.notes_known === true);
+    const result = this._dayRecord(old, slots, { known, slotOrder: this._meta.slot_order });
+    if (result.unchanged) {
+      // Unverändert: nicht dirty machen, aber erneut versuchen (Fehler weg) und das Wissen ablegen.
+      const stale = !known && old.entry.slots.some((slot) => 'notiz' in slot);
+      if (old.error || old.notes_known !== known || stale) {
+        old.error = null;
+        old.notes_known = known;
+        if (stale) old.entry.slots = result.slots;
+        await this._commit([{ store: 'entries', op: 'put', key: date, value: old }]);
+      }
+      return;
+    }
+    this._days.set(date, result.record);
+    await this._commit([{ store: 'entries', op: 'put', key: date, value: result.record }]);
+  }
+
+  /** Die Regel, nach der ein Tag gespeichert wird (`saveDay`, `checkout`): Slots in der Reihenfolge von `slotOrder`,
+   *  geprüft wie im Tages-Editor, `notiz` (getrimmt) nur mit `known`. Version, `notes_base` und der Stempel (danach)
+   *  kommen aus dem bisherigen Datensatz `old`. Dieselben Slots wie an einem lebenden `old` ergeben `unchanged` mit
+   *  den bereinigten Slots. Wirft bei ungültigen Slots oder Notizen; fasst weder `_days` noch den Adapter an.
+   *  @param {DayRecord | null | undefined} old
+   *  @param {any} slots
+   *  @param {{ known: boolean, slotOrder: string }} options
+   *  @returns {{ record?: DayRecord, unchanged?: true, slots?: any[] }} */
+  _dayRecord(old, slots, { known, slotOrder }) {
     // In der Reihenfolge des Desktop-Modus gespeichert (#520; „custom“ = wie eingegeben); Reservierungen (`saveReservation`) bleiben in Zeilenreihenfolge.
-    const sorted = sortedSlots(normalizeSlots(slots), this._meta.slot_order);
+    const sorted = sortedSlots(normalizeSlots(slots), slotOrder);
     const check = validateSlots(sorted);
     if (!check.ok) throw new Error(check.message);
     for (const slot of sorted) {
@@ -590,9 +706,6 @@ export class Store {
       const note = checkNote(slot.notiz);
       if (!note.ok) throw new Error(`Notiz: ${note.message}`);
     }
-    const old = this._days.get(date);
-    const carries = sorted.some((slot) => typeof slot.notiz === 'string');
-    const known = notesKnown || (carries && old?.notes_known === true);
     const normalized = sorted.map((slot) => {
       const { notiz, ...bare } = slot;
       if (!known || notiz === undefined) return bare;
@@ -600,24 +713,23 @@ export class Store {
       return { ...bare, notiz: note.ok ? note.note : '' };
     });
     if (old && !old.entry.deleted && signature(old.entry.slots) === signature(normalized)) {
-      // Unverändert: nicht dirty machen, aber erneut versuchen (Fehler weg) und das Wissen ablegen.
-      const stale = !known && old.entry.slots.some((slot) => 'notiz' in slot);
-      if (old.error || old.notes_known !== known || stale) {
-        old.error = null;
-        old.notes_known = known;
-        if (stale) old.entry.slots = normalized;
-        await this._commit([{ store: 'entries', op: 'put', key: date, value: old }]);
-      }
-      return;
+      return { unchanged: true, slots: normalized };
     }
-    const ops = [];
-    this._put(date, {
-      slots: normalized,
-      modified_at: this._stampAfter(old?.entry.modified_at, this._isForeign(old)),
-      device_id: this._meta.device_id,
-      deleted: false,
-    }, ops, known);
-    await this._commit(ops);
+    return {
+      record: {
+        entry: {
+          slots: normalized,
+          modified_at: this._stampAfter(old?.entry.modified_at, this._isForeign(old)),
+          device_id: this._meta.device_id,
+          deleted: false,
+        },
+        dirty_version: (old ? old.dirty_version : 0) + 1,
+        synced_version: old ? old.synced_version : 0,
+        error: null,
+        notes_known: known,
+        notes_base: old?.notes_base ?? null,
+      },
+    };
   }
 
   /** „Tag leeren“: ein Tombstone, den der nächste Abgleich überträgt. */
@@ -636,13 +748,144 @@ export class Store {
 
   /** Markiert einen Tag als vom Server abgelehnt — aber nur, wenn er noch die Version hat, die
    *  gesendet wurde (`version`): wurde er seither geändert, gilt die Ablehnung der älteren
-   *  Fassung nicht für die neue. */
+   *  Fassung nicht für die neue. Solange ein Check-out für den Tag läuft (vom ersten Lesen bis zum letzten Versuch),
+   *  tut es nichts: die Ablehnung gilt der Fassung davor, und dieser unbedingte Schreibvorgang überschriebe den
+   *  ausgecheckten Slot. */
   async markDayError(date, message, version) {
+    if (date === this._checkoutDay) return;
     const record = this._days.get(date);
     if (!record) return;
     if (version !== undefined && record.dirty_version !== version) return;
     record.error = String(message);
     await this._commit([{ store: 'entries', op: 'put', key: date, value: record }]);
+  }
+
+  // --- Check-in & Check-out (#582) -------------------------------------------------------------
+
+  /** Legt die laufende Schicht an (`updateMeta`) und liefert die geschriebene Meta. Wirft `CheckinError`: `running`,
+   *  wenn in der Datenbank schon eine läuft (der Speicher ist danach neu geladen und zeigt sie), `invalid` für eine
+   *  Schicht, die `cleanShift` verwirft.
+   *  @param {Shift} shift
+   *  @returns {Promise<Meta>} */
+  async checkin(shift) {
+    try {
+      return await this.updateMeta((fresh) => {
+        if (fresh.checkin_shift) throw new CheckinError('running', undefined, fresh.checkin_shift);
+        const clean = cleanShift(shift);
+        if (!clean) throw new CheckinError('invalid');
+        return { checkin_shift: clean };
+      });
+    } catch (error) {
+      // Eingecheckt hat ein anderer Tab: erst neu laden, damit die Oberfläche dessen Schicht zeigt.
+      if (error instanceof CheckinError && error.kind === 'running') await this.load();
+      throw error;
+    }
+  }
+
+  /** Verwirft die Schicht `shift` (die des Dialogs), ohne einen Slot anzulegen (`updateMeta`). Läuft sie nicht mehr
+   *  (`sameShift`), wirft es `CheckinError` `none`, schreibt nichts und lädt den Speicher neu.
+   *  @param {Shift} shift
+   *  @returns {Promise<Meta>} */
+  async discardShift(shift) {
+    try {
+      return await this.updateMeta((fresh) => {
+        if (!sameShift(fresh.checkin_shift, shift)) throw new CheckinError('none');
+        return { checkin_shift: null };
+      });
+    } catch (error) {
+      // Ausgecheckt, verworfen oder neu eingecheckt hat ein anderer Tab: die Oberfläche soll dessen Stand zeigen.
+      if (error instanceof CheckinError) await this.load();
+      throw error;
+    }
+  }
+
+  /** Beendet die Schicht `shift` (die des Dialogs): ihr Tag bekommt den Slot `start`–`end` mit `pause` und ihrer
+   *  Kategorie, die Schicht wird leer, beides in einem Schreibvorgang, bedingt auf Tag und Meta, in der Warteschlange
+   *  der Meta. Wie `updateMeta` gerechnet auf dem frischen Stand, mit Neuversuchen; gibt es auf, gilt der Stand der
+   *  Datenbank. Der Speicher folgt erst nach Erfolg. `notiz` trägt der Slot nur, wenn das Handy die Notizen des Tages
+   *  kennt (`checkoutNotes`, frischer Stand). Wirft `CheckinError` `none` (die Schicht läuft nicht mehr, `sameShift`;
+   *  Speicher dann neu geladen), `sick` oder `invalid` (Prüfung des Tages-Editors). Solange ein Check-out schreibt,
+   *  lässt die Oberfläche kein `saveDay`/`clearDay` desselben Tages zu, weil der Dialog modal ist.
+   *  @param {{ start: string, end: string, pause: number, notiz?: string, shift: Shift }} input
+   *  @returns {Promise<void>} */
+  async checkout({ start, end, pause, notiz = '', shift }) {
+    return this._queueMeta(async () => {
+      // Vom ersten Lesen bis zum letzten Versuch tut `markDayError` für diesen Tag nichts: sein unbedingtes Schreiben
+      // überschriebe den ausgecheckten Slot, auch wenn es vor dem Schreiben des Check-outs beginnt und danach ankommt.
+      this._checkoutDay = shift?.date ?? null;             // ohne Schicht wirft `_writeCheckout` `none`
+      try {
+        await this._writeCheckout({ start, end, pause, notiz, expected: shift });
+      } finally {
+        this._checkoutDay = null;
+      }
+    });
+  }
+
+  /** Der Körper von `checkout`.
+   *  @param {{ start: string, end: string, pause: number, notiz: string, expected: Shift }} input
+   *  @returns {Promise<void>} */
+  async _writeCheckout({ start, end, pause, notiz, expected }) {
+    /** @type {unknown} */
+    let failure;
+    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+      if (attempt > 0) await retryPause(attempt);
+      if (this._frozen) return;
+      await this._settle();                       // ein eigenes, noch offenes `saveDay` ist dann angekommen
+      if (this._frozen) return;
+      const meta = await this._adapter.read('meta', 'meta');
+      if (this._frozen) return;
+      const fresh = this._keepCounter(normalizeMeta(meta.value));
+      const shift = fresh.checkin_shift;
+      if (!shift || !sameShift(shift, expected)) {
+        await this.load();                        // ausgecheckt, verworfen oder neu eingecheckt hat ein anderer Tab
+        throw new CheckinError('none');
+      }
+      const sick = Object.hasOwn(fresh.sick, shift.date) ? fresh.sick[shift.date] : null;
+      if (fresh.sick_capable && sick && !sick.deleted) throw new CheckinError('sick');
+      const day = await this._adapter.read('entries', shift.date);
+      if (this._frozen) return;
+      const old = storedDay(shift.date, day.value);
+      const known = checkoutNotes(fresh,
+        old && { slots: old.entry.slots, deleted: old.entry.deleted, notes_known: old.notes_known });
+      const slot = { start, end, pause, kategorie: shift.slot.kategorie, ...(known ? { notiz } : {}) };
+      const slots = old && !old.entry.deleted ? [...old.entry.slots, slot] : [slot];
+      let record;
+      try {
+        ({ record } = this._dayRecord(old, slots, { known, slotOrder: fresh.slot_order }));
+      } catch (error) {
+        throw new CheckinError('invalid', error instanceof Error ? error.message : String(error));
+      }
+      // Ein angehängter Slot ändert den Tag immer; ohne Datensatz gäbe es nichts zu schreiben.
+      if (!record) throw new CheckinError('invalid');
+      // Über der Version im Speicher: ist ein `saveDay` an der Datenbank gescheitert, trägt der Speicher schon die
+      // nächste Nummer, ein Abgleich kann sie gesendet haben, und seine Antwort hielte den Tag sonst für bestätigt.
+      record.dirty_version = Math.max(record.dirty_version, (this._days.get(shift.date)?.dirty_version ?? 0) + 1);
+      /** @type {Meta} */
+      const next = { ...fresh, checkin_shift: null };
+      try {
+        await this._commit([
+          { store: 'entries', op: 'put', key: shift.date, value: record },
+          { store: 'meta', op: 'put', key: 'meta', value: next },
+        ], { expect: [
+          { store: 'entries', key: shift.date, baseline: day.baseline },
+          { store: 'meta', key: 'meta', baseline: meta.baseline },
+        ] });
+      } catch (error) {
+        if (!(error instanceof StaleWriteError)) throw error;
+        failure = error;
+        continue;
+      }
+      if (this._frozen) return;
+      this._days.set(shift.date, record);
+      this._meta = this._withPendingMeta(next);
+      return;
+    }
+    // Der Speicher kennt dann nicht, was dazwischen geschrieben wurde: erst alles Eigene ankommen lassen, dann laden.
+    if (this._frozen) return;
+    await this._settle();
+    if (this._frozen) return;
+    await this.load();
+    throw failure;
   }
 
   // --- Reservierungen --------------------------------------------------------------------------

@@ -1,9 +1,11 @@
 // Modell der Einstellungs-Übersicht: Zeilen mit Statustext und Markierung. DOM-frei.
 import { connectionSummary, NOTE_DISPLAY_OPTIONS } from './view-model.js';
 import { normalizeShiftStep } from './shift-policy.js';
+import { checkinStatus } from './checkin.js';
 
 export const SETTINGS_ROWS = [
   { id: 'push', title: 'Benachrichtigungen', symbol: 'bell', group: 'device' },
+  { id: 'checkin', title: 'Check-in & Check-out', symbol: 'checkin', group: 'device' },
   { id: 'controls', title: 'Bedienung', symbol: 'sliders', group: 'device' },
   { id: 'security', title: 'Sicherheit & Speicher', symbol: 'lock', group: 'device' },
   { id: 'categories', title: 'Kategorien', symbol: 'tag', group: 'desktop' },
@@ -82,7 +84,7 @@ function aboutRow({ build, updateState, updateReady } = {}) {
 }
 
 const BUILDERS = {
-  push: pushRow, controls: controlsRow, security: securityRow, categories: categoriesRow,
+  push: pushRow, checkin: (input) => checkinStatus({ meta: input.meta ?? {}, pushState: input.pushState }), controls: controlsRow, security: securityRow, categories: categoriesRow,
   connection: connectionRow, about: aboutRow,
 };
 
@@ -90,7 +92,8 @@ const BUILDERS = {
 export function settingsOverview(input = {}) {
   const groups = Object.entries(SETTINGS_GROUPS).map(([key, label]) => ({
     label,
-    rows: SETTINGS_ROWS.filter((r) => r.group === key).map((r) => {
+    // Ohne Reservierungen (`checkin: null`) entfällt die Zeile ganz.
+    rows: SETTINGS_ROWS.filter((r) => r.group === key && !(r.id === 'checkin' && (input?.checkin ?? null) === null)).map((r) => {
       const { status, attention } = BUILDERS[r.id](input?.[r.id] ?? {});
       return { id: r.id, title: r.title, symbol: r.symbol, status, attention };
     }),

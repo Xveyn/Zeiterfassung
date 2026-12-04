@@ -6,7 +6,7 @@ import { DEFAULT_RETENTION_DAYS, RETENTION_CHOICES, formatEntry } from './debug-
 import { focusByKey, focusState, h } from './dom.js';
 import { logFailure } from './diagnose.js';
 import { MAX_CATEGORY_LENGTH, TIME_STEP_MINUTES, formatMinutes, snapPause, snapTime } from './minutes.js';
-import { mayStartShift, shiftLabel, shiftWindow, stepsForDistance } from './shift-policy.js';
+import { mayStartShift, shiftLabel, shiftTime, shiftWindow, stepsForDistance } from './shift-policy.js';
 import { updateStatusText } from './update-policy.js';
 import { groupKey } from './notes.js';
 import { createDialogHistory } from './dialog-history.js';
@@ -26,7 +26,7 @@ const button = (label, onclick, className = '', extra = {}) =>
 
 // --- Hinweise und Statuszeile -----------------------------------------------------------------------
 
-const ACTION_LABELS = { pair: 'Neu koppeln', rescan: 'QR neu scannen', retry: 'Erneut versuchen', reload: 'Neu laden', conflicts: 'Anzeigen', persist: 'Dauerhaft sichern' };
+const ACTION_LABELS = { pair: 'Neu koppeln', rescan: 'QR neu scannen', retry: 'Erneut versuchen', reload: 'Neu laden', conflicts: 'Anzeigen', persist: 'Dauerhaft sichern', checkout: 'Check-out' };
 
 /** Persistenter Container der Hinweise. Er bleibt über alle Renders im Dokument, damit Screenreader
  *  Änderungen ansagen; `patchHints` tauscht nur, was sich geändert hat. */
@@ -164,13 +164,14 @@ function dayRow(day, handlers) {
   const classes = ['day', day.state, day.isWeekend && 'weekend', day.isToday && 'today', day.beyondWindow && 'future', day.sick && 'sick'];
   return h('li', {}, h('button', { type: 'button', class: classes.filter(Boolean).join(' '),
     'aria-label': `${day.weekday} ${day.label}${day.isToday ? ', heute' : ''}${day.sick ? `, ${day.sick.label}` : ''}`
-      + `${day.minutesLabel ? `, ${day.minutesLabel} Stunden` : ''}`,
+      + `${day.minutesLabel ? `, ${day.minutesLabel} Stunden` : ''}${day.running ? `, ${day.running.text}` : ''}`,
     'data-focus': `day-${day.date}`, onclick: () => handlers.openDay(day.date) },
     h('span', {}, h('div', { class: 'wd' }, day.weekday), h('div', { class: 'date' }, day.label.slice(0, 6)),
       day.isToday && h('div', { class: 'tag' }, 'heute')),
     h('div', { class: 'content' },
       day.addHint && h('div', { class: 'add muted' }, day.addHint),
       day.sick && h('div', { class: 'sick-line' }, h('span', { class: 'sick-label' }, day.sick.label)),
+      day.running && h('div', { class: 'running-line' }, day.running.text),
       h('ul', { class: 'slots' }, day.slots.map(slotItem)),
       day.reservation?.slots.length > 0 && h('ul', { class: 'slots reserved' },
         day.reservation.slots.map((text) => h('li', {}, `geplant ${text}`)))),
@@ -230,13 +231,56 @@ function footerButtons(destructive, cancel, primary) {
   return h('div', { class: 'buttons' }, destructive, h('div', { class: 'button-group' }, cancel, primary));
 }
 
-/** Eine Liste von Slot-Zeilen (Arbeitszeit mit Pause, Reservierung ohne). Der Abschnitt hält seinen
- *  Zustand selbst: Eingaben gehen bei Hintergrund-Renders und beim Wechsel des Reiters nicht verloren.
- *  `onChange` meldet jede Eingabe (der Dialog prüft dann neu). */
 const SHIFT_HINT = '↔ Ziehen verschiebt beide Zeiten';
+const SHIFT_HINT_SINGLE = '↔ Ziehen verschiebt diese Zeit';   // Check-in und Check-out: nur das berührte Feld
 const SHIFT_LABEL_MS = 900;          // so lange bleibt „+20 min“ nach dem Loslassen stehen
 const SHIFT_CLICK_GUARD_MS = 400;    // ein Klick direkt nach dem Zug öffnete sonst die Zeitauswahl
 
+/** Bindet den waagerechten Zug (#500) an `line`, geteilt vom Tages-Editor und den Feldern einer einzelnen Zeit.
+ *  `begin()` liefert beim Aufsetzen den Ausgangszustand oder `null` (dann kein Zug); `apply(origin, steps)` setzt den
+ *  Zustand auf den Ausgang plus `steps` Schritte und liefert die tatsächlich gegangenen Schritte oder `null`. `apply`
+ *  läuft bei jeder Bewegung und schreibt nur, wenn ein neuer Schritt den Zustand ändert. Die Bindung hält Zug,
+ *  Klick-Sperre und Hinweis (`idleText` in Ruhe, beim Ziehen die Verschiebung). Die Felder werden dabei nicht neu
+ *  gebaut: das berührte muss das Ziel der Geste bleiben. */
+function bindShiftGesture({ line, hint, idleText, stepMinutes, begin, apply }) {
+  let drag = null;
+  let guardUntil = -Infinity;
+  let resetTimer = null;
+  const finish = (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    if (drag.moved) guardUntil = event.timeStamp + SHIFT_CLICK_GUARD_MS;
+    drag = null;
+    resetTimer = setTimeout(() => { hint.textContent = idleText; hint.classList.remove('live'); }, SHIFT_LABEL_MS);
+  };
+  line.addEventListener('pointerdown', (event) => {
+    if (drag || !mayStartShift({ pointerType: event.pointerType, width: window.innerWidth, startX: event.clientX })) return;
+    const origin = begin();
+    if (origin === null) return;
+    drag = { id: event.pointerId, x: event.clientX, origin, steps: 0, moved: false };
+    // Am Fenster: verlässt der Finger den Bildschirm, kommt das Ende nicht mehr am Feld an.
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  });
+  line.addEventListener('pointermove', (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const steps = apply(drag.origin, stepsForDistance(event.clientX - drag.x));
+    if (steps === null || steps === drag.steps) return;
+    drag.steps = steps;
+    drag.moved = true;
+    clearTimeout(resetTimer);
+    hint.textContent = shiftLabel(steps * stepMinutes);
+    hint.classList.add('live');
+  });
+  line.addEventListener('click', (event) => {
+    if (event.timeStamp < guardUntil) { event.stopPropagation(); event.preventDefault(); }
+  }, true);
+}
+
+/** Eine Liste von Slot-Zeilen (Arbeitszeit mit Pause, Reservierung ohne). Der Abschnitt hält seinen
+ *  Zustand selbst: Eingaben gehen bei Hintergrund-Renders und beim Wechsel des Reiters nicht verloren.
+ *  `onChange` meldet jede Eingabe (der Dialog prüft dann neu). */
 function slotSection({ rows, categories, defaults, weekday, withPause, pauseEnabled = false, shiftStep = 0, notes = null, onChange }) {
   const list = h('div', {});
   const state = rows.map((row) => ({ ...row, base: row.base && { ...row.base } }));
@@ -298,48 +342,24 @@ function slotSection({ rows, categories, defaults, weekday, withPause, pauseEnab
     return h('div', {}, h('label', { for: id }, label), input);
   };
   // Ein waagerechter Zug auf den Zeitfeldern verschiebt Start und Ende gemeinsam (#500); die Regeln stehen in
-  // `shift-policy.js`. Die Zeile wird dabei nicht neu gebaut: das berührte Feld muss das Ziel der Geste bleiben.
-  const watchShift = (row, index, line, hint) => {
-    let drag = null;
-    let guardUntil = -Infinity;
-    let resetTimer = null;
-    const finish = (event) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-      if (drag.moved) guardUntil = event.timeStamp + SHIFT_CLICK_GUARD_MS;
-      drag = null;
-      resetTimer = setTimeout(() => { hint.textContent = SHIFT_HINT; hint.classList.remove('live'); }, SHIFT_LABEL_MS);
-    };
-    line.addEventListener('pointerdown', (event) => {
-      if (drag || !mayStartShift({ pointerType: event.pointerType, width: window.innerWidth, startX: event.clientX })) return;
-      if (!shiftWindow(row.start, row.end, 0, shiftStep)) return;
-      drag = { id: event.pointerId, x: event.clientX, start: row.start, end: row.end, steps: 0, moved: false };
-      // Am Fenster: verlässt der Finger den Bildschirm, kommt das Ende nicht mehr in der Zeile an.
-      window.addEventListener('pointerup', finish);
-      window.addEventListener('pointercancel', finish);
-    });
-    line.addEventListener('pointermove', (event) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      const next = shiftWindow(drag.start, drag.end, stepsForDistance(event.clientX - drag.x), shiftStep);
-      if (!next || next.steps === drag.steps) return;
-      drag.steps = next.steps;
-      drag.moved = true;
+  // `shift-policy.js`, den Zug hält `bindShiftGesture`. Er schreibt in den Zeilenzustand und meldet sich wie eine Eingabe.
+  const watchShift = (row, index, line, hint) => bindShiftGesture({
+    line, hint, idleText: SHIFT_HINT, stepMinutes: shiftStep,
+    begin: () => (shiftWindow(row.start, row.end, 0, shiftStep) ? { start: row.start, end: row.end } : null),
+    apply: (origin, steps) => {
+      const next = shiftWindow(origin.start, origin.end, steps, shiftStep);
+      if (!next) return null;
+      if (next.start === row.start && next.end === row.end) return next.steps;   // kein neuer Schritt: keine Eingabe
       row.start = next.start;
       row.end = next.end;
       refs[index].start.value = next.start;
       refs[index].end.value = next.end;
       if (labels[index]) labels[index].textContent = showCategory(index);
-      clearTimeout(resetTimer);
-      hint.textContent = shiftLabel(next.steps * shiftStep);
-      hint.classList.add('live');
       update();
       onChange();
-    });
-    line.addEventListener('click', (event) => {
-      if (event.timeStamp < guardUntil) { event.stopPropagation(); event.preventDefault(); }
-    }, true);
-  };
+      return next.steps;
+    },
+  });
   // Modal statt <datalist>: auf dem Handy zeigt ein Datalist erst nach Eingabe etwas und filtert nach
   // dem Feldinhalt, und Chips blähen den Editor bei mehreren Slots auf.
   const categoryField = (index) => {
@@ -503,6 +523,23 @@ function slotSection({ rows, categories, defaults, weekday, withPause, pauseEnab
   return { element, state, reveal: () => { revealed = true; update(); } };
 }
 
+/** Lauf-Hinweis und Abschnitt „Geplant“ des Editors (`checkin`: `{rows, running}`). Der Hinweis steht auch bei gesperrter
+ *  Arbeitszeit, damit eine laufende Schicht immer auscheckbar bleibt; „Geplant“ nur ohne Sperre. */
+function checkinParts(checkin, lock, handlers) {
+  if (!checkin) return { running: null, planned: null };
+  const running = checkin.running && h('div', { class: 'hint info running-hint', role: 'status', 'data-focus': 'running-hint' },
+    h('p', {}, checkin.running),
+    button('Check-out', () => handlers.openCheckout(), 'primary', { 'data-focus': 'editor-checkout' }));
+  const planned = !lock && checkin.rows.length > 0 && h('div', { class: 'checkin-planned' },
+    h('h3', {}, 'Geplant'),
+    checkin.rows.map((row) => h('div', { class: 'checkin-row' },
+      h('span', {}, row.text),
+      row.state === 'blocked'
+        ? button('erst Check-out', () => {}, '', { disabled: true, 'data-focus': `checkin-${row.index}` })
+        : button('Check-in', () => handlers.startCheckin(row.index), 'primary', { 'data-focus': `checkin-${row.index}` }))));
+  return { running, planned };
+}
+
 /** Tag bearbeiten. Mit `reservation` hat der Dialog zwei Reiter (Arbeitszeit / Reservierung); jeder
  *  hält seinen eigenen Zustand, „Speichern“ und „Tag leeren“ wirken auf den aktiven. `notes`
  *  (`{suggest(kategorie) → {own, other}, available}`, nur wenn der Desktop Notizen versteht) zeigt das Notizfeld der Arbeitszeit.
@@ -511,7 +548,7 @@ function slotSection({ rows, categories, defaults, weekday, withPause, pauseEnab
  *  (`handlers.reportSick(dialog)`); eine Sperre mit `action: 'remove-sick'` trägt „Krankheit entfernen“
  *  (`handlers.removeSick(dialog)`). */
 export function editorDialog({ title, rows, categories, defaults = null, weekday = '', errors = {}, lock = null, canClear, validate,
-  reservation = null, startWith = 'work', pauseEnabled = false, shiftStep = 0, notes = null, reportSick = false, reservationLock = null }, handlers) {
+  reservation = null, startWith = 'work', pauseEnabled = false, shiftStep = 0, notes = null, reportSick = false, reservationLock = null, checkin = null }, handlers) {
   const message = h('div', { class: 'error-text', role: 'alert' }, '');
   const save = h('button', { type: 'submit', class: 'primary' }, 'Speichern');
   const dialog = h('dialog', { 'aria-labelledby': 'editor-title' });
@@ -535,6 +572,7 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
   const res = reservation && slotSection({ rows: reservation.rows, categories, defaults, weekday,
     withPause: false, pauseEnabled, shiftStep, onChange: () => { edited.reservation = true; refresh(); } });
   const heading = h('h2', { id: 'editor-title' }, title);
+  const { running: runningHint, planned: plannedSection } = checkinParts(checkin, lock, handlers);
   const clearButton = button('Tag leeren', () => handlers.clear(active, dialog), 'link destructive');
   // Gesperrte Arbeitszeit (#273): statt der Zeilen ein Hinweis, mit dem Ausweg „Ältere Zeiten laden“, wo es ihn gibt.
   // An einem Krankheitstag ist der Ausweg „Krankheit entfernen“ (fragt nach; kein Hauptknopf, es wird gelöscht).
@@ -556,6 +594,8 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
     work.element.hidden = kind !== 'work' || Boolean(lock);
     if (res) { res.element.hidden = kind !== 'reservation'; res.element.inert = Boolean(reservationLock); }
     if (windowHint) windowHint.hidden = kind !== 'work';
+    if (runningHint) runningHint.hidden = kind !== 'work';
+    if (plannedSection) plannedSection.hidden = kind !== 'work';
     if (resHint) resHint.hidden = kind !== 'reservation';
     if (tabs) {
       tabs.work.setAttribute('aria-selected', String(kind === 'work'));
@@ -583,6 +623,8 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
       tabs && h('div', { class: 'tabs', role: 'tablist' }, tabs.work, tabs.reservation),
       windowHint,
       resHint,
+      runningHint,
+      plannedSection,
       work.element,
       res && res.element,
       sickButton,
@@ -592,7 +634,9 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
         button('Abbrechen', () => dialog.close()),
         save)));
   show(active);
-  return openDialog(dialog);
+  openDialog(dialog);
+  dialog.isDirty = () => edited.work || edited.reservation;
+  return dialog;
 }
 
 /** Kategorie wählen. Antippen einer Zeile übernimmt und schließt sofort; „Andere …“ nimmt freie
@@ -626,6 +670,122 @@ export function confirmDialog({ title, text, confirmLabel }, onConfirm) {
     h('div', { class: 'buttons' },
       button('Abbrechen', () => dialog.close()),
       button(confirmLabel, () => { dialog.close(); onConfirm(); }, 'primary')));
+  return openDialog(dialog);
+}
+
+/** Ein Zeitfeld mit Zug-Geste für eine einzelne Zeit (Check-in, Check-out). Jedes Feld hat seinen eigenen Hinweis und
+ *  damit seinen eigenen Rücksetz-Timer: ein Zug auf „Ende“ kurz nach einem auf „Start“ lässt dessen Anzeige nicht
+ *  mitten im Zug zurückspringen. `.time-shift` (`touch-action: pan-y`) steht nur bei Schrittweite > 0.
+ *  `onChange` meldet jede Änderung des Werts wie eine Eingabe. */
+function shiftTimeField({ id, label, value, stepMinutes, onChange }) {
+  const input = h('input', { id, type: 'time', step: TIME_STEP_MINUTES * 60, value, oninput: () => onChange(),
+    onchange: () => {
+      const snapped = snapTime(input.value);
+      if (snapped !== input.value) { input.value = snapped; onChange(); }
+    } });
+  const hint = stepMinutes > 0 && h('div', { class: 'shift-hint', 'aria-hidden': 'true' }, SHIFT_HINT_SINGLE);
+  const element = h('div', { class: stepMinutes > 0 ? 'time-shift' : '' }, h('label', { for: id }, label), input, hint);
+  if (hint) {
+    bindShiftGesture({
+      line: element, hint, idleText: SHIFT_HINT_SINGLE, stepMinutes,
+      begin: () => (shiftTime(input.value, 0, stepMinutes) ? input.value : null),
+      apply: (origin, steps) => {
+        const next = shiftTime(origin, steps, stepMinutes);
+        if (!next) return null;
+        if (next.time === input.value) return next.steps;   // kein neuer Schritt: nichts schreiben
+        input.value = next.time;
+        onChange();
+        return next.steps;
+      },
+    });
+  }
+  return { element, input };
+}
+
+/** Rückfrage beim Check-in (Modell aus `checkinPromptModel`): zeigt den Slot und die Startzeit, die sich ändern lässt.
+ *  `confirm(start)` liefert eine Fehlermeldung oder `null` (dann schließt der Dialog). `shiftStep` 0 schaltet die Geste ab. */
+export function checkinDialog(model, { confirm, shiftStep = 0 }) {
+  const dialog = h('dialog', { 'aria-labelledby': 'checkin-title' });
+  const message = h('div', { class: 'error-text', id: 'checkin-message', role: 'alert' }, '');
+  const start = shiftTimeField({ id: 'checkin-start', label: 'Start', value: model.start, stepMinutes: shiftStep,
+    onChange: () => { message.textContent = ''; } });
+  const submit = h('button', { type: 'submit', class: 'primary' }, 'Check-in');
+  dialog.append(h('form', { method: 'dialog', onsubmit: async (event) => {
+    event.preventDefault();
+    if (start.input.value === '') { message.textContent = 'Start fehlt'; return; }
+    submit.disabled = true;
+    const failure = await confirm(start.input.value);
+    submit.disabled = false;
+    if (failure) message.textContent = failure; else dialog.close();
+  } },
+    h('h2', { id: 'checkin-title' }, model.title),
+    h('p', {}, model.slotText),
+    start.element,
+    message,
+    h('div', { class: 'buttons' }, button('Abbrechen', () => dialog.close()), submit)));
+  return openDialog(dialog);
+}
+
+/** Check-out (Modell aus `checkoutModel`): Start, Ende, Pause und, mit `model.notes`, die Notiz; die Kategorie steht als
+ *  Text. „Check-in verwerfen“ fragt nach. `save(values)` und `discard()` liefern eine Meldung oder `null`; mit einer
+ *  Meldung bleibt der Dialog offen und zeigt sie. Bei einer Sperre (`model.lock`) bleiben nur der Grund, das Verwerfen
+ *  und „Abbrechen“. */
+export function checkoutDialog(model, { save, discard: discardShift, cancel = () => {}, shiftStep = 0 }) {
+  const dialog = h('dialog', { 'aria-labelledby': 'checkout-title' });
+  const heading = h('h2', { id: 'checkout-title' }, model.title);
+  const message = h('div', { class: 'error-text', id: 'checkout-message', role: 'alert' }, '');
+  const discard = button('Check-in verwerfen', () => {
+    confirmDialog({ title: 'Check-in verwerfen?', text: 'Die laufende Schicht wird nicht gespeichert.', confirmLabel: 'Check-in verwerfen' },
+      async () => {
+        const failure = await discardShift();
+        if (failure) message.textContent = failure; else dialog.close();
+      });
+  }, 'link destructive');
+  if (model.lock) {
+    // „Abbrechen“ schließt nur: eine installierte Web-App ohne Zurück-Geste hätte sonst nur das Verwerfen als Ausweg.
+    dialog.append(h('div', {}, heading, h('p', { id: 'checkout-lock' }, model.lock.text), message,
+      footerButtons(
+        discard,
+        button('Abbrechen', () => { dialog.close(); cancel(); }))));
+    return openDialog(dialog);
+  }
+  const errors = { start: h('div', { class: 'field-error', role: 'status' }, ''),
+    end: h('div', { class: 'field-error', role: 'status' }, ''), notiz: h('div', { class: 'field-error', role: 'status' }, '') };
+  const check = () => {
+    const problems = rowProblems(values(), { notes: model.notes });
+    for (const key of Object.keys(errors)) errors[key].textContent = problems[key] ?? '';
+    start.input.setAttribute('aria-invalid', String(Boolean(problems.start)));
+    end.input.setAttribute('aria-invalid', String(Boolean(problems.end)));
+    message.textContent = '';
+    return Object.keys(problems).length === 0;
+  };
+  const start = shiftTimeField({ id: 'checkout-start', label: 'Start', value: model.start, stepMinutes: shiftStep, onChange: () => check() });
+  const end = shiftTimeField({ id: 'checkout-end', label: 'Ende', value: model.end, stepMinutes: shiftStep, onChange: () => check() });
+  const pause = h('input', { id: 'checkout-pause', type: 'number', inputmode: 'numeric', min: 0, step: TIME_STEP_MINUTES,
+    value: model.pause, onchange: () => { pause.value = snapPause(pause.value); } });
+  const note = model.notes && h('input', { id: 'checkout-notiz', type: 'text', autocomplete: 'off', value: '', oninput: () => check() });
+  const values = () => ({ start: start.input.value, end: end.input.value, pause: pause.value, notiz: note ? note.value : '' });
+  const submit = h('button', { type: 'submit', class: 'primary' }, 'Speichern');
+  dialog.append(h('form', { method: 'dialog', onsubmit: async (event) => {
+    event.preventDefault();
+    if (!check()) return;
+    submit.disabled = true;
+    const failure = await save(values());
+    submit.disabled = false;
+    if (failure) message.textContent = failure; else dialog.close();
+  } },
+    heading,
+    h('p', {}, model.kategorie || 'Keine Kategorie'),
+    h('div', { class: 'row' }, start.element, end.element),
+    errors.start, errors.end,
+    h('div', {}, h('label', { for: 'checkout-pause' }, 'Pause (Min)'), pause),
+    note && h('div', {}, h('label', { for: 'checkout-notiz' }, 'Notiz'), note),
+    errors.notiz,
+    message,
+    footerButtons(
+      discard,
+      button('Abbrechen', () => { dialog.close(); cancel(); }),
+      submit)));
   return openDialog(dialog);
 }
 
@@ -725,6 +885,7 @@ export function unpairDialog({ retry, confirm }) {
         h('li', {}, 'Alle Daten auf diesem Handy werden gelöscht.'),
         h('li', {}, 'Danach musst du neu koppeln.')));
     }
+    if (model?.runningText) lines.push(h('div', { class: 'hint warn', role: 'status' }, model.runningText));
     if (running) lines.push(h('p', { class: 'muted', role: 'status' }, 'Trennt …'));
     if (error) lines.push(h('div', { class: 'hint error', role: 'alert' }, error));
     body.replaceChildren(...lines);
@@ -918,7 +1079,7 @@ function lockSection(initial, handlers) {
 }
 
 /** Abschnitt „Zeiten verschieben“ (#500): Schrittweite des Wischs auf den Zeitfeldern des Tages-Editors, oder aus. */
-function shiftSection(model, handlers) {
+function shiftSection(model, handlers, { checkin = false } = {}) {
   const select = h('select', { id: 'shift-step', 'data-focus': 'shift-step' },
     model.options.map((option) => h('option', { value: String(option.value) }, option.label)));
   select.value = String(model.step);
@@ -931,7 +1092,8 @@ function shiftSection(model, handlers) {
   return h('section', { class: 'shift' },
     h('h3', {}, 'Zeiten verschieben'),
     h('label', { for: 'shift-step' }, 'Wischen auf den Zeitfeldern'), select,
-    h('p', { class: 'muted' }, 'Im Tages-Editor verschiebt ein waagerechter Zug auf den Zeitfeldern Start und Ende gemeinsam: nach rechts später, nach links früher.'));
+    h('p', { class: 'muted' }, 'Im Tages-Editor verschiebt ein waagerechter Zug auf den Zeitfeldern Start und Ende gemeinsam: nach rechts später, nach links früher.'
+      + (checkin ? ' Beim Check-in und Check-out verschiebt der Zug nur die berührte Zeit.' : '')));
 }
 
 /** Abschnitt „Notizen“: wo die Wochenliste die Notiz eines Slots zeigt. */
@@ -1213,11 +1375,71 @@ function pushPage({ push }, ctx) {
   ] }, ctx);
 }
 
+/** Seite „Check-in & Check-out“ (Modell aus `checkinPageModel`): Hauptschalter; Erinnerungen und Kategorien hängen daran
+ *  und sind ohne ihn ausgegraut. Jede Änderung wird sofort gespeichert; die Handler liefern danach das frische Modell,
+ *  und `sync` zeichnet Schalter, Auswahlen, Ausgrauen und den Hinweis zu Benachrichtigungen daraus. Scheitert das
+ *  Speichern, gilt wieder das letzte Modell und das Feld ist bedienbar. */
+function checkinPage(initial, ctx) {
+  const { handlers } = ctx;
+  let model = initial;
+  const dependents = [];
+  /** Führt `save` aus und zeichnet danach das gespeicherte (oder, bei einem Fehler, das vorige) Modell. */
+  const change = async (control, save) => {
+    control.disabled = true;
+    try {
+      model = await save();
+    } catch (error) {
+      logFailure('Check-in speichern', error);
+    } finally {
+      sync();
+      control.focus();
+    }
+  };
+  const main = h('input', { id: 'checkin-toggle', type: 'checkbox', role: 'switch', class: 'switch-input',
+    'data-focus': 'checkin-toggle',
+    onchange: () => change(main, () => handlers.setCheckinEnabled(main.checked)) });
+  const offsetField = (which, id, label) => {
+    const select = h('select', { id, 'data-focus': id },
+      model.options.map((option) => h('option', { value: option.value }, option.label)));
+    select.addEventListener('change', () => change(select, () => handlers.setCheckinOffset(which, select.value)));
+    return { select, nodes: [h('label', { for: id }, label), select] };
+  };
+  const remindIn = offsetField('in', 'checkin-remind-in', 'Erinnerung zum Check-in');
+  const remindOut = offsetField('out', 'checkin-remind-out', 'Erinnerung zum Check-out');
+  const categories = model.categories.map((category, index) => {
+    const toggle = h('input', { id: `checkin-category-${index}`, type: 'checkbox', role: 'switch', class: 'switch-input',
+      'data-focus': `checkin-category-${index}`,
+      onchange: () => change(toggle, () => handlers.setCheckinCategory(category.name, toggle.checked)) });
+    return { toggle, node: h('label', { class: 'switch', for: `checkin-category-${index}` }, h('span', {}, category.name), toggle) };
+  });
+  dependents.push(remindIn.select, remindOut.select, ...categories.map((entry) => entry.toggle));
+  const push = h('div', { class: 'hint info', role: 'status' },
+    h('p', {}, 'Für Erinnerungen müssen die Benachrichtigungen dieses Handys an sein.'),
+    button('Benachrichtigungen', () => void ctx.open('push', 'checkin-push'), '', { 'data-focus': 'checkin-push' }));
+  const sync = () => {
+    main.checked = model.enabled;
+    main.disabled = false;
+    remindIn.select.value = model.remindIn;
+    remindOut.select.value = model.remindOut;
+    model.categories.forEach((category, index) => { if (categories[index]) categories[index].toggle.checked = category.on; });
+    for (const control of dependents) control.disabled = !model.enabled;
+    push.hidden = !model.needsPush;
+  };
+  const content = [
+    h('section', { class: 'checkin-setting' },
+      h('label', { class: 'switch', for: 'checkin-toggle' }, h('span', {}, 'Check-in & Check-out bei Reservierungen'), main),
+      ...remindIn.nodes, ...remindOut.nodes, push),
+    categories.length > 0 && h('section', { class: 'checkin-categories' }, h('h3', {}, 'Kategorien'), categories.map((entry) => entry.node)),
+  ];
+  sync();
+  settingsPage({ id: 'checkin', title: PAGE_TITLES.checkin, content }, ctx);
+}
+
 /** Seite „Bedienung“: wo die Wochenliste Notizen zeigt (nur mit `slot_notes`) und die Schrittweite des Wischens. */
-function controlsPage({ shift, notes }, ctx) {
+function controlsPage({ shift, notes, checkin = false }, ctx) {
   settingsPage({ id: 'controls', title: PAGE_TITLES.controls, content: [
     notes && notesSection(notes, ctx.handlers),
-    shiftSection(shift, ctx.handlers),
+    shiftSection(shift, ctx.handlers, { checkin }),
   ] }, ctx);
 }
 
@@ -1357,7 +1579,7 @@ function debugPage(_model, ctx) {
 }
 
 const PAGES = {
-  push: pushPage, controls: controlsPage, security: securityPage, categories: categoriesPage,
+  push: pushPage, checkin: checkinPage, controls: controlsPage, security: securityPage, categories: categoriesPage,
   connection: connectionPage, about: aboutPage, debug: debugPage,
 };
 

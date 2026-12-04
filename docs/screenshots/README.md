@@ -20,7 +20,8 @@ aktuelle Oberfläche zeigt oder eine drei Releases alte.
 | `einstellungen-mobil-v1.30.0.png` | Einstellungen, Tab „Mobil" mit einem gekoppelten Demo-Handy |
 | `handy-woche-v1.30.0.png` | Handy-Web-App: Woche mit Notizen als eigene Zeile, heutigem Tag, Reservierung und „Noch ausstehend" |
 | `handy-editor-v1.30.0.png` | Handy-Web-App: Tages-Editor, Reiter „Arbeitszeit" mit Notizfeld und aufgeklappter Liste; 390 × 1580 Pixel, damit der ganze Dialog im Bild steht |
-| `handy-einstellungen-v--VERSION--.png` | Handy-Web-App: Einstellungen als Übersicht (Zustandskarte, Gruppen „Dieses Handy“ und „Mit dem Desktop“, je Zeile der Zustand) |
+| `handy-einstellungen-v--VERSION--.png` | Handy-Web-App: Einstellungen als Übersicht (Zustandskarte, Gruppen „Dieses Handy“ mit „Check-in & Check-out“ und „Mit dem Desktop“, je Zeile der Zustand) |
+| `handy-checkout-v--VERSION--.png` | Handy-Web-App: Check-out-Dialog einer laufenden Schicht (Projekt seit 08:00, Ende jetzt, Pause, Notiz) über der Woche |
 | `handy-kategorien-v--VERSION--.png` | Handy-Web-App: Einstellungen → Kategorien |
 | `handy-einrichtung-v1.30.0.png` | Handy-Web-App: Einrichtungs-Screen vor dem Koppeln (Chrome auf Android, User-Agent per CDP gesetzt) |
 
@@ -99,6 +100,15 @@ Was sich beim Aufnehmen ändert, ohne dass es im Bild stehen soll:
 - **Scrollleiste:** `html { scrollbar-gutter: stable }` hält in einem Desktop-Browser rechts 15 Pixel frei, die
   Kopfzeile der Einstellungen endet dann vor dem Bildrand. Ein Browser-Kontext mit `isMobile: true` (überlagernde
   Leisten wie am Handy) vermeidet das.
+- **Check-in & Check-out:** mit ausgeschalteten Benachrichtigungen trägt die Zeile in der Übersicht einen blauen
+  Hinweispunkt („Erinnerungen brauchen Benachrichtigungen“). Für die Übersicht beide Erinnerungen auf „Aus“ stellen.
+- **Uhrzeit:** Motive zu einer bestimmten Tageszeit (der Check-out mitten am Tag) brauchen dieselbe vorgestellte Uhr auf
+  beiden Seiten, sonst lehnt der Desktop den Abgleich ab („Uhr weicht ab“, mehr als 15 Minuten). Im Aufnahme-Skript
+  vor `pwa_devserver.running(...)` `mobile_routes.MobileContext` durch `functools.partial(..., now=…, today=…)` mit
+  demselben Versatz ersetzen, im Browser vor dem Laden `page.clock.install({ time })`.
+- **Mobil-Darstellung im Playwright-MCP:** dessen Browser-Kontext lässt sich nicht mit `isMobile` neu anlegen. Dieselbe
+  Wirkung (überlagernde Scrollleiste) hat CDP `Emulation.setDeviceMetricsOverride` mit `mobile: true`; die Einstellung
+  geht zwischen zwei Aufrufen verloren und gehört in denselben Aufruf wie die Aufnahme.
 - **Fokusrahmen:** ein Dialog setzt beim Öffnen den Fokus auf den ersten Knopf, im Bild steht dann ein gelber
   Rahmen. Per eingeschleustem CSS ausblenden (`:focus, :focus-visible { outline: none !important }`); `blur()` am
   fokussierten Knopf lässt den Screenshot in Playwright hängen.

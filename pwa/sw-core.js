@@ -36,6 +36,7 @@ export const PRECACHE = [
   './window-policy.js',
   './swipe-policy.js',
   './shift-policy.js',
+  './checkin.js',
   './browser-policy.js',
   './debug-info.js',
   './diagnose.js',

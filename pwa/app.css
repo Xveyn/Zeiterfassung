@@ -225,8 +225,9 @@ label.check[hidden] { display: none; }
 .field-error { color: var(--accent-text); font-size: .85rem; min-height: 0; margin: -8px 0 8px; }
 .field-error:empty { display: none; }
 .slot .row.shiftable, .slot .row.shiftable input { touch-action: pan-y; }   /* waagerechte Züge gehören dem Verschieben (#500) */
-.slot .shift-hint { margin: -6px 0 10px; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
-.slot .shift-hint.live { color: var(--text); font-weight: 600; }
+.time-shift, .time-shift input { touch-action: pan-y; }   /* dasselbe für eine einzelne Zeit (Check-in, Check-out) */
+.slot .shift-hint, .time-shift .shift-hint { margin: -6px 0 10px; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+.slot .shift-hint.live, .time-shift .shift-hint.live { color: var(--text); font-weight: 600; }
 .shift select, .notes-setting select { display: block; margin: 4px 0 8px; }
 .slot .net { display: flex; justify-content: space-between; font-size: .85rem; color: var(--muted); }
 .slot .net b { color: var(--ok); font-weight: 600; }
@@ -390,3 +391,11 @@ dialog[open]::backdrop { animation: backdrop-in .18s ease-out; }
 .hint.ok { border-color: var(--ok); }
 .unpair-dialog .unpair-folgen { margin: 0 0 8px; padding-left: 20px; }
 .unpair-dialog .unpair-folgen li { margin-bottom: 4px; }
+
+/* Laufende Schicht (Woche) und Check-in im Tages-Editor; nur Tokens, Flächen sind --cell bzw. die der Zelle. */
+.running-line { color: var(--ok); font-weight: 600; }
+.running-hint p { margin: 0 0 6px; }
+.checkin-planned { margin: 0 0 10px; }
+.checkin-planned h3 { margin: 0 0 6px; font-size: 1rem; }
+.checkin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; }
+.checkin-row[hidden], .checkin-planned[hidden], .running-hint[hidden] { display: none; }

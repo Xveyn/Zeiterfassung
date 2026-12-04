@@ -259,3 +259,30 @@ test('switching reminders off during a run registers and sends nothing more', as
   assert.equal(relay.registered, 0);
   assert.equal(relay.plans.length, 0);
 });
+
+test('a plan is sent without a reminders block when check-in reminders are set', async () => {
+  const { relay, sync, kinds } = await phone({ meta: { reminders: null, checkin_enabled: true, checkin_remind_in: -5 } });
+
+  assert.equal(await sync(), 'sent');
+
+  assert.deepEqual(await kinds(relay.plans[0]), ['checkin']);
+});
+
+test('switching check-in off after such a plan sends one empty plan, then skips', async () => {
+  const { store, relay, sync } = await phone({ meta: { reminders: null, checkin_enabled: true } });
+  await sync();
+  await store.setMeta({ checkin_enabled: false });
+
+  assert.equal(await sync(), 'sent');
+  assert.deepEqual(relay.plans.at(-1).items, []);
+  assert.equal(await sync(), 'skipped');
+  assert.equal(relay.plans.length, 2);
+});
+
+test('nothing is sent without reminders block, without check-in reminders and without an earlier plan', async () => {
+  for (const meta of [{ reminders: null }, { reminders: null, checkin_enabled: true, checkin_remind_in: null, checkin_remind_out: null }]) {
+    const { relay, sync } = await phone({ meta });
+    assert.equal(await sync(), 'skipped');
+    assert.equal(relay.plans.length, 0);
+  }
+});

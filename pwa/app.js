@@ -6,7 +6,8 @@ import { addDays, formatDateDe, isIsoDate, localIsoDate } from './minutes.js';
 import { weekdayKey } from './defaults.js';
 import { reservationEditable } from './reservations.js';
 import { blockOf } from './sick.js';
-import { testResultText } from './push-message.js';
+import { buildShift, checkinPageModel, checkinPromptModel, offsetFromOption, checkinRows, checkoutModel, findCheckinRow, forgottenCheckout, runningHint, withoutShiftSlot } from './checkin.js';
+import { clickAction, testResultText } from './push-message.js';
 import { idbKeyStore } from './push-blob.js';
 import { permissionState } from './push-policy.js';
 import { createPushScheduler } from './push-scheduler.js';
@@ -16,7 +17,7 @@ import { DEFAULT_WISH, aheadDays, olderState } from './window-policy.js';
 import { DEFAULT_DEVICE_NAME, PROTOCOL, deviceNameFromUserAgent, isPairFragment, parseHostPort, parsePairLink } from './pairing.js';
 import { openDatabase, requestPersistentStorage } from './db.js';
 import { VaultError, createVaultAdapter, idbVaultKeyStore } from './vault.js';
-import { Store } from './store.js';
+import { CheckinError, Store } from './store.js';
 import { SyncClient, SyncError, clockSkewMs } from './sync.js';
 import { isPaired } from './transport.js';
 import { shouldQueue, shouldSync } from './sync-policy.js';
@@ -39,7 +40,7 @@ import { describeRepair, repairServiceWorker } from './sw-repair.js';
 import { createUnpairRunner } from './unpair.js';
 import { clear, focusByKey, focusState, h } from './dom.js';
 import {
-  conflictsDialog, confirmDialog, editorDialog, fatalView, hintsHost, historySettled, pairView,
+  checkinDialog, checkoutDialog, conflictsDialog, confirmDialog, editorDialog, fatalView, hintsHost, historySettled, pairView,
   lockDialog, patchHints, scanDialog, settingsDialog, sickDialog, statusBar, unpairDialog, vaultView, weekView,
 } from './views.js';
 import { canScan, scanForPairLink } from './scanner.js';
@@ -59,6 +60,13 @@ const PUSH_JOB_WAIT_MS = 3000;          // so lange wartet das Trennen auf einen
 
 /** Vergleichswert der Kategorien (Namen und Standardzeiten) einer Meta. */
 const categoriesSignature = (meta) => blockSignature(meta.categories, meta.defaults?.category_times ?? {});
+
+/** Rückfrage, bevor Check-in oder Check-out einen geänderten Tages-Editor schließt. */
+const DISCARD_EDITS = { title: 'Änderungen verwerfen?', text: 'Die Änderungen an diesem Tag sind noch nicht gespeichert.',
+  confirmLabel: 'Verwerfen' };
+
+/** Uhrzeit des Handys als `HH:MM`; Rückfrage und Check-out runden selbst auf 5 Minuten. */
+const clockTime = (date) => `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 
 class App {
   constructor(root, store, client, initialHash = location.hash,
@@ -116,6 +124,7 @@ class App {
     this.queued = false;
     this.reloading = false;
     this.shell = null;          // persistente Teile der Wochenansicht (Hinweise, Statuszeile)
+    this.editor = null;         // der offene Tages-Editor: Check-in und Check-out schließen ihn
     this.lastFocusKey = null;
     this.hintHandlers = {
       pair: () => { this.screen = 'pair'; this.render(); },
@@ -125,6 +134,7 @@ class App {
       // Hinweise bleiben über Renders stehen: der Stand wird beim Klick gelesen, nicht beim Bau.
       conflicts: () => conflictsDialog(this.conflictList(), { openDay: (date) => this.openDay(date) }),
       persist: () => this.askPersistentStorage(),
+      checkout: () => this.openCheckout(),
       dismiss: (id) => this.dismissHint(id),
     };
   }
@@ -187,7 +197,7 @@ class App {
     this.render();
     this.trigger('start');
     this.updatePushSchedule();
-    this.openDayFromLink();
+    this.openFromLink();
   }
 
   // --- Sperre (#490) -----------------------------------------------------------------------------
@@ -273,20 +283,58 @@ class App {
 
   // --- Benachrichtigungen (#331) -----------------------------------------------------------------
 
-  /** Ein Klick auf eine Benachrichtigung öffnet die App mit `?open=<Tag>`, eine schon offene bekommt
-   *  den Tag als Nachricht des Service Workers. */
-  openDayFromLink() {
-    const date = new URLSearchParams(location.search).get('open');
-    if (date === null) return;
-    history.replaceState(null, '', location.pathname + location.hash);
-    if (isIsoDate(date) && this.paired && this.screen === 'week') this.openDay(date);
+  /** Ein Klick auf eine Benachrichtigung öffnet die App mit `?open=<Tag>`, `?checkin=<Tag>&s=&e=` oder `?checkout=1`, eine
+   *  schon offene bekommt dieselbe Aktion als Nachricht des Service Workers. Beim Start gewinnt eine Klick-Adresse; sonst
+   *  öffnet einmal der Check-out-Dialog einer vergessenen Schicht. Alles Öffnende geht über die Sperre. */
+  openFromLink() {
+    const action = clickAction(location.search);
+    const params = new URLSearchParams(location.search);
+    const scrubbed = ['open', 'checkin', 's', 'e', 'checkout'].filter((name) => params.has(name));
+    if (scrubbed.length > 0) {
+      for (const name of scrubbed) params.delete(name);
+      const rest = params.toString();
+      history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash);
+    }
+    if (!this.paired || this.screen !== 'week') return;
+    if (action) {
+      this.runClickAction(action);
+      return;
+    }
+    const shift = this.store.getMeta().checkin_shift;
+    if (shift && forgottenCheckout({ shift, today: localIsoDate(new Date()) })) {
+      this.lockCtl.openAction(() => this.openCheckout());
+    }
+  }
+
+  /** Die Aktion einer Benachrichtigung; nichts öffnet über der Sperre. Rechnet erst beim Ausführen, mit dem Stand von dann. */
+  runClickAction(action) {
+    if (action.type === 'day') {
+      this.openDay(action.date);
+    } else if (action.type === 'checkout') {
+      this.lockCtl.openAction(() => this.openCheckout());
+    } else if (action.type === 'checkin') {
+      this.lockCtl.openAction(() => {
+        const meta = this.store.getMeta();
+        const rows = checkinRows({
+          date: action.date, today: localIsoDate(new Date()), meta,
+          reservation: this.store.getReservation(action.date), day: this.store.getDay(action.date),
+        });
+        const row = findCheckinRow(rows, action);
+        if (row && row.state === 'ready') this.startCheckin(action.date, row.index);
+        else this.showDay(action.date);
+      });
+    }
   }
 
   listenForNotificationClicks() {
     if (!('serviceWorker' in navigator)) return;
     navigator.serviceWorker.addEventListener('message', (event) => {
       const data = event.data;
-      if (data && data.type === 'OPEN_DAY' && isIsoDate(data.date) && this.paired && this.screen === 'week') this.openDay(data.date);
+      if (!data || !this.paired || this.screen !== 'week') return;
+      if (data.type === 'OPEN_DAY' && isIsoDate(data.date)) this.runClickAction({ type: 'day', date: data.date });
+      else if (data.type === 'OPEN_CHECKIN' && isIsoDate(data.date) && typeof data.start === 'string' && typeof data.end === 'string') {
+        this.runClickAction({ type: 'checkin', date: data.date, start: data.start, end: data.end });
+      } else if (data.type === 'OPEN_CHECKOUT') this.runClickAction({ type: 'checkout' });
     });
   }
 
@@ -380,7 +428,7 @@ class App {
         reached = reachedAfterSyncError(error);
       }
       const meta = this.store.getMeta();
-      model = unpairDialogModel({ reached, openDays: this.store.pendingCount(), desktopUnpair: meta.desktop_unpair });
+      model = unpairDialogModel({ reached, openDays: this.store.pendingCount(), desktopUnpair: meta.desktop_unpair, running: meta.checkin_shift });
       dialog.update({ phase: 'ready', model });
     };
     const confirm = async () => {
@@ -644,15 +692,19 @@ class App {
     }
     const meta = this.store.getMeta();
     const conflicts = this.conflictList();
+    const today = localIsoDate(new Date());
+    // Die laufende Schicht steht unabhängig von Hauptschalter und Kategorie: abgeschaltet verschwindet sie nicht still.
+    const shift = meta.checkin_shift;
     const model = weekModel({
-      getDay: (date) => this.store.getDay(date), anchor: this.anchor, today: localIsoDate(new Date()),
+      getDay: (date) => this.store.getDay(date), anchor: this.anchor, today,
       conflictDates: conflicts.map((conflict) => conflict.date), windowDays: meta.window_days, aheadDays: aheadDays(meta.window_ahead),
       getReservation: (date) => this.store.getReservation(date), reservationsEnabled: meta.reservations_enabled,
       slotOrder: meta.slot_order, noteDisplay: meta.note_display,
       sickDays: meta.sick, sickEnabled: meta.sick_capable,
+      shift,
     });
     model.older = olderModel(olderState({
-      firstDay: model.days[0].date, today: localIsoDate(new Date()), windowDays: meta.window_days,
+      firstDay: model.days[0].date, today, windowDays: meta.window_days,
       windowMax: meta.window_max, maxKnown: meta.window_max_known, acked: meta.window_wish_acked,
     }));
     const hints = hintsModel({
@@ -660,6 +712,7 @@ class App {
       dismissedAt: meta.storage_hint_dismissed_at, persistRefused: this.persistRefused,
       updateReady: this.updateReady, conflictCount: conflicts.length,
       errorDays: this.store.errorCount(), errorEnv: this.errorEnv(meta.address ? `${meta.address.host}:${meta.address.port}` : '', meta.transport),
+      missingCheckout: shift && forgottenCheckout({ shift, today }),
     });
     if (!this.shell) this.shell = this.buildShell();
     patchHints(this.shell.hints, hints, this.hintHandlers);
@@ -897,6 +950,29 @@ class App {
         await this.store.setMeta({ shift_step_minutes: step });
         return step;
       },
+      setCheckinEnabled: async (on) => {
+        await this.store.setMeta({ checkin_enabled: on === true });
+        this.render();
+        this.updatePushSchedule();
+        return this.checkinPageNow();
+      },
+      setCheckinOffset: async (which, value) => {
+        const offset = offsetFromOption(value);
+        await this.store.setMeta(which === 'in' ? { checkin_remind_in: offset } : { checkin_remind_out: offset });
+        this.render();
+        this.updatePushSchedule();
+        return this.checkinPageNow();
+      },
+      setCheckinCategory: async (name, on) => {
+        const trimmed = String(name).trim();
+        await this.store.updateMeta((fresh) => {
+          const off = (Array.isArray(fresh.checkin_off_categories) ? fresh.checkin_off_categories : []).filter((entry) => entry !== trimmed);
+          return { checkin_off_categories: on ? off : [...off, trimmed] };
+        });
+        this.render();
+        this.updatePushSchedule();
+        return this.checkinPageNow();
+      },
       setNoteDisplay: async (value) => {
         const display = normalizeNoteDisplay(value);
         await this.store.setMeta({ note_display: display });
@@ -939,10 +1015,16 @@ class App {
     void this.notifyPushWatchers();
   }
 
+  /** Das Modell der Seite „Check-in & Check-out“ aus dem gespeicherten Stand von jetzt (Rückgabe der Handler). */
+  async checkinPageNow() {
+    return checkinPageModel({ meta: this.store.getMeta(), pushState: await this.pushState() });
+  }
+
   /** Die Übersicht der Einstellungen aus dem Stand von jetzt (`settingsOverview`). */
   async settingsOverviewNow() {
     const meta = this.store.getMeta();
     const lock = this.lockModelNow();
+    const pushState = await this.pushState();
     const categories = categoriesModel({
       categories: meta.categories, defaults: meta.defaults, writable: meta.settings_writable, edit: meta.categories_edit,
     });
@@ -951,8 +1033,9 @@ class App {
         online: this.online, failed: Boolean(this.lastError), desktopName: meta.desktop_name, lastSyncAt: meta.server_time,
         tokenUntil: localDateDe(meta.token_expires_at),
       },
-      push: { state: await this.pushState(), lastError: this.pushError, desktopReady: Boolean(meta.reminders) },
+      push: { state: pushState, lastError: this.pushError, desktopReady: Boolean(meta.reminders) },
       controls: { notes: meta.slot_notes ? normalizeNoteDisplay(meta.note_display) : null, shiftStep: meta.shift_step_minutes },
+      checkin: meta.reservations_enabled ? { meta, pushState } : null,
       security: { lockAvailable: lock.available, lockOn: lock.on, persistent: this.persistent },
       categories: { count: categories.rows.length, writable: Boolean(meta.settings_writable), error: meta.categories_edit?.error ?? null },
       connection: { desktopName: meta.desktop_name, transport: meta.transport, outdated: desktopHint(meta) !== '' },
@@ -971,8 +1054,14 @@ class App {
         if (this.locked) return null;
         return { push };
       }
+      case 'checkin': {
+        const model = checkinPageModel({ meta, pushState: await this.pushState() });
+        if (this.locked) return null;
+        return model;
+      }
       case 'controls':
         return {
+          checkin: Boolean(meta.reservations_enabled),
           shift: { step: normalizeShiftStep(meta.shift_step_minutes), options: shiftOptions() },
           notes: meta.slot_notes ? { display: normalizeNoteDisplay(meta.note_display), options: NOTE_DISPLAY_OPTIONS } : null,
         };
@@ -1043,9 +1132,11 @@ class App {
     const startWith = editorStartTab({ date, today, reservationOn, lock });
     // Notizfeld nur, wenn der Desktop Notizen versteht (#519); ohne bleibt alles wie vorher, kein `notiz` im Slot.
     const notes = Boolean(meta.slot_notes);
+    const shift = meta.checkin_shift;
     const dialog = editorDialog({
       title: dayTitle(date),
-      rows: editorRows(day, meta.defaults, weekdayKey(date), reservation, { order: meta.slot_order }),
+      // Die Vorbelegung (#376) schlägt den eingecheckten Slot nicht vor: er kommt mit dem Check-out.
+      rows: editorRows(day, meta.defaults, weekdayKey(date), withoutShiftSlot(reservation, day, shift, date), { order: meta.slot_order }),
       categories: meta.categories,
       defaults: meta.defaults,
       weekday: weekdayKey(date),
@@ -1065,10 +1156,16 @@ class App {
       // „Krank melden“ nur mit Fähigkeit des Desktops, im Fenster und nicht an einem Krankheitstag (dort sperrt `lock`).
       reportSick: canReportSick({ date, today, meta }),
       reservationLock: reservationLock({ date, meta }),
+      // Eincheckbar nach Schaltern und Kategorie (`checkinRows`); der Lauf-Hinweis steht an seinem Tag immer, damit eine
+      // Schicht auscheckbar bleibt, auch wenn Feature, Kategorie oder Reservierungen inzwischen aus sind.
+      checkin: { rows: checkinRows({ date, today, meta, reservation, day }), running: shift?.date === date ? runningHint(shift) : null },
     }, {
       loadOlder: () => { dialog.close(); void this.loadOlder(lock.wish); },
       reportSick: (editor) => this.reportSick(date, editor),
       removeSick: (editor) => this.removeSick(date, editor),
+      startCheckin: (index) => this.startCheckin(date, index),
+      // Ohne Schicht (inzwischen in einem anderen Tab ausgecheckt) zeigt der Editor einen alten Stand: er schließt.
+      openCheckout: () => { if (!this.openCheckout()) dialog.close(); },
       save: async (kind, rows) => {
         if (kind === 'reservation') {
           // Wie bei der Arbeitszeit mit dem Stand von jetzt: ein Abgleich bei offenem Editor kann den Tag krank gemacht haben.
@@ -1128,8 +1225,130 @@ class App {
         this.scheduleSyncAfterSave();
       }),
     });
+    this.editor = dialog;
     // Der Opener wird bei jedem Render ersetzt; der Browser kann den Fokus nach dem Schließen nicht zurückgeben.
-    dialog.addEventListener('close', () => { focusByKey(this.root, returnKey); });
+    dialog.addEventListener('close', () => {
+      if (this.editor === dialog) this.editor = null;
+      focusByKey(this.root, returnKey);
+    });
+  }
+
+  // --- Check-in & Check-out (#582) ---------------------------------------------------------------
+
+  /** „Check-in“ für den Slot `index` der Reservierung von `date`. Trägt der offene Editor Änderungen, fragt die App
+   *  zuerst: der Check-in schließt ihn, die Eingaben gingen sonst still verloren. */
+  startCheckin(date, index) {
+    if (this.editor?.isDirty()) {
+      confirmDialog(DISCARD_EDITS, () => this.promptCheckin(date, index));
+      return;
+    }
+    this.promptCheckin(date, index);
+  }
+
+  /** Die Rückfrage zum Check-in, gerechnet mit dem Stand von jetzt. Ist der Slot nicht mehr eincheckbar (ein Abgleich
+   *  hat ihn erledigt, ein anderer Tab hat eingecheckt), öffnet der Tag neu und zeigt, warum. */
+  promptCheckin(date, index) {
+    const meta = this.store.getMeta();
+    const now = new Date();
+    const today = localIsoDate(now);
+    const row = checkinRows({ date, today, meta, reservation: this.store.getReservation(date), day: this.store.getDay(date) })
+      .find((candidate) => candidate.index === index);
+    if (!row || row.state !== 'ready') {
+      this.editor?.close();
+      this.render();
+      this.openDay(date);
+      return;
+    }
+    checkinDialog(checkinPromptModel({ shift: { slot: row.slot }, nowTime: clockTime(now) }), {
+      shiftStep: normalizeShiftStep(meta.shift_step_minutes),
+      confirm: async (start) => {
+        // Wie beim Speichern im Editor mit dem Stand von jetzt: ein Abgleich kann den Tag krank gemacht haben.
+        const current = this.store.getMeta();
+        const lock = editLock({ date, today: localIsoDate(new Date()), meta: current, hasRecord: true });
+        if (lock) return lock.text;
+        try {
+          await this.store.checkin(buildShift({ date, slot: row.slot, started: start, defaults: current.defaults }));
+        } catch (error) {
+          this.render();                // `running`: der Store hat neu geladen, die Woche zeigt die laufende Schicht
+          return String(error?.message ?? error);
+        }
+        // Nach dem Schreiben öffnet nichts mehr; Woche und Erinnerungsplan ziehen auch nach, wenn inzwischen gesperrt ist.
+        this.editor?.close();
+        this.render();
+        this.updatePushSchedule();
+        return null;
+      },
+    });
+  }
+
+  /** „Check-out“ der laufenden Schicht (Editor, Hinweis der Woche); `false`, wenn keine läuft (dann öffnet nichts).
+   *  Trägt der offene Editor Änderungen, fragt die App zuerst: Check-out und Verwerfen schließen ihn. */
+  openCheckout() {
+    if (!this.store.getMeta().checkin_shift) {
+      this.render();
+      return false;
+    }
+    if (this.editor?.isDirty()) confirmDialog(DISCARD_EDITS, () => this.showCheckout());
+    else this.showCheckout();
+    return true;
+  }
+
+  /** Der Check-out-Dialog der Schicht, die jetzt läuft. Speichern und Verwerfen gelten nur ihr: läuft inzwischen eine
+   *  andere (ein zweiter Tab), lehnt der Store mit `none` ab. Die Sperre des Tages (`editLock`, an einem Krankheitstag)
+   *  gilt beim Öffnen und beim Speichern, jeweils mit dem Stand von jetzt. Jeder Fehler steht im Dialog, und die Schicht
+   *  läuft weiter. Nach dem Schreiben öffnet nichts mehr (wie beim Check-in). */
+  showCheckout() {
+    const meta = this.store.getMeta();
+    const shift = meta.checkin_shift;
+    // Während der Rückfrage ausgecheckt (anderer Tab): nichts mehr zu tun.
+    if (!shift) {
+      this.render();
+      return;
+    }
+    const now = new Date();
+    const today = localIsoDate(now);
+    checkoutDialog(checkoutModel({
+      shift, meta, day: this.store.getDay(shift.date), today, nowTime: clockTime(now),
+      lock: editLock({ date: shift.date, today, meta, hasRecord: true }),
+    }), {
+      shiftStep: normalizeShiftStep(meta.shift_step_minutes),
+      save: async ({ start, end, pause, notiz }) => {
+        const lock = editLock({ date: shift.date, today: localIsoDate(new Date()), meta: this.store.getMeta(), hasRecord: true });
+        if (lock) return lock.text;
+        try {
+          await this.store.checkout({ start, end, pause: pause === '' ? 0 : Number(pause), notiz: notiz.trim(), shift });
+        } catch (error) {
+          this.render();
+          // Die Schicht des Dialogs läuft nicht mehr (anderer Tab): nichts mehr zu tun, die Woche zeigt den neuen Stand.
+          if (error instanceof CheckinError && error.kind === 'none') {
+            this.editor?.close();
+            return null;
+          }
+          return String(error?.message ?? error);
+        }
+        this.editor?.close();
+        this.render();
+        this.scheduleSyncAfterSave();
+        return null;
+      },
+      discard: async () => {
+        try {
+          await this.store.discardShift(shift);
+        } catch (error) {
+          this.render();
+          if (error instanceof CheckinError && error.kind === 'none') {
+            this.editor?.close();
+            return null;
+          }
+          return String(error?.message ?? error);
+        }
+        this.editor?.close();
+        this.render();
+        this.updatePushSchedule();
+        return null;
+      },
+    });
+    return true;
   }
 
   /** „Krank melden“ ab `date`, über dem Tages-Editor. Gemeldet wird erst die Krankheit, dann werden mit Häkchen die

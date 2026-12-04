@@ -336,7 +336,10 @@ Verschiebung („+10 min“).
     für die laufende Schicht. Das gilt auch, wenn ihre Kategorie oder das Feature inzwischen ausgeschaltet
     wurde; der Slot, an dessen Stelle sie steht, bekommt dann keine weiteren Erinnerungen.
   - Doppelt ist damit nichts: „Zeit nicht erfasst“ und `checkout` gelten nie gleichzeitig.
-  - Abstand „aus“ heißt: keine Erinnerung dieser Art.
+  - Abstand „aus“ heißt: keine Erinnerung dieser Art. **Ausnahme:** Steht „Erinnerung zum Check-out“ auf „aus“, behält
+    der Slot einer laufenden Schicht „Zeit nicht erfasst“ zum geplanten Ende (sofern der Desktop
+    Reservierungs-Erinnerungen an hat). Sonst bliebe eine laufende Schicht ohne jede Meldung, gegen die Zusage
+    „nie keine“ (vom Nutzer so entschieden, nach dem Review des Plans).
 - **Unabhängig vom Erinnerungs-Schalter des Desktops.** Geplant und gesendet wird auch, wenn die Antwort
   keinen `reminders`-Block trägt oder er aus ist, sofern Einchecken-Erinnerungen gesetzt sind. Nötig ist nur der
   Zustand `on` der Benachrichtigungen dieses Handys. `push-policy.shouldSchedule` wird entsprechend erweitert.

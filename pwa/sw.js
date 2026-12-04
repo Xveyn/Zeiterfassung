@@ -9,7 +9,7 @@
 import { CACHE_NAME, CACHE_PREFIX, PRECACHE, shouldHandle } from './sw-core.js';
 import { idbKeyStore, open } from './push-blob.js';
 import { logFailure, setLogSink } from './diagnose.js';
-import { TEST_PAYLOAD, clickTarget, describe, describeTest } from './push-message.js';
+import { TEST_PAYLOAD, clickAction, clickTarget, describe, describeTest } from './push-message.js';
 import { createDebugLog } from './debug-log.js';
 import { idbLogStore } from './log-store.js';
 
@@ -77,7 +77,7 @@ self.addEventListener('push', (event) => {
   })());
 });
 
-// Klick: ein offenes Fenster bekommt den Tag per Nachricht, sonst öffnet sich die App am Tag.
+// Klick: ein offenes Fenster bekommt Tag oder Aktion per Nachricht, sonst öffnet sich die App am Tag.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const scope = self.registration.scope;
@@ -90,7 +90,9 @@ self.addEventListener('notificationclick', (event) => {
       return;
     }
     await mine.focus();
-    const date = new URL(target).searchParams.get('open');
-    if (date) mine.postMessage({ type: 'OPEN_DAY', date });
+    const action = clickAction(new URL(target).search);
+    if (action?.type === 'day') mine.postMessage({ type: 'OPEN_DAY', date: action.date });
+    else if (action?.type === 'checkin') mine.postMessage({ type: 'OPEN_CHECKIN', date: action.date, start: action.start, end: action.end });
+    else if (action?.type === 'checkout') mine.postMessage({ type: 'OPEN_CHECKOUT' });
   })());
 });
