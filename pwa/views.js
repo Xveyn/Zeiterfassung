@@ -727,21 +727,24 @@ export function checkinDialog(model, { confirm, shiftStep = 0 }) {
 }
 
 /** Check-out (Modell aus `checkoutModel`): Start, Ende, Pause und, mit `model.notes`, die Notiz; die Kategorie steht als
- *  Text. „Check-in verwerfen“ fragt nach. `save(values)` liefert eine Meldung oder `null`. Bei einer Sperre
- *  (`model.lock`) bleiben nur der Grund und das Verwerfen. */
+ *  Text. „Check-in verwerfen“ fragt nach. `save(values)` und `discard()` liefern eine Meldung oder `null`; mit einer
+ *  Meldung bleibt der Dialog offen und zeigt sie. Bei einer Sperre (`model.lock`) bleiben nur der Grund und das Verwerfen. */
 export function checkoutDialog(model, { save, discard: discardShift, cancel = () => {}, shiftStep = 0 }) {
   const dialog = h('dialog', { 'aria-labelledby': 'checkout-title' });
   const heading = h('h2', { id: 'checkout-title' }, model.title);
+  const message = h('div', { class: 'error-text', id: 'checkout-message', role: 'alert' }, '');
   const discard = button('Check-in verwerfen', () => {
     confirmDialog({ title: 'Check-in verwerfen?', text: 'Die laufende Schicht wird nicht gespeichert.', confirmLabel: 'Check-in verwerfen' },
-      () => { discardShift(); dialog.close(); });
+      async () => {
+        const failure = await discardShift();
+        if (failure) message.textContent = failure; else dialog.close();
+      });
   }, 'link destructive');
   if (model.lock) {
-    dialog.append(h('div', {}, heading, h('p', { id: 'checkout-lock' }, model.lock.text),
+    dialog.append(h('div', {}, heading, h('p', { id: 'checkout-lock' }, model.lock.text), message,
       h('div', { class: 'buttons' }, discard)));
     return openDialog(dialog);
   }
-  const message = h('div', { class: 'error-text', id: 'checkout-message', role: 'alert' }, '');
   const errors = { start: h('div', { class: 'field-error', role: 'status' }, ''),
     end: h('div', { class: 'field-error', role: 'status' }, ''), notiz: h('div', { class: 'field-error', role: 'status' }, '') };
   const check = () => {

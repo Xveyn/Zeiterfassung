@@ -719,10 +719,17 @@ test('the check-out dialog checks its fields like the editor and asks before dis
 
 test('a locked check-out offers only the reason and discarding', () => {
   const out = fn('checkoutDialog');
-  const locked = /if \(model\.lock\) \{([\s\S]*?)\n  \}\n/.exec(out)?.[1] ?? assert.fail('Sperrzweig fehlt');
+  const locked = /if \(model\.lock\) \{([\s\S]*?)\n {2}\}\n/.exec(out)?.[1] ?? assert.fail('Sperrzweig fehlt');
   assert.match(locked, /model\.lock\.text/);
   assert.match(locked, /discard/);
+  assert.match(locked, /message/);                                     // ein gescheitertes Verwerfen steht auch hier
   assert.doesNotMatch(locked, /Speichern|Abbrechen|shiftTimeField|type: 'submit'/);
+});
+
+test('discarding waits for the result: a failure stays in the open dialog, the shift keeps running', () => {
+  const out = fn('checkoutDialog');
+  assert.match(out, /async \(\) => \{\s*const failure = await discardShift\(\);\s*if \(failure\) message\.textContent = failure; else dialog\.close\(\);\s*\}/);
+  assert.ok(out.indexOf("id: 'checkout-message'") < out.indexOf('if (model.lock)'), 'die Meldung entsteht vor dem Sperrzweig');
 });
 
 test('the hint line of the dialogs is muted text and its live value normal text', () => {
