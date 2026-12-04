@@ -147,6 +147,17 @@ const DEFAULT_META = Object.freeze({
  *  Warteschlange geschrieben hat: ein anderer Tab oder die Antwort eines Abgleichs. */
 export const MAX_WRITE_ATTEMPTS = 5;
 
+/** Pause vor dem `attempt`-ten Neuversuch (1, 2, …): Obergrenze 5, 10, 20, 40 ms, die Dauer zufällig zwischen der Hälfte
+ *  und dem Ganzen. Ohne Pause ist ein Tab, der einen Stoß Schreibvorgänge in seiner Warteschlange hat, bei jedem Versuch
+ *  schneller als der andere, und der gibt nach `MAX_WRITE_ATTEMPTS` auf. Ein `setTimeout`, damit die Makrotasks des
+ *  anderen Tabs dazwischen laufen können; die Streuung verhindert, dass zwei Verlierer im Gleichschritt bleiben.
+ *  @param {number} attempt
+ *  @returns {Promise<void>} */
+function retryPause(attempt) {
+  const cap = 5 * 2 ** Math.min(attempt - 1, 3);
+  return new Promise((resolve) => { setTimeout(resolve, cap * (0.5 + Math.random() / 2)); });
+}
+
 const MAX_RESERVATIONS_PER_REQUEST = 400;      // Gegenstück zu `MAX_RESERVATIONS` in src/mobile_reservations.py
 const MAX_SICK_PER_REQUEST = 400;              // Gegenstück zu `MAX_SICK_DAYS` in src/mobile_sick.py
 const FUTURE_LIMIT_MS = 14 * 60 * 1000;
@@ -447,6 +458,7 @@ export class Store {
       /** @type {Meta | null} */
       let fresh = null;
       for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+        if (attempt > 0) await retryPause(attempt);
         if (this._frozen) return this.getMeta();
         const { value, baseline } = await this._adapter.read('meta', 'meta');
         if (this._frozen) return this.getMeta();
@@ -1044,6 +1056,11 @@ export class Store {
       }
       // Der Speicher trägt die verworfene Rechnung: erst alles Eigene ankommen lassen, dann ganz aus der Datenbank.
       if (this._frozen) return false;
+      // Vor dem Neuladen kurz warten (`retryPause`), aber nicht nach dem letzten Versuch.
+      if (attempt + 1 < MAX_WRITE_ATTEMPTS) {
+        await retryPause(attempt + 1);
+        if (this._frozen) return false;
+      }
       await this._settle();
       if (this._frozen) return false;
       await this.load();

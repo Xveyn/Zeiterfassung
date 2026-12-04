@@ -2374,6 +2374,22 @@ bothModes('re-pairing in this tab starts the counter at the pairing values', asy
   }
 });
 
+bothModes('a burst of meta writes in one tab does not make another tab\'s write fail', async () => {
+  const { stores: [a, b], backend } = await tabs(2);
+
+  const burst = [];
+  for (let i = 1; i <= 20; i += 1) {
+    burst.push(a.setMeta({ box_have: i }));
+    if (i % 4 === 0) burst.push(a.updateMeta(() => ({ relay_secret: `R${i}` })));
+  }
+  const other = b.setMeta({ note_display: 'inline' });
+
+  await Promise.all([...burst, other]);
+
+  const meta = (await fresh(backend)).getMeta();
+  assert.deepEqual([meta.box_have, meta.note_display], [20, 'inline']);
+});
+
 test('setMeta changes memory at once, before the write has arrived', async () => {
   const { store, inner, holdAt } = await gatedStore();
   const gate = holdAt('batch');

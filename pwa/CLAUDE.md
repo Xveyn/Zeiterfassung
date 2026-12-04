@@ -62,7 +62,8 @@ ES-Module flach im Ordner:
   schreibt bei einer Abweichung nichts, sondern wirft `StaleWriteError`. `createMemoryBackend()` mit mehreren
   `createMemoryAdapter(backend)` stellt in Tests mehrere Tabs nach. Die Meta schreibt nur `updateMeta(fn)` (und
   `applyResponse`): frisch lesen, normalisieren, `fn` auf dem frischen Stand, bedingt schreiben, bei Abweichung bis zu
-  `MAX_WRITE_ATTEMPTS` (5) Versuche; je Store eine Warteschlange, die Schreibvorgänge eines Tabs laufen in
+  `MAX_WRITE_ATTEMPTS` (5) Versuche, vor jedem Neuversuch eine kurze gestreute Pause (`retryPause`, 5 bis 40 ms Obergrenze,
+  `setTimeout`), damit ein Stoß in der Warteschlange eines Tabs den anderen nicht aushungert; je Store eine Warteschlange, die Schreibvorgänge eines Tabs laufen in
   Aufrufreihenfolge. `setMeta(patch)` setzt den Patch sofort in den Speicher (synchrone Leser) und hält ihn, bis er
   geschrieben ist; gibt `updateMeta` auf, entspricht der Speicher dem zuletzt gespeicherten Stand.
 - `write-guard.js` — die Bezugspunkte des bedingten Schreibens: `sameRaw` (Vergleich roher gespeicherter Werte) und
