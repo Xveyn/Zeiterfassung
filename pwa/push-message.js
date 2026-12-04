@@ -48,10 +48,11 @@ export function describe(plain, now = new Date()) {
     return { title: `Check-in: ${fields.category}`, body: `Deine Reservierung beginnt um ${plain.s} Uhr.`,
       tag: `checkin-${fields.date}-${plain.s}-${fields.category}` };
   }
-  if (plain?.k === 'checkout' && fields) {
+  if (plain?.k === 'checkout' && fields && parseTime(plain.s) !== null) {
+    // Der Beginn im Tag: bei zwei Schichten an einem Tag ersetzte die zweite Erinnerung sonst eine noch stehende erste.
     const verb = endHasPassed(fields.date, fields.end, now) ? 'war' : 'ist';
     return { title: `Check-out: ${fields.category}`, body: `Geplantes Ende ${verb} ${fields.end} Uhr.`,
-      tag: `checkout-${fields.date}` };
+      tag: `checkout-${fields.date}-${plain.s}` };
   }
   if (plain?.k === 'send' && Number.isInteger(plain.t)) {
     return { title: 'Arbeitszeiten senden', body: 'Zeit, die Arbeitszeiten zu senden.', tag: `send-${plain.t}` };

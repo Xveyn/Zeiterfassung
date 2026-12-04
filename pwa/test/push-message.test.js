@@ -57,7 +57,9 @@ test('texts and tags of check-in and check-out', () => {
     tag: 'checkin-2026-10-22-08:00-Projekt' });
   const out = { k: 'checkout', c: 'Projekt', e: '12:00', d: '2026-10-22', s: '08:00' };
   assert.deepEqual(describe(out, new Date(2026, 9, 22, 12, 1)), { title: 'Check-out: Projekt',
-    body: 'Geplantes Ende war 12:00 Uhr.', tag: 'checkout-2026-10-22' });
+    body: 'Geplantes Ende war 12:00 Uhr.', tag: 'checkout-2026-10-22-08:00' });
+  // Zwei Schichten an einem Tag: die zweite Erinnerung ersetzt eine noch stehende erste nicht.
+  assert.notEqual(describe({ ...out, s: '13:00' }).tag, describe(out).tag);
   assert.equal(describe(out, new Date(2026, 9, 22, 11, 59)).body, 'Geplantes Ende ist 12:00 Uhr.');
   assert.equal(describe(out, new Date(2026, 9, 21, 20, 0)).body, 'Geplantes Ende ist 12:00 Uhr.');
   assert.equal(describe(out, new Date(2026, 9, 23, 1, 0)).body, 'Geplantes Ende war 12:00 Uhr.');
@@ -68,6 +70,8 @@ test('unusable check-in and check-out blobs become the general notification', ()
   assert.deepEqual(describe({ k: 'checkin', c: 'P', e: '12:00', d: '2026-10-22' }), general);
   assert.deepEqual(describe({ k: 'checkin', c: 'P', e: '12:00', d: '2026-10-22', s: 'früh' }), general);
   assert.deepEqual(describe({ k: 'checkout', c: 5, e: '12:00', d: '2026-10-22' }), general);
+  assert.deepEqual(describe({ k: 'checkout', c: 'P', e: '12:00', d: '2026-10-22' }), general);
+  assert.deepEqual(describe({ k: 'checkout', c: 'P', e: '12:00', d: '2026-10-22', s: 'früh' }), general);
 });
 
 test('the click targets of check-in and check-out and their way back', () => {

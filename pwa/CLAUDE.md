@@ -636,8 +636,10 @@ Check-in ist der Plan samt Signatur genau der ohne das Feature (`reminder-plan-c
   `syncPushPlan`.
 - **Blob und Texte** (`push-message.js`): `checkin` und `checkout` tragen zusätzlich `s` (Beginn des Slots bzw. der
   Schicht), die übrigen Arten bleiben byte-gleich. „Check-in: Projekt“ / „Deine Reservierung beginnt um 08:00 Uhr.“,
-  „Check-out: Projekt“ / „Geplantes Ende war 12:00 Uhr.“ („ist“ vor dem Ende, zur Zeit der Anzeige). Ein Service Worker
-  älteren Stands zeigt die allgemeine „Erinnerung“.
+  „Check-out: Projekt“ / „Geplantes Ende war 12:00 Uhr.“ („ist“ vor dem Ende, zur Zeit der Anzeige). Der `tag` trägt den
+  Beginn (`checkin-<Tag>-<Beginn>-<Kategorie>`, `checkout-<Tag>-<Beginn>`): bei zwei Schichten an einem Tag ersetzt die
+  zweite Erinnerung zum Check-out eine noch stehende erste nicht. Ohne lesbares `s` zeigt der Service Worker die
+  allgemeine „Erinnerung“, ebenso ein Service Worker älteren Stands.
 - **Klickziele** ohne Kategorie: `?checkin=<Tag>&s=<Beginn>&e=<Ende>` (Reservierungs-Slots eines Tages überlappen nicht,
   Beginn und Ende reichen) und `?checkout=1`. `App.runClickAction` öffnet über `lockCtl.openAction` und rechnet erst beim
   Ausführen: ist der Slot bereit (`findCheckinRow`, `state === 'ready'`), die Rückfrage, sonst der Tag.
