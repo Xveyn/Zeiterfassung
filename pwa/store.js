@@ -262,8 +262,9 @@ export class Store {
     while (this._inflight.size > 0) await Promise.all([...this._inflight]);
   }
 
-  /** Ab jetzt schreibt dieser Store nichts mehr (Trennen, #499): ein Schreibweg, der erst nach dem `wipe()` fertig
-   *  wird (etwa ein Zeitplan-Versand), legte sonst Schlüssel und Token zurück in die Datenbank. `setMeta` und
+  /** Ab jetzt schreibt dieser Store nichts mehr (Trennen, #499): ein unbedingter Schreibweg (etwa `saveDay`), der erst
+   *  nach dem `wipe()` fertig wird, legte sonst Daten zurück in die Datenbank. Die Meta-Wege lesen frisch und schrieben
+   *  nach dem `wipe()` nur Standardwerte plus Patch, ohne Schlüssel und Token. `setMeta` und
    *  `updateMeta` ändern dann auch den Speicher nicht mehr. Gelesen wird nichts: der Store gilt als verworfen. */
   freeze() {
     this._frozen = true;
@@ -506,7 +507,8 @@ export class Store {
   /** Mischt `patch` sofort in den Speicher (synchrone Leser wie `box_have` sehen ihn gleich) und schreibt ihn
    *  über `updateMeta` auf den Stand der Datenbank. Bis dahin bleibt er im Speicher, auch wenn `load()` oder ein
    *  anderes Schreiben der Meta den Speicher dazwischen ersetzt. Gibt `updateMeta` auf, verschwindet er wieder
-   *  (Speicher wie Datenbank); scheitert das Schreiben anders, bleibt er, und der Speicher ist der Datenbank voraus.
+   *  (Speicher wie Datenbank); scheitert das Schreiben anders, bleibt er nur bis zum nächsten gelungenen Schreiben der
+   *  Meta im Speicher, dann gilt wieder der Stand der Datenbank (`_withPendingMeta`).
    *  @param {Partial<Meta>} patch */
   async setMeta(patch) {
     if (this._frozen) return;

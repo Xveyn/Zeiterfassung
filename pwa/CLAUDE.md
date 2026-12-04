@@ -954,7 +954,7 @@ Rückfrage (`unpairDialog`), nichts wird sofort gelöscht. Spec: `docs/superpowe
   Fehler (auch `404` eines älteren Desktops, `401`, Zeitüberschreitung) ist `failed`, gelöscht wird trotzdem.
 - **Fähigkeit.** Die Sync-Antwort trägt `unpair: true`, `parseSyncResponse` liest sie, `Store.applyResponse` legt sie als
   `meta.desktop_unpair` ab; ohne sie warnt die Rückfrage vorab (älterer Desktop).
-- **Nach dem Löschen schreibt nichts mehr.** `Store.freeze()` (nach `wipe()`) macht jeden späteren Schreibweg zum No-op, auch die Meta-Schreibvorgänge (`updateMeta`, `applyResponse`): ein spät fertiger Zeitplan-Versand legte sonst Schlüssel und Token zurück in die Datenbank; `sendPushPlan` prüft zusätzlich `App.unpairing`. „Erreicht“ für die Rückfrage entscheidet `reachedAfterSyncError` (`view-model.js`): jede Antwort mit Status und `desktop_silent` ja, keine Antwort und `token_expired`/`token_revoked` nein.
+- **Nach dem Löschen schreibt nichts mehr.** `Store.freeze()` (nach `wipe()`) macht jeden späteren Schreibweg zum No-op, auch die Meta-Schreibvorgänge (`updateMeta`, `applyResponse`): ein unbedingter Weg wie `saveDay`, der erst nach dem `wipe()` fertig wird, legte sonst einen Tag zurück (die Meta-Wege lesen frisch und schrieben nur Standardwerte plus Patch, ohne Schlüssel und Token); `sendPushPlan` prüft zusätzlich `App.unpairing`. „Erreicht“ für die Rückfrage entscheidet `reachedAfterSyncError` (`view-model.js`): jede Antwort mit Status und `desktop_silent` ja, keine Antwort und `token_expired`/`token_revoked` nein.
 - **Vertrag.** Klartext und Antwort der Abmeldung stehen in `test/fixtures/unpair-request.json` (`{}`) und `unpair-response.json` (`{ok: true}`); `sync.test.js` und `tests/test_mobile_contract.py` lesen beide.
 - **Relay-Pfade.** `relay-frame.js` (`PATHS`) und `src/mobile_relay_codec.py` (`_PATHS`) erlauben `/v1/unpair`; Fixture
   `test/fixtures/relay-frames.json` hält beide zusammen.
@@ -1235,7 +1235,9 @@ Issue #490.
   (Tag speichern, leeren, Reservierung speichern), die unbedingt schreiben, nicht. Nötig ist eine Verkettung der
   Schreibvorgänge in `vault.batch`. **Ebenso offen:** `vault.migrate()` ruft `getAll` am Adapter des Stores und bewegt
   damit dessen Bezugspunkte (s. „Mehrere Tabs (#277)“); `main()` ruft es nach `store.load()`, erreichbar nur mit
-  Verschlüsselung an und ohne Web Locks. Nötig ist `migrate` vor `store.load()` oder ein erneutes Laden danach.
+  Verschlüsselung an und ohne Web Locks. Nötig ist `migrate` vor `store.load()` oder ein erneutes Laden danach. **Und:** zwischen
+  `wipe()` und `freeze()` (`app.js`, Trennen) kann ein wartendes `setMeta` einen Meta-Datensatz aus Standardwerten plus Patch
+  anlegen, der mit eingeschalteter Verschlüsselung nach dem Löschen des Schlüssels unlesbar ist (`key_unavailable`, der nächste Start zeigt den Fehlerbildschirm); Abhilfe ist `freeze()` vor dem Löschen.
 - **Schlüssel fehlt oder Datensatz nicht lesbar.** `getAll` wirft `VaultError` (`key_unavailable`, `unreadable`,
   `unsupported`), ein solcher Datensatz gilt nie als leer. `main()` zeigt dann `vaultView` (Text aus
   `messages.describeVaultError`) statt der App: bei `key_unavailable`/`unreadable` „Neu koppeln“ mit Rückfrage (`wipe()`
