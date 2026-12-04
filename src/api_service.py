@@ -223,8 +223,10 @@ class ApiService:
             server.start()
         except OSError as exc:
             reason = REASON_PORT_IN_USE if _port_in_use(exc) else REASON_START_FAILED
-            _log.warning("Lokale API: Start auf Port %s scheitert (%s)", port, reason,
-                         exc_info=True)
+            # Ein belegter Port ist ein bekannter Zustand: eine Zeile, der Traceback nur
+            # für unbekannte Fehler (Xveyn#401).
+            _log.warning("Lokale API: Start auf Port %s scheitert (%s, errno %s)", port, reason,
+                         exc.errno, exc_info=reason != REASON_PORT_IN_USE)
             self._status = ApiStatus(STATE_ERROR, port, reason)
             return self._status
         self._server = server

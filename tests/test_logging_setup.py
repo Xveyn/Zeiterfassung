@@ -68,6 +68,53 @@ def test_setup_logging_installs_sys_excepthook(tmp_path, isolated_logging):
     assert sys.excepthook is not original
 
 
+def _logged(log_path):
+    for h in logging.getLogger().handlers:
+        h.flush()
+    with open(log_path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def test_an_uncaught_exception_is_logged_as_error_with_traceback(tmp_path, isolated_logging):
+    log_path = setup_logging(str(tmp_path), console=False)
+    try:
+        raise ValueError("kaputt")
+    except ValueError as exc:
+        sys.excepthook(type(exc), exc, exc.__traceback__)
+    content = _logged(log_path)
+    assert "[ERROR]" in content and "Uncaught exception" in content
+    assert "Traceback (most recent call last)" in content
+
+
+def test_ctrl_c_is_one_info_line_without_traceback(tmp_path, isolated_logging):
+    """Strg+C im Terminal beendet die App gewollt: kein ERROR, kein Traceback."""
+    log_path = setup_logging(str(tmp_path), console=False)
+    try:
+        raise KeyboardInterrupt
+    except KeyboardInterrupt as exc:
+        sys.excepthook(type(exc), exc, exc.__traceback__)
+    content = _logged(log_path)
+    assert "[INFO]" in content and "Strg+C" in content
+    assert "[ERROR]" not in content and "Traceback" not in content
+
+
+def test_ctrl_c_in_a_tk_callback_ends_the_app_without_error_dialog(
+        tmp_path, isolated_logging, monkeypatch):
+    """tkinter fängt im Callback alles außer `SystemExit` und reicht es an diesen
+    Hook; Strg+C geht weiter an die Mainloop, die App endet wie sonst auch."""
+    from tkinter import messagebox
+    shown = []
+    monkeypatch.setattr(messagebox, "showerror", lambda *a, **k: shown.append(a))
+    log_path = setup_logging(str(tmp_path), console=False)
+    try:
+        raise KeyboardInterrupt
+    except KeyboardInterrupt as exc:
+        with pytest.raises(KeyboardInterrupt):
+            tk.Tk.report_callback_exception(None, type(exc), exc, exc.__traceback__)
+    assert shown == []
+    assert "[ERROR]" not in _logged(log_path)
+
+
 def test_setup_logging_installs_tk_callback_excepthook(tmp_path, isolated_logging):
     original = tk.Tk.report_callback_exception
     setup_logging(str(tmp_path))

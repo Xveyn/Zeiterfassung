@@ -279,8 +279,10 @@ class MobileService:
             server.start()
         except OSError as exc:
             reason = REASON_PORT_IN_USE if _port_in_use(exc) else REASON_START_FAILED
-            _log.warning("Handy-Instanz: Start auf %s:%s scheitert (%s)", address, port,
-                         reason, exc_info=True)
+            # Ein belegter Port ist ein bekannter Zustand: eine Zeile, der Traceback nur
+            # für unbekannte Fehler (Xveyn#401).
+            _log.warning("Handy-Instanz: Start auf %s:%s scheitert (%s, errno %s)", address,
+                         port, reason, exc.errno, exc_info=reason != REASON_PORT_IN_USE)
             self._status = MobileStatus(STATE_ERROR, address, port, reason)
             return self._status
         self._server = server

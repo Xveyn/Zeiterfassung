@@ -3,6 +3,7 @@ import errno
 import dataclasses
 import http.client
 import json
+import logging
 import socket
 import threading
 import time
@@ -1026,6 +1027,27 @@ def test_a_failed_bind_becomes_the_matching_reason(tmp_path, monkeypatch, exc, r
     service.apply()
 
     assert service.status.state == STATE_ERROR and service.status.reason == reason
+
+
+@pytest.mark.parametrize("exc, traceback_logged", [
+    (OSError(errno.EADDRINUSE, "in use"), False),
+    (OSError(errno.ENETDOWN, "network down"), True),
+])
+def test_a_busy_port_is_one_log_line_other_failures_keep_the_traceback(
+        tmp_path, monkeypatch, caplog, exc, traceback_logged):
+    """Ein belegter Port ist ein bekannter Zustand (Xveyn#401): eine Zeile, kein Traceback."""
+    service, _settings, _ctx = make_service(tmp_path)
+
+    def refuse(self):
+        raise exc
+    monkeypatch.setattr(mobile_service.ApiServer, "start", refuse)
+
+    with caplog.at_level(logging.WARNING, logger="src.mobile_service"):
+        service.apply()
+
+    [record] = [r for r in caplog.records if "scheitert" in r.getMessage()]
+    assert bool(record.exc_info) is traceback_logged
+    assert f"errno {exc.errno}" in record.getMessage()      # EADDRINUSE und EACCES bleiben unterscheidbar
 
 
 def test_the_server_accepts_only_its_own_address_and_the_pages_origin(started):
