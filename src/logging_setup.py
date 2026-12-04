@@ -123,11 +123,18 @@ def _install_excepthooks() -> None:
     log = logging.getLogger("zeiterfassung.uncaught")
 
     def _hook(exc_type, exc, tb):
+        if issubclass(exc_type, KeyboardInterrupt):    # gewollt beendet, kein Fehler
+            log.info("Mit Strg+C beendet")
+            return
         log.error("Uncaught exception", exc_info=(exc_type, exc, tb))
 
     sys.excepthook = _hook
 
     def _tk_hook(self, exc_type, exc, tb):
+        # tkinter reicht hierher alles außer SystemExit; Strg+C geht an die Mainloop
+        # weiter und endet in `_hook`, statt als Fehlerdialog die App weiterlaufen zu lassen.
+        if issubclass(exc_type, KeyboardInterrupt):
+            raise exc
         log.error("Tk callback exception", exc_info=(exc_type, exc, tb))
         try:
             from tkinter import messagebox

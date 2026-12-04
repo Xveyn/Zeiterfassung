@@ -11,6 +11,7 @@ Adressen oder Zugangsdaten.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 
 # Schalter, die im Log als an/aus erscheinen (Settings-Schlüssel -> Kurzname).
@@ -56,13 +57,18 @@ def describe_environment(*, label: str, channel: str, frozen: bool,
 
 
 def describe_features(get: Callable[[str], object]) -> str:
-    """Eine Zeile: welche Schalter an sind, dazu die UI-Skalierung."""
+    """Eine Zeile: welche Schalter an sind, dazu die UI-Skalierung.
+
+    `ui_scale` ist ein Faktor (1.0 = 100 %); ein Wert, der keine Zahl ist, fehlt
+    in der Zeile, statt den Start zu stören.
+    """
     on = [name for key, name in FEATURE_FLAGS if get(key)]
     off = [name for key, name in FEATURE_FLAGS if not get(key)]
     text = "Funktionen an: " + (", ".join(on) if on else "keine")
     if off:
         text += " · aus: " + ", ".join(off)
     scale = get("ui_scale")
-    if scale:
-        text += f" · UI-Skalierung {scale} %"
+    if (isinstance(scale, (int, float)) and not isinstance(scale, bool)
+            and math.isfinite(scale) and scale > 0):
+        text += f" · UI-Skalierung {round(scale * 100)} %"
     return text

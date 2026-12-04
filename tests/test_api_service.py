@@ -1,6 +1,8 @@
 # tests/test_api_service.py
+import errno
 import http.client
 import json
+import logging
 import socket
 import threading
 import time
@@ -183,6 +185,27 @@ def test_a_stored_port_out_of_range_reaches_the_service_as_invalid_port(tmp_path
 
     assert service.status == ApiStatus(STATE_ERROR, None, REASON_INVALID_PORT)
     assert not (tmp_path / "api-token").exists()
+
+
+@pytest.mark.parametrize("exc, traceback_logged", [
+    (OSError(errno.EADDRINUSE, "in use"), False),
+    (OSError(errno.ENETDOWN, "network down"), True),
+])
+def test_a_busy_port_is_one_log_line_other_failures_keep_the_traceback(
+        tmp_path, monkeypatch, caplog, exc, traceback_logged):
+    """Ein belegter Port ist ein bekannter Zustand (Xveyn#401): eine Zeile, kein Traceback."""
+    service = make_service(tmp_path, {"api_enabled": True, "api_port": free_port()})
+
+    def refuse(self):
+        raise exc
+    monkeypatch.setattr(api_service.ApiServer, "start", refuse)
+
+    with caplog.at_level(logging.WARNING, logger="src.api_service"):
+        service.apply()
+
+    [record] = [r for r in caplog.records if "scheitert" in r.getMessage()]
+    assert bool(record.exc_info) is traceback_logged
+    assert f"errno {exc.errno}" in record.getMessage()      # EADDRINUSE und EACCES bleiben unterscheidbar
 
 
 def test_port_in_use_is_reported_and_recovers_when_freed(tmp_path):
