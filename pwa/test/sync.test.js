@@ -7,7 +7,7 @@ import { Store } from '../store.js';
 import { pendingReservationMinutes } from '../reservations.js';
 import { decodeRequest } from '../relay-frame.js';
 import { endpointOf, isPaired } from '../transport.js';
-import { createMemoryAdapter } from '../memory-adapter.js';
+import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
 import { b64d, b64e, deviceKeys, isEnvelope, openEnvelope, pairKeys, seal } from '../crypto.js';
 import {
   SKEW_WARN_MS, SyncClient, SyncError, classifyHttpError, classifyNetworkError, clockSkewMs,
@@ -642,6 +642,50 @@ test('the request counter is stored before the request goes out and grows with e
 
   assert.deepEqual(seen, [1, 2]);
   assert.equal(store.getMeta().seq, 2);
+});
+
+/** Zwei Tabs über derselben Datenbank: der erste ist gekoppelt (seq 3), der zweite hat danach Zähler und
+ *  Token weitergeschrieben, wie nach einem Abgleich im anderen Tab. Der erste Tab weiß davon nichts. */
+async function staleTab(handler) {
+  const backend = createMemoryBackend();
+  const first = await make({ adapter: createMemoryAdapter(backend), handler });
+  await first.store.setMeta({ seq: 3 });
+  const other = new Store(createMemoryAdapter(backend), () => new Date(NOW));
+  await other.load();
+  await other.setMeta({ seq: 5, token: 'T5' });
+  assert.equal(first.store.getMeta().seq, 3);
+  return { ...first, backend };
+}
+
+const storedMeta = (backend) => backend.meta.get('meta');
+
+test('the request counter counts on from the stored meta, not from a stale memory', async () => {
+  const { client, fetchFn, backend } = await staleTab();
+
+  await client.sync();
+
+  assert.equal(fetchFn.calls[0].seq, 6);
+  assert.equal(storedMeta(backend).seq, 6);
+});
+
+test('the request carries the token stored with that counter and the answer is not discarded', async () => {
+  const { client, fetchFn } = await staleTab();
+
+  const result = await client.sync();
+
+  assert.equal(fetchFn.calls[0].init.headers.Authorization, 'Bearer T5');
+  assert.notEqual(result.discarded, true);
+});
+
+test('unpair counts on from the stored meta and sends the stored token', async () => {
+  const { client, fetchFn, backend } = await staleTab(() => reply(200, {}));
+
+  const result = await client.unpair();
+
+  assert.equal(result.state, 'sent');
+  assert.equal(fetchFn.calls[0].seq, 6);
+  assert.equal(fetchFn.calls[0].init.headers.Authorization, 'Bearer T5');
+  assert.equal(storedMeta(backend).seq, 6);
 });
 
 /** Web Locks im Kleinen: Anfragen mit demselben Namen laufen nacheinander (Gegenstück zu `navigator.locks`). */

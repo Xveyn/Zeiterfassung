@@ -359,14 +359,17 @@ export class SyncClient {
   async _unpairOnce() {
     const meta = this._store.getMeta();
     if (!isPaired(meta) || !KEY_RE.test(meta.key || '')) return { state: 'failed' };
-    const seq = meta.seq + 1;
-    await this._store.setMeta({ seq });
-    const [requestKey, responseKey] = await deviceKeys(b64d(meta.key));
-    const endpoint = this._endpoint(meta);
+    // Zähler, Token und Schlüssel kommen aus dem Stand, den `updateMeta` geschrieben hat: ein anderer Tab kann
+    // beides weitergeschrieben haben, und das Token gehört zu dem Zähler, mit dem es gesendet wird.
+    const sent = await this._store.updateMeta((m) => ({ seq: m.seq + 1 }));
+    if (!isPaired(sent) || !KEY_RE.test(sent.key || '')) return { state: 'failed' };
+    const { seq } = sent;
+    const [requestKey, responseKey] = await deviceKeys(b64d(sent.key));
+    const endpoint = this._endpoint(sent);
     const relay = endpoint.kind === 'relay';
     try {
       await this._sealedPost('/v1/unpair', endpoint, {
-        token: meta.token, requestKey, responseKey, aadRequest: meta.device_id, aadResponse: meta.device_id,
+        token: sent.token, requestKey, responseKey, aadRequest: sent.device_id, aadResponse: sent.device_id,
         seq, payload: {}, ackOnly: relay });
     } catch {
       // Jeder Grund (Netz, 401, 404, Zeitüberschreitung) heißt für den Aufrufer dasselbe: der Desktop erfährt es nicht.
@@ -420,13 +423,21 @@ export class SyncClient {
     const wishSent = meta.window_wish ?? 90;
     // Den Zähler VOR dem Senden dauerhaft ablegen: ein Absturz mitten im Request darf ihn nie
     // wiederverwenden (der Desktop lehnt einen wiederholten Zähler als Replay ab).
-    const seq = meta.seq + 1;
-    await this._store.setMeta({ seq });
-    const [requestKey, responseKey] = await deviceKeys(b64d(meta.key));
+    // Zähler, Token, Schlüssel und Adresse stammen aus dem Stand, den `updateMeta` geschrieben hat (ein anderer
+    // Tab kann sie weitergeschrieben haben; das Token gehört zu seinem Zähler), und er ist auch die Grundlage
+    // des Vergleichs in `_pairingChanged`.
+    const sent = await this._store.updateMeta((m) => ({ seq: m.seq + 1 }));
+    if (!isPaired(sent)) throw new SyncError({ kind: 'not_paired', message: 'Noch nicht gekoppelt.' });
+    if (!KEY_RE.test(sent.key || '')) {
+      throw new SyncError({ kind: 'encryption', needsRepair: true,
+        message: 'Diese Kopplung ist noch nicht verschlüsselt. Bitte neu koppeln.' });
+    }
+    const { seq } = sent;
+    const [requestKey, responseKey] = await deviceKeys(b64d(sent.key));
     let raw;
     try {
-      raw = await this._sealedPost('/v1/sync', this._endpoint(meta), {
-        token: meta.token, requestKey, responseKey, aadRequest: meta.device_id, aadResponse: meta.device_id, seq,
+      raw = await this._sealedPost('/v1/sync', this._endpoint(sent), {
+        token: sent.token, requestKey, responseKey, aadRequest: sent.device_id, aadResponse: sent.device_id, seq,
         payload: { protocol: PROTOCOL, client_time: utcStamp(now), last_pull_at: meta.last_pull_at || '',
           window_days: wishSent, entries: snapshot.entries,
           ...(Object.keys(snapshot.reservations).length > 0 ? { reservations: snapshot.reservations } : {}),
@@ -437,7 +448,7 @@ export class SyncClient {
     } catch (error) {
       // Währenddessen neu gekoppelt: der Fehler gehört zum alten Server/Token und darf weder
       // den Zustand der neuen Kopplung markieren noch als deren Fehler erscheinen.
-      if (this._pairingChanged(meta)) return DISCARDED();
+      if (this._pairingChanged(sent)) return DISCARDED();
       if (error instanceof SyncError && error.kind === 'invalid_entry' && error.day) {
         if (error.dayKind === 'reservation') {
           await this._store.markReservationError(error.day, error.message, snapshot.reservationVersions[error.day]);
@@ -454,7 +465,7 @@ export class SyncClient {
     }
     const parsed = parseSyncResponse(raw);
     parsed.window_wish_sent = wishSent;       // zu welchem Wunsch diese Antwort gehört (#292)
-    if (this._pairingChanged(meta)) {
+    if (this._pairingChanged(sent)) {
       // Währenddessen wurde neu gekoppelt: die Antwort gehört zum alten Server/Token. Sie
       // anzuwenden legte das alte Token über das neue und markierte Tage als übertragen,
       // die ein anderer Desktop nie bekam. Die Tage bleiben „nicht übertragen“.
