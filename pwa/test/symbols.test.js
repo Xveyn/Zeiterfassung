@@ -6,7 +6,7 @@ import { SYMBOLS } from '../symbols.js';
 import { SETTINGS_ROWS } from '../settings-overview.js';
 
 test('there is one symbol per settings row, built only from path, rect and circle', () => {
-  assert.deepEqual(Object.keys(SYMBOLS).sort(), ['bell', 'devices', 'info', 'lock', 'sliders', 'tag']);
+  assert.deepEqual(Object.keys(SYMBOLS).sort(), ['bell', 'checkin', 'devices', 'info', 'lock', 'sliders', 'tag']);
   for (const [name, parts] of Object.entries(SYMBOLS)) {
     assert.ok(parts.length > 0, name);
     for (const [tag, attrs] of parts) {
