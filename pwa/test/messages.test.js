@@ -233,3 +233,10 @@ test('a lost key says the data is unreadable and offers re-pairing; a newer form
   assert.notEqual(broken.text, lost.text);
   assert.equal(describeVaultError(null).canReset, true);                // unbekannt: nie in einer Sackgasse
 });
+
+test('a local write conflict is told as transient and offers a retry', () => {
+  const result = describeError(new SyncError({ kind: 'transient', code: 'local_conflict', retryable: true }));
+  assert.match(result.text, /anderer Tab/);
+  assert.doesNotMatch(result.text, /abgelehnt|beschäftigt/);
+  assert.equal(result.action, 'retry');
+});

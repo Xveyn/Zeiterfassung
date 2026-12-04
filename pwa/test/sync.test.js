@@ -8,6 +8,7 @@ import { pendingReservationMinutes } from '../reservations.js';
 import { decodeRequest } from '../relay-frame.js';
 import { endpointOf, isPaired } from '../transport.js';
 import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
+import { StaleWriteError } from '../write-guard.js';
 import { b64d, b64e, deviceKeys, isEnvelope, openEnvelope, pairKeys, seal } from '../crypto.js';
 import {
   SKEW_WARN_MS, SyncClient, SyncError, classifyHttpError, classifyNetworkError, clockSkewMs,
@@ -715,6 +716,54 @@ test('unpair counts on from the stored meta and sends the stored token', async (
   assert.equal(fetchFn.calls[0].seq, 6);
   assert.equal(fetchFn.calls[0].init.headers.Authorization, 'Bearer T5');
   assert.equal(storedMeta(backend).seq, 6);
+});
+
+/** Ein Speicher, dessen bedingtes Schreiben immer scheitert, sobald `failing` gesetzt ist (ein anderer Tab schreibt
+ *  jedes Mal dazwischen). */
+function alwaysStaleAdapter() {
+  const inner = createMemoryAdapter();
+  const state = { failing: false };
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, { expect = [] } = {}) => {
+      if (state.failing && expect.length > 0) throw new StaleWriteError();
+      return inner.batch(ops, { expect });
+    },
+  };
+  return { adapter, state };
+}
+
+const LOCAL_CONFLICT = { kind: 'transient', code: 'local_conflict', retryable: true };
+
+test('a counter that cannot be stored is reported as a transient local conflict', async () => {
+  const { adapter, state } = alwaysStaleAdapter();
+  const { client, fetchFn } = await make({ adapter });
+  state.failing = true;
+
+  await assert.rejects(client.sync(), (error) => error instanceof SyncError
+    && error.kind === LOCAL_CONFLICT.kind && error.code === LOCAL_CONFLICT.code && error.retryable === true);
+  assert.equal(fetchFn.calls.length, 0);
+});
+
+test('an answer that cannot be stored is reported as a transient local conflict', async () => {
+  const { adapter, state } = alwaysStaleAdapter();
+  const { client } = await make({
+    adapter,
+    handler: () => { state.failing = true; return reply(200, fixture('sync-response.json'), { sealed: true }); },
+  });
+
+  await assert.rejects(client.sync(), (error) => error instanceof SyncError
+    && error.kind === LOCAL_CONFLICT.kind && error.code === LOCAL_CONFLICT.code);
+});
+
+test('unpair still never throws when the counter cannot be stored', async () => {
+  const { adapter, state } = alwaysStaleAdapter();
+  const { client } = await make({ adapter });
+  state.failing = true;
+
+  assert.equal((await client.unpair()).state, 'failed');
 });
 
 /** Web Locks im Kleinen: Anfragen mit demselben Namen laufen nacheinander (Gegenstück zu `navigator.locks`). */

@@ -20,6 +20,7 @@ import { logFailure } from './diagnose.js';
 import { parseSickBlock } from './sick.js';
 import { RelayTransport } from './relay-transport.js';
 import { SyncError, classifyHttpError, classifyNetworkError } from './sync-errors.js';
+import { StaleWriteError } from './write-guard.js';
 import { LanTransport, endpointOf, isPaired } from './transport.js';
 
 export { SyncError, classifyHttpError, classifyNetworkError };
@@ -331,7 +332,17 @@ export class SyncClient {
    *  sendete sonst denselben Zähler (`409 replay` → „neu koppeln“) und schriebe Zähler und Token des
    *  anderen zurück (#277). Ohne Web Locks (ältere Browser, Tests) bleibt es beim bisherigen Ablauf. */
   async _runExclusive() {
-    return this._exclusive(() => this._run());
+    try {
+      return await this._exclusive(() => this._run());
+    } catch (error) {
+      // Zähler oder Antwort ließen sich nach allen Versuchen nicht speichern, weil ein anderer Tab dauernd
+      // dazwischen schrieb. Abgelehnt hat niemand; die Tage bleiben offen, der nächste Abgleich holt alles nach.
+      if (error instanceof StaleWriteError) {
+        throw new SyncError({ kind: 'transient', code: 'local_conflict', retryable: true,
+          message: 'Ein anderer Tab dieser App hat gleichzeitig gespeichert.' });
+      }
+      throw error;
+    }
   }
 
   async _exclusive(work) {
