@@ -1372,57 +1372,60 @@ function pushPage({ push }, ctx) {
 }
 
 /** Seite „Check-in & Check-out“ (Modell aus `checkinPageModel`): Hauptschalter; Erinnerungen und Kategorien hängen daran
- *  und sind ohne ihn ausgegraut. Jede Änderung wird sofort gespeichert. */
-function checkinPage(model, ctx) {
+ *  und sind ohne ihn ausgegraut. Jede Änderung wird sofort gespeichert; die Handler liefern danach das frische Modell,
+ *  und `sync` zeichnet Schalter, Auswahlen, Ausgrauen und den Hinweis zu Benachrichtigungen daraus. Scheitert das
+ *  Speichern, gilt wieder das letzte Modell und das Feld ist bedienbar. */
+function checkinPage(initial, ctx) {
   const { handlers } = ctx;
-  let on = model.enabled;
+  let model = initial;
   const dependents = [];
-  const sync = () => { for (const control of dependents) control.disabled = !on; };
-  const main = h('input', { id: 'checkin-toggle', type: 'checkbox', role: 'switch', class: 'switch-input', checked: on,
-    'data-focus': 'checkin-toggle',
-    onchange: async () => {
-      main.disabled = true;
-      on = await handlers.setCheckinEnabled(main.checked);
-      main.checked = on;
-      main.disabled = false;
+  /** Führt `save` aus und zeichnet danach das gespeicherte (oder, bei einem Fehler, das vorige) Modell. */
+  const change = async (control, save) => {
+    control.disabled = true;
+    try {
+      model = await save();
+    } catch (error) {
+      logFailure('Check-in speichern', error);
+    } finally {
       sync();
-      main.focus();
-    } });
-  const offsetField = (which, id, label, value) => {
+      control.focus();
+    }
+  };
+  const main = h('input', { id: 'checkin-toggle', type: 'checkbox', role: 'switch', class: 'switch-input',
+    'data-focus': 'checkin-toggle',
+    onchange: () => change(main, () => handlers.setCheckinEnabled(main.checked)) });
+  const offsetField = (which, id, label) => {
     const select = h('select', { id, 'data-focus': id },
       model.options.map((option) => h('option', { value: option.value }, option.label)));
-    select.value = value;
-    select.addEventListener('change', async () => {
-      select.disabled = true;
-      await handlers.setCheckinOffset(which, select.value);
-      select.disabled = !on;
-      select.focus();
-    });
-    dependents.push(select);
-    return [h('label', { for: id }, label), select];
+    select.addEventListener('change', () => change(select, () => handlers.setCheckinOffset(which, select.value)));
+    return { select, nodes: [h('label', { for: id }, label), select] };
   };
+  const remindIn = offsetField('in', 'checkin-remind-in', 'Erinnerung zum Check-in');
+  const remindOut = offsetField('out', 'checkin-remind-out', 'Erinnerung zum Check-out');
   const categories = model.categories.map((category, index) => {
     const toggle = h('input', { id: `checkin-category-${index}`, type: 'checkbox', role: 'switch', class: 'switch-input',
-      checked: category.on, 'data-focus': `checkin-category-${index}`,
-      onchange: async () => {
-        toggle.disabled = true;
-        toggle.checked = await handlers.setCheckinCategory(category.name, toggle.checked);
-        toggle.disabled = !on;
-        toggle.focus();
-      } });
-    dependents.push(toggle);
-    return h('label', { class: 'switch', for: `checkin-category-${index}` }, h('span', {}, category.name), toggle);
+      'data-focus': `checkin-category-${index}`,
+      onchange: () => change(toggle, () => handlers.setCheckinCategory(category.name, toggle.checked)) });
+    return { toggle, node: h('label', { class: 'switch', for: `checkin-category-${index}` }, h('span', {}, category.name), toggle) };
   });
-  const push = model.needsPush && h('div', { class: 'hint info', role: 'status' },
+  dependents.push(remindIn.select, remindOut.select, ...categories.map((entry) => entry.toggle));
+  const push = h('div', { class: 'hint info', role: 'status' },
     h('p', {}, 'Für Erinnerungen müssen die Benachrichtigungen dieses Handys an sein.'),
     button('Benachrichtigungen', () => void ctx.open('push', 'checkin-push'), '', { 'data-focus': 'checkin-push' }));
+  const sync = () => {
+    main.checked = model.enabled;
+    main.disabled = false;
+    remindIn.select.value = model.remindIn;
+    remindOut.select.value = model.remindOut;
+    model.categories.forEach((category, index) => { if (categories[index]) categories[index].toggle.checked = category.on; });
+    for (const control of dependents) control.disabled = !model.enabled;
+    push.hidden = !model.needsPush;
+  };
   const content = [
     h('section', { class: 'checkin-setting' },
       h('label', { class: 'switch', for: 'checkin-toggle' }, h('span', {}, 'Check-in & Check-out bei Reservierungen'), main),
-      ...offsetField('in', 'checkin-remind-in', 'Erinnerung zum Check-in', model.remindIn),
-      ...offsetField('out', 'checkin-remind-out', 'Erinnerung zum Check-out', model.remindOut),
-      push),
-    categories.length > 0 && h('section', { class: 'checkin-categories' }, h('h3', {}, 'Kategorien'), categories),
+      ...remindIn.nodes, ...remindOut.nodes, push),
+    categories.length > 0 && h('section', { class: 'checkin-categories' }, h('h3', {}, 'Kategorien'), categories.map((entry) => entry.node)),
   ];
   sync();
   settingsPage({ id: 'checkin', title: PAGE_TITLES.checkin, content }, ctx);

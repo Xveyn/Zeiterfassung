@@ -745,7 +745,18 @@ test('the check-in page opens through openDialog like every settings page', () =
   assert.match(page, /role: 'switch'/);
   assert.match(page, /ctx\.open\('push'/);
   // Ohne Hauptschalter sind Erinnerungen und Kategorien ausgegraut.
-  assert.match(page, /disabled = !on/);
+  assert.match(page, /control\.disabled = !model\.enabled/);
+});
+
+test('the check-in page follows the saved state and never leaves a control disabled', () => {
+  const page = fn('checkinPage');
+  // Der Hinweis ist immer gebaut und folgt dem Modell über `hidden`.
+  assert.doesNotMatch(page, /model\.needsPush &&/);
+  assert.match(page, /push\.hidden = !model\.needsPush/);
+  // Jede Änderung: sperren, speichern, im `finally` aus dem (neuen oder vorigen) Modell zeichnen und entsperren.
+  assert.match(page, /control\.disabled = true;\s*try \{\s*model = await save\(\);[\s\S]*?\} catch \(error\) \{[\s\S]*?\} finally \{\s*sync\(\);/);
+  assert.match(page, /main\.disabled = false;/);
+  for (const handler of ['setCheckinEnabled', 'setCheckinOffset', 'setCheckinCategory']) assert.match(page, new RegExp(`handlers\\.${handler}\\(`));
 });
 
 test('the drag sentence of the controls page mentions check-in only with the flag', () => {

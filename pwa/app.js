@@ -954,14 +954,14 @@ class App {
         await this.store.setMeta({ checkin_enabled: on === true });
         this.render();
         this.updatePushSchedule();
-        return on === true;
+        return this.checkinPageNow();
       },
       setCheckinOffset: async (which, value) => {
         const offset = offsetFromOption(value);
         await this.store.setMeta(which === 'in' ? { checkin_remind_in: offset } : { checkin_remind_out: offset });
         this.render();
         this.updatePushSchedule();
-        return offset;
+        return this.checkinPageNow();
       },
       setCheckinCategory: async (name, on) => {
         const trimmed = String(name).trim();
@@ -971,7 +971,7 @@ class App {
         });
         this.render();
         this.updatePushSchedule();
-        return on;
+        return this.checkinPageNow();
       },
       setNoteDisplay: async (value) => {
         const display = normalizeNoteDisplay(value);
@@ -1015,10 +1015,16 @@ class App {
     void this.notifyPushWatchers();
   }
 
+  /** Das Modell der Seite „Check-in & Check-out“ aus dem gespeicherten Stand von jetzt (Rückgabe der Handler). */
+  async checkinPageNow() {
+    return checkinPageModel({ meta: this.store.getMeta(), pushState: await this.pushState() });
+  }
+
   /** Die Übersicht der Einstellungen aus dem Stand von jetzt (`settingsOverview`). */
   async settingsOverviewNow() {
     const meta = this.store.getMeta();
     const lock = this.lockModelNow();
+    const pushState = await this.pushState();
     const categories = categoriesModel({
       categories: meta.categories, defaults: meta.defaults, writable: meta.settings_writable, edit: meta.categories_edit,
     });
@@ -1027,9 +1033,9 @@ class App {
         online: this.online, failed: Boolean(this.lastError), desktopName: meta.desktop_name, lastSyncAt: meta.server_time,
         tokenUntil: localDateDe(meta.token_expires_at),
       },
-      push: { state: await this.pushState(), lastError: this.pushError, desktopReady: Boolean(meta.reminders) },
+      push: { state: pushState, lastError: this.pushError, desktopReady: Boolean(meta.reminders) },
       controls: { notes: meta.slot_notes ? normalizeNoteDisplay(meta.note_display) : null, shiftStep: meta.shift_step_minutes },
-      checkin: meta.reservations_enabled ? { meta, pushState: await this.pushState() } : null,
+      checkin: meta.reservations_enabled ? { meta, pushState } : null,
       security: { lockAvailable: lock.available, lockOn: lock.on, persistent: this.persistent },
       categories: { count: categories.rows.length, writable: Boolean(meta.settings_writable), error: meta.categories_edit?.error ?? null },
       connection: { desktopName: meta.desktop_name, transport: meta.transport, outdated: desktopHint(meta) !== '' },

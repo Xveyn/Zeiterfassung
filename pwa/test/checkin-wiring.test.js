@@ -176,7 +176,17 @@ test('the check-in settings page is loaded through settingsPageModel and re-chec
 });
 
 test('the overview offers the check-in row only with reservations', () => {
-  assert.match(asyncMethod('settingsOverviewNow'), /checkin: meta\.reservations_enabled \? \{ meta, pushState: await this\.pushState\(\) \} : null/);
+  const overview = asyncMethod('settingsOverviewNow');
+  assert.match(overview, /checkin: meta\.reservations_enabled \? \{ meta, pushState \} : null/);
+  // Der Zustand der Benachrichtigungen wird einmal erfragt und geteilt.
+  assert.equal((overview.match(/this\.pushState\(\)/g) || []).length, 1);
+});
+
+test('the check-in handlers return the fresh page model, not the requested value', () => {
+  assert.match(asyncMethod('checkinPageNow'), /checkinPageModel\(\{ meta: this\.store\.getMeta\(\), pushState: await this\.pushState\(\) \}\)/);
+  for (const name of ['setCheckinEnabled', 'setCheckinOffset', 'setCheckinCategory']) {
+    assert.match(handler(source, name), /return this\.checkinPageNow\(\);/);
+  }
 });
 
 test('the check-in handlers save through setMeta, then render and plan the push', () => {
