@@ -188,7 +188,9 @@ export function createSessionSlot(getStorage, key) {
 export function createLockController({ getMeta, now, unlockCredential, onLock, onUnlock, session = null }) {
   let locked = false;
   let hiddenAt = null;
+  // Genau ein Merker, ein Tag oder eine Aktion: die zuletzt angeforderte Sache ersetzt die andere.
   let pendingDay = null;
+  let pendingAction = null;
   // `session` (Merker, der ein Neuladen des Tabs übersteht, `createSessionSlot`) hält fest, **wann die entsperrte Seite
   // verlassen wurde**. Ein Neuladen (Wischen zum Aktualisieren) gilt dann wie ein Zurückkehren: innerhalb der Frist keine neue
   // Abfrage. Er wird beim Start, beim Zurückkehren und beim Entsperren verbraucht; gesperrt wird nie etwas gemerkt, und ein
@@ -239,17 +241,31 @@ export function createLockController({ getMeta, now, unlockCredential, onLock, o
       hiddenAt = null;
       remember(null);
       const day = pendingDay;
+      const action = pendingAction;
       pendingDay = null;
+      pendingAction = null;
       onUnlock(day);
+      action?.();
       return result;
     },
     /** Öffnet `date` über `open`, außer es ist gesperrt: dann wird der Tag (der letzte) für nach dem Entsperren vorgemerkt. */
     openDay(date, open) {
       if (locked) {
         pendingDay = date;
+        pendingAction = null;
         return false;
       }
       open(date);
+      return true;
+    },
+    /** Führt `run` aus, außer es ist gesperrt: dann läuft es (die letzte Anforderung) nach dem Entsperren, mit `locked` falsch. */
+    openAction(run) {
+      if (locked) {
+        pendingAction = run;
+        pendingDay = null;
+        return false;
+      }
+      run();
       return true;
     },
   };

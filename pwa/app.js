@@ -6,8 +6,8 @@ import { addDays, formatDateDe, isIsoDate, localIsoDate } from './minutes.js';
 import { weekdayKey } from './defaults.js';
 import { reservationEditable } from './reservations.js';
 import { blockOf } from './sick.js';
-import { buildShift, checkinPromptModel, checkinRows, checkoutModel, forgottenCheckout, runningHint, withoutShiftSlot } from './checkin.js';
-import { testResultText } from './push-message.js';
+import { buildShift, checkinPromptModel, checkinRows, checkoutModel, findCheckinRow, forgottenCheckout, runningHint, withoutShiftSlot } from './checkin.js';
+import { clickAction, testResultText } from './push-message.js';
 import { idbKeyStore } from './push-blob.js';
 import { permissionState } from './push-policy.js';
 import { createPushScheduler } from './push-scheduler.js';
@@ -197,7 +197,7 @@ class App {
     this.render();
     this.trigger('start');
     this.updatePushSchedule();
-    this.openDayFromLink();
+    this.openFromLink();
   }
 
   // --- Sperre (#490) -----------------------------------------------------------------------------
@@ -283,20 +283,58 @@ class App {
 
   // --- Benachrichtigungen (#331) -----------------------------------------------------------------
 
-  /** Ein Klick auf eine Benachrichtigung öffnet die App mit `?open=<Tag>`, eine schon offene bekommt
-   *  den Tag als Nachricht des Service Workers. */
-  openDayFromLink() {
-    const date = new URLSearchParams(location.search).get('open');
-    if (date === null) return;
-    history.replaceState(null, '', location.pathname + location.hash);
-    if (isIsoDate(date) && this.paired && this.screen === 'week') this.openDay(date);
+  /** Ein Klick auf eine Benachrichtigung öffnet die App mit `?open=<Tag>`, `?checkin=<Tag>&s=&e=` oder `?checkout=1`, eine
+   *  schon offene bekommt dieselbe Aktion als Nachricht des Service Workers. Beim Start gewinnt eine Klick-Adresse; sonst
+   *  öffnet einmal der Check-out-Dialog einer vergessenen Schicht. Alles Öffnende geht über die Sperre. */
+  openFromLink() {
+    const action = clickAction(location.search);
+    const params = new URLSearchParams(location.search);
+    const scrubbed = ['open', 'checkin', 's', 'e', 'checkout'].filter((name) => params.has(name));
+    if (scrubbed.length > 0) {
+      for (const name of scrubbed) params.delete(name);
+      const rest = params.toString();
+      history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash);
+    }
+    if (!this.paired || this.screen !== 'week') return;
+    if (action) {
+      this.runClickAction(action);
+      return;
+    }
+    const shift = this.store.getMeta().checkin_shift;
+    if (shift && forgottenCheckout({ shift, today: localIsoDate(new Date()) })) {
+      this.lockCtl.openAction(() => this.openCheckout());
+    }
+  }
+
+  /** Die Aktion einer Benachrichtigung; nichts öffnet über der Sperre. Rechnet erst beim Ausführen, mit dem Stand von dann. */
+  runClickAction(action) {
+    if (action.type === 'day') {
+      this.openDay(action.date);
+    } else if (action.type === 'checkout') {
+      this.lockCtl.openAction(() => this.openCheckout());
+    } else if (action.type === 'checkin') {
+      this.lockCtl.openAction(() => {
+        const meta = this.store.getMeta();
+        const rows = checkinRows({
+          date: action.date, today: localIsoDate(new Date()), meta,
+          reservation: this.store.getReservation(action.date), day: this.store.getDay(action.date),
+        });
+        const row = findCheckinRow(rows, action);
+        if (row && row.state === 'ready') this.startCheckin(action.date, row.index);
+        else this.showDay(action.date);
+      });
+    }
   }
 
   listenForNotificationClicks() {
     if (!('serviceWorker' in navigator)) return;
     navigator.serviceWorker.addEventListener('message', (event) => {
       const data = event.data;
-      if (data && data.type === 'OPEN_DAY' && isIsoDate(data.date) && this.paired && this.screen === 'week') this.openDay(data.date);
+      if (!data || !this.paired || this.screen !== 'week') return;
+      if (data.type === 'OPEN_DAY' && isIsoDate(data.date)) this.runClickAction({ type: 'day', date: data.date });
+      else if (data.type === 'OPEN_CHECKIN' && isIsoDate(data.date) && typeof data.start === 'string' && typeof data.end === 'string') {
+        this.runClickAction({ type: 'checkin', date: data.date, start: data.start, end: data.end });
+      } else if (data.type === 'OPEN_CHECKOUT') this.runClickAction({ type: 'checkout' });
     });
   }
 

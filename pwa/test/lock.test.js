@@ -444,6 +444,47 @@ test('a day requested while locked opens once after the unlock; unlocked it open
   assert.equal(t.log.unlocks.at(-1), null);
 });
 
+test('openAction runs at once when not locked', () => {
+  const t = controller();
+  const ran = [];
+  assert.equal(t.ctl.openAction(() => ran.push('a')), true);
+  assert.deepEqual(ran, ['a']);
+});
+
+test('an action requested while locked runs after onUnlock and with locked false', async () => {
+  const t = controller();
+  t.ctl.start();
+  const ran = [];
+  assert.equal(t.ctl.openAction(() => ran.push({ locked: t.ctl.locked, unlocks: t.log.unlocks.length })), false);
+  assert.deepEqual(ran, []);
+  await t.ctl.unlock();
+  assert.deepEqual(t.log.unlocks, [null]);
+  assert.deepEqual(ran, [{ locked: false, unlocks: 1 }]);
+  await t.ctl.unlock();                                    // verbraucht: läuft nicht noch einmal
+  assert.equal(ran.length, 1);
+});
+
+test('a day after an action wins, and an action after a day wins', async () => {
+  const t = controller();
+  t.ctl.start();
+  const ran = [];
+  t.ctl.openAction(() => ran.push('action'));
+  t.ctl.openDay('2026-11-05', () => ran.push('open'));
+  await t.ctl.unlock();
+  assert.deepEqual(t.log.unlocks, ['2026-11-05']);
+  assert.deepEqual(ran, []);
+
+  t.ctl.start();
+  t.ctl.hidden();
+  t.clock.now += 120_000;
+  t.ctl.visible();
+  t.ctl.openDay('2026-11-06', () => ran.push('open'));
+  t.ctl.openAction(() => ran.push('action'));
+  await t.ctl.unlock();
+  assert.deepEqual(t.log.unlocks, ['2026-11-05', null]);
+  assert.deepEqual(ran, ['action']);
+});
+
 // --- Neuladen (Wischen zum Aktualisieren) sperrt nicht noch einmal ------------------------------------------------
 
 /** Ein Merker wie `sessionStorage`: überlebt ein Neuladen des Tabs, nicht das Schließen. */

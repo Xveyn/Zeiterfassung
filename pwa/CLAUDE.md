@@ -758,7 +758,7 @@ ist nie Voraussetzung: ohne ihn läuft alles wie vorher, ein Fehler bleibt ein H
 - **`push-message.js`** — Klartext des Blobs (`{k, c, e, d}` bzw. `{k:'send', t}`), Texte und Klick-Ziel.
   Der Service Worker zeigt **immer** eine Benachrichtigung (Chrome verlangt das, `userVisibleOnly`):
   ist das Entschlüsseln gescheitert, die allgemeine „Erinnerung“. Gleicher `tag` ersetzt, statt zu
-  verdoppeln. Ein Klick öffnet die App am Tag (`?open=<Tag>`, eine offene bekommt `OPEN_DAY`).
+  verdoppeln. Ein Klick öffnet die App am Tag (`?open=<Tag>`, eine offene bekommt `OPEN_DAY`); Check-in und Check-out öffnen über `lockCtl.openAction` (ein Merker für Tag oder Aktion, die letzte Anforderung gewinnt, Ausführung nach `onUnlock`).
   **Bewusst kein `icon`** an `showNotification` (#355/#356): Chrome unter Android zeigt in der
   Kopfzeile ohnehin das App-Icon der installierten Web-App, das große `icon-192` erschien rechts
   ein zweites Mal. Seitdem erscheint dort ein grauer Kreis mit „X“ (vermutlich Chromes

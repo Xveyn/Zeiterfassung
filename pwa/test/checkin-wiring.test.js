@@ -127,3 +127,34 @@ test('startCheckin and openCheckout re-check this.locked after every await befor
 test('the hint of a forgotten check-out opens the check-out dialog', () => {
   assert.match(source, /checkout: \(\) => this\.openCheckout\(\),/);
 });
+
+test('OPEN_CHECKIN, OPEN_CHECKOUT and the start path open dialogs only through lockCtl.openAction', () => {
+  const link = method('openFromLink');
+  const listen = method('listenForNotificationClicks');
+  const run = method('runClickAction');
+  assert.match(listen, /OPEN_CHECKIN/);
+  assert.match(listen, /OPEN_CHECKOUT/);
+  assert.match(run, /this\.lockCtl\.openAction\(/);
+  assert.match(run, /findCheckinRow/);
+  assert.match(run, /this\.openCheckout\(\)/);
+  assert.match(run, /this\.startCheckin\(/);
+  assert.match(link, /clickAction\(location\.search\)/);
+  assert.match(link, /forgottenCheckout\(/);
+  assert.match(link, /this\.lockCtl\.openAction\(/);
+  // Geöffnet wird nur im Rumpf von `openAction(() => …)`, nie unmittelbar (der Rumpf steht in derselben Zeile).
+  for (const text of [link, run]) {
+    for (const line of text.split('\n').filter((l) => /this\.(openCheckout|startCheckin|showCheckout|promptCheckin)\(/.test(l))) {
+      assert.match(line, /openAction\(\(\) => |^\s+(if \(row[^)]*\) )?this\.startCheckin/);
+    }
+  }
+  assert.doesNotMatch(listen, /this\.(openCheckout|startCheckin|showCheckout|promptCheckin|showDay|openDay)\(/);
+  assert.doesNotMatch(source, /openDayFromLink/);
+});
+
+test('openFromLink always scrubs the click parameters from the address', () => {
+  const link = method('openFromLink');
+  for (const name of ['open', 'checkin', 's', 'e', 'checkout']) assert.match(link, new RegExp(`delete\\(['"]${name}['"]\\)|'${name}'`));
+  assert.match(link, /history\.replaceState/);
+  assert.ok(link.indexOf('history.replaceState') < link.indexOf('this.paired'), 'erst aufräumen, dann prüfen');
+  assert.match(link, /!this\.paired \|\| this\.screen !== 'week'/);
+});
