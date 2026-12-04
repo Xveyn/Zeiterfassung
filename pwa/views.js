@@ -881,6 +881,7 @@ export function unpairDialog({ retry, confirm }) {
         h('li', {}, 'Alle Daten auf diesem Handy werden gelöscht.'),
         h('li', {}, 'Danach musst du neu koppeln.')));
     }
+    if (model?.runningText) lines.push(h('div', { class: 'hint warn', role: 'status' }, model.runningText));
     if (running) lines.push(h('p', { class: 'muted', role: 'status' }, 'Trennt …'));
     if (error) lines.push(h('div', { class: 'hint error', role: 'alert' }, error));
     body.replaceChildren(...lines);
@@ -1074,7 +1075,7 @@ function lockSection(initial, handlers) {
 }
 
 /** Abschnitt „Zeiten verschieben“ (#500): Schrittweite des Wischs auf den Zeitfeldern des Tages-Editors, oder aus. */
-function shiftSection(model, handlers) {
+function shiftSection(model, handlers, { checkin = false } = {}) {
   const select = h('select', { id: 'shift-step', 'data-focus': 'shift-step' },
     model.options.map((option) => h('option', { value: String(option.value) }, option.label)));
   select.value = String(model.step);
@@ -1087,7 +1088,8 @@ function shiftSection(model, handlers) {
   return h('section', { class: 'shift' },
     h('h3', {}, 'Zeiten verschieben'),
     h('label', { for: 'shift-step' }, 'Wischen auf den Zeitfeldern'), select,
-    h('p', { class: 'muted' }, 'Im Tages-Editor verschiebt ein waagerechter Zug auf den Zeitfeldern Start und Ende gemeinsam: nach rechts später, nach links früher.'));
+    h('p', { class: 'muted' }, 'Im Tages-Editor verschiebt ein waagerechter Zug auf den Zeitfeldern Start und Ende gemeinsam: nach rechts später, nach links früher.'
+      + (checkin ? ' Beim Check-in und Check-out verschiebt der Zug nur die berührte Zeit.' : '')));
 }
 
 /** Abschnitt „Notizen“: wo die Wochenliste die Notiz eines Slots zeigt. */
@@ -1369,11 +1371,68 @@ function pushPage({ push }, ctx) {
   ] }, ctx);
 }
 
+/** Seite „Check-in & Check-out“ (Modell aus `checkinPageModel`): Hauptschalter; Erinnerungen und Kategorien hängen daran
+ *  und sind ohne ihn ausgegraut. Jede Änderung wird sofort gespeichert. */
+function checkinPage(model, ctx) {
+  const { handlers } = ctx;
+  let on = model.enabled;
+  const dependents = [];
+  const sync = () => { for (const control of dependents) control.disabled = !on; };
+  const main = h('input', { id: 'checkin-toggle', type: 'checkbox', role: 'switch', class: 'switch-input', checked: on,
+    'data-focus': 'checkin-toggle',
+    onchange: async () => {
+      main.disabled = true;
+      on = await handlers.setCheckinEnabled(main.checked);
+      main.checked = on;
+      main.disabled = false;
+      sync();
+      main.focus();
+    } });
+  const offsetField = (which, id, label, value) => {
+    const select = h('select', { id, 'data-focus': id },
+      model.options.map((option) => h('option', { value: option.value }, option.label)));
+    select.value = value;
+    select.addEventListener('change', async () => {
+      select.disabled = true;
+      await handlers.setCheckinOffset(which, select.value);
+      select.disabled = !on;
+      select.focus();
+    });
+    dependents.push(select);
+    return [h('label', { for: id }, label), select];
+  };
+  const categories = model.categories.map((category, index) => {
+    const toggle = h('input', { id: `checkin-category-${index}`, type: 'checkbox', role: 'switch', class: 'switch-input',
+      checked: category.on, 'data-focus': `checkin-category-${index}`,
+      onchange: async () => {
+        toggle.disabled = true;
+        toggle.checked = await handlers.setCheckinCategory(category.name, toggle.checked);
+        toggle.disabled = !on;
+        toggle.focus();
+      } });
+    dependents.push(toggle);
+    return h('label', { class: 'switch', for: `checkin-category-${index}` }, h('span', {}, category.name), toggle);
+  });
+  const push = model.needsPush && h('div', { class: 'hint info', role: 'status' },
+    h('p', {}, 'Für Erinnerungen müssen die Benachrichtigungen dieses Handys an sein.'),
+    button('Benachrichtigungen', () => void ctx.open('push', 'checkin-push'), '', { 'data-focus': 'checkin-push' }));
+  const content = [
+    h('section', { class: 'checkin-setting' },
+      h('label', { class: 'switch', for: 'checkin-toggle' }, h('span', {}, 'Check-in & Check-out bei Reservierungen'), main),
+      ...offsetField('in', 'checkin-remind-in', 'Erinnerung zum Check-in', model.remindIn),
+      ...offsetField('out', 'checkin-remind-out', 'Erinnerung zum Check-out', model.remindOut),
+      push),
+    categories.length > 0 && h('section', { class: 'checkin-categories' }, h('h3', {}, 'Kategorien'), categories),
+  ];
+  sync();
+  settingsPage({ id: 'checkin', title: PAGE_TITLES.checkin, content }, ctx);
+}
+
 /** Seite „Bedienung“: wo die Wochenliste Notizen zeigt (nur mit `slot_notes`) und die Schrittweite des Wischens. */
-function controlsPage({ shift, notes }, ctx) {
+function controlsPage({ shift, notes, checkin = false }, ctx) {
   settingsPage({ id: 'controls', title: PAGE_TITLES.controls, content: [
     notes && notesSection(notes, ctx.handlers),
-    shiftSection(shift, ctx.handlers),
+    shiftSection(shift, ctx.handlers, { checkin }),
   ] }, ctx);
 }
 
@@ -1513,7 +1572,7 @@ function debugPage(_model, ctx) {
 }
 
 const PAGES = {
-  push: pushPage, controls: controlsPage, security: securityPage, categories: categoriesPage,
+  push: pushPage, checkin: checkinPage, controls: controlsPage, security: securityPage, categories: categoriesPage,
   connection: connectionPage, about: aboutPage, debug: debugPage,
 };
 

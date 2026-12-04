@@ -6,7 +6,7 @@ import { addDays, formatDateDe, isIsoDate, localIsoDate } from './minutes.js';
 import { weekdayKey } from './defaults.js';
 import { reservationEditable } from './reservations.js';
 import { blockOf } from './sick.js';
-import { buildShift, checkinPromptModel, checkinRows, checkoutModel, findCheckinRow, forgottenCheckout, runningHint, withoutShiftSlot } from './checkin.js';
+import { buildShift, checkinPageModel, checkinPromptModel, offsetFromOption, checkinRows, checkoutModel, findCheckinRow, forgottenCheckout, runningHint, withoutShiftSlot } from './checkin.js';
 import { clickAction, testResultText } from './push-message.js';
 import { idbKeyStore } from './push-blob.js';
 import { permissionState } from './push-policy.js';
@@ -428,7 +428,7 @@ class App {
         reached = reachedAfterSyncError(error);
       }
       const meta = this.store.getMeta();
-      model = unpairDialogModel({ reached, openDays: this.store.pendingCount(), desktopUnpair: meta.desktop_unpair });
+      model = unpairDialogModel({ reached, openDays: this.store.pendingCount(), desktopUnpair: meta.desktop_unpair, running: meta.checkin_shift });
       dialog.update({ phase: 'ready', model });
     };
     const confirm = async () => {
@@ -950,6 +950,29 @@ class App {
         await this.store.setMeta({ shift_step_minutes: step });
         return step;
       },
+      setCheckinEnabled: async (on) => {
+        await this.store.setMeta({ checkin_enabled: on === true });
+        this.render();
+        this.updatePushSchedule();
+        return on === true;
+      },
+      setCheckinOffset: async (which, value) => {
+        const offset = offsetFromOption(value);
+        await this.store.setMeta(which === 'in' ? { checkin_remind_in: offset } : { checkin_remind_out: offset });
+        this.render();
+        this.updatePushSchedule();
+        return offset;
+      },
+      setCheckinCategory: async (name, on) => {
+        const trimmed = String(name).trim();
+        await this.store.updateMeta((fresh) => {
+          const off = (Array.isArray(fresh.checkin_off_categories) ? fresh.checkin_off_categories : []).filter((entry) => entry !== trimmed);
+          return { checkin_off_categories: on ? off : [...off, trimmed] };
+        });
+        this.render();
+        this.updatePushSchedule();
+        return on;
+      },
       setNoteDisplay: async (value) => {
         const display = normalizeNoteDisplay(value);
         await this.store.setMeta({ note_display: display });
@@ -1006,6 +1029,7 @@ class App {
       },
       push: { state: await this.pushState(), lastError: this.pushError, desktopReady: Boolean(meta.reminders) },
       controls: { notes: meta.slot_notes ? normalizeNoteDisplay(meta.note_display) : null, shiftStep: meta.shift_step_minutes },
+      checkin: meta.reservations_enabled ? { meta, pushState: await this.pushState() } : null,
       security: { lockAvailable: lock.available, lockOn: lock.on, persistent: this.persistent },
       categories: { count: categories.rows.length, writable: Boolean(meta.settings_writable), error: meta.categories_edit?.error ?? null },
       connection: { desktopName: meta.desktop_name, transport: meta.transport, outdated: desktopHint(meta) !== '' },
@@ -1024,8 +1048,14 @@ class App {
         if (this.locked) return null;
         return { push };
       }
+      case 'checkin': {
+        const model = checkinPageModel({ meta, pushState: await this.pushState() });
+        if (this.locked) return null;
+        return model;
+      }
       case 'controls':
         return {
+          checkin: Boolean(meta.reservations_enabled),
           shift: { step: normalizeShiftStep(meta.shift_step_minutes), options: shiftOptions() },
           notes: meta.slot_notes ? { display: normalizeNoteDisplay(meta.note_display), options: NOTE_DISPLAY_OPTIONS } : null,
         };

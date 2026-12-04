@@ -11,6 +11,12 @@ const method = (name) => {
   assert.notEqual(start, -1, `${name} fehlt`);
   return source.slice(start, source.indexOf('\n  }\n', start));
 };
+/** Wie `method`, für `async name(…)`. */
+const asyncMethod = (name) => {
+  const start = source.indexOf(`\n  async ${name}(`);
+  assert.notEqual(start, -1, `${name} fehlt`);
+  return source.slice(start, source.indexOf('\n  }\n', start));
+};
 /** Der Körper eines Handlers `name: async (…) => { … }` innerhalb von `text` (Einrückung 6). */
 const handler = (text, name) => {
   const found = new RegExp(`\\n {6}${name}: async \\([^)]*\\) => \\{([\\s\\S]*?)\\n {6}\\},?\\n`).exec(text);
@@ -159,4 +165,43 @@ test('openFromLink always scrubs the click parameters from the address', () => {
   assert.match(link, /if \(scrubbed\.length > 0\) \{/);   // unabhängig davon, ob die Werte gültig sind
   assert.ok(link.indexOf('history.replaceState') < link.indexOf('this.paired'), 'erst aufräumen, dann prüfen');
   assert.match(link, /!this\.paired \|\| this\.screen !== 'week'/);
+});
+
+test('the check-in settings page is loaded through settingsPageModel and re-checks the lock after the await', () => {
+  const model = asyncMethod('settingsPageModel');
+  const found = /case 'checkin': \{([\s\S]*?)\n {6}\}/.exec(model);
+  assert.ok(found, "case 'checkin' fehlt");
+  assert.match(found[1], /checkinPageModel\(\{ meta, pushState: await this\.pushState\(\) \}\)/);
+  assert.match(found[1], /if \(this\.locked\) return null;/);
+});
+
+test('the overview offers the check-in row only with reservations', () => {
+  assert.match(asyncMethod('settingsOverviewNow'), /checkin: meta\.reservations_enabled \? \{ meta, pushState: await this\.pushState\(\) \} : null/);
+});
+
+test('the check-in handlers save through setMeta, then render and plan the push', () => {
+  for (const name of ['setCheckinEnabled', 'setCheckinOffset']) {
+    const body = handler(source, name);
+    assert.match(body, /this\.store\.setMeta\(/);
+    assert.match(body, /this\.render\(\);/);
+    assert.match(body, /this\.updatePushSchedule\(\);/);
+  }
+  assert.match(handler(source, 'setCheckinOffset'), /offsetFromOption\(/);
+});
+
+test('setCheckinCategory builds its change from the fresh meta', () => {
+  const body = handler(source, 'setCheckinCategory');
+  assert.match(body, /this\.store\.updateMeta\(\(fresh\) => /);
+  assert.match(body, /fresh\.checkin_off_categories/);
+  assert.doesNotMatch(body, /this\.store\.getMeta\(\)/);
+  assert.match(body, /this\.updatePushSchedule\(\);/);
+});
+
+test('the unpair question names a running shift', () => {
+  assert.match(method('openUnpair'), /unpairDialogModel\(\{ reached, openDays: this\.store\.pendingCount\(\), desktopUnpair: meta\.desktop_unpair, running: meta\.checkin_shift \}\)/);
+});
+
+test('the controls page tells about the check-in drag only with reservations', () => {
+  const model = /case 'controls':[\s\S]*?case 'security'/.exec(asyncMethod('settingsPageModel'))[0];
+  assert.match(model, /checkin: Boolean\(meta\.reservations_enabled\)/);
 });

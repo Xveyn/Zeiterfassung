@@ -736,3 +736,22 @@ test('the hint line of the dialogs is muted text and its live value normal text'
   assert.match(rule('.slot .shift-hint, .time-shift .shift-hint'), /color: var\(--muted\)/);
   assert.match(rule('.slot .shift-hint.live, .time-shift .shift-hint.live'), /color: var\(--text\)/);
 });
+
+test('the check-in page opens through openDialog like every settings page', () => {
+  assert.match(views, /const PAGES = \{[^}]*checkin: checkinPage/);
+  const page = fn('checkinPage');
+  assert.match(page, /settingsPage\(\{ id: 'checkin', title: PAGE_TITLES\.checkin/);
+  assert.doesNotMatch(page, /showModal/);
+  assert.match(page, /role: 'switch'/);
+  assert.match(page, /ctx\.open\('push'/);
+  // Ohne Hauptschalter sind Erinnerungen und Kategorien ausgegraut.
+  assert.match(page, /disabled = !on/);
+});
+
+test('the drag sentence of the controls page mentions check-in only with the flag', () => {
+  assert.match(fn('shiftSection'), /checkin \? ' Beim Check-in und Check-out verschiebt der Zug nur die berührte Zeit\.' : ''/);
+});
+
+test('the unpair dialog shows the running shift text', () => {
+  assert.match(fn('unpairDialog'), /model\.runningText/);
+});
