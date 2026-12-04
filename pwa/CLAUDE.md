@@ -1280,9 +1280,9 @@ niedrigerem Zähler zurückgeschrieben hat). Der Zähler der Anfrage kommt aus d
 bei Abweichung `_settle()`, `load()`, neu rechnen (höchstens fünfmal), dann der Fehler. Liegt eine andere Kopplung im
 Speicher, wird die Antwort verworfen (`false`); ein eingefrorener Store schreibt nichts.
 „Gesendet und unverändert“ erkennt `applyResponse` nur an `dirty_version`: speichert ein veralteter Tab während der
-Anfrage denselben Tag (Reservierung, Krankheitstag) mit derselben Versionsnummer über einen unbedingten Schreibweg,
-ersetzt der Abgleich nach dem Neuladen dessen Stand durch den des Desktops. Das ist kein Rückschritt gegenüber früher und
-entsteht nur über die genannten unbedingten Wege. Die Bezugspunkte des Adapters bewegt nur `Store.load()`; ein `getAll`
+Anfrage denselben Tag (oder dieselbe Reservierung) mit derselben Versionsnummer über einen unbedingten Schreibweg,
+ersetzt der Abgleich nach dem Neuladen dessen Stand durch den des Desktops. Das betrifft nur die ausgenommenen
+Schreibwege eines veralteten Tabs; Krankheitstage und Kategorien laufen über `updateMeta` und sind nicht betroffen. Die Bezugspunkte des Adapters bewegt nur `Store.load()`; ein `getAll`
 am Adapter des Stores außerhalb davon (heute `vault.migrate()`) verschöbe sie, ohne den Speicher zu erneuern, und schaltete
 den Schutz von `applyResponse` still ab.
 Offen: die übrigen Schreibwege eines veralteten Tabs für Tage und Reservierungen (Tag speichern, leeren, Reservierung
