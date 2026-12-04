@@ -141,12 +141,13 @@ test('OPEN_CHECKIN, OPEN_CHECKOUT and the start path open dialogs only through l
   assert.match(link, /clickAction\(location\.search\)/);
   assert.match(link, /forgottenCheckout\(/);
   assert.match(link, /this\.lockCtl\.openAction\(/);
-  // Geöffnet wird nur im Rumpf von `openAction(() => …)`, nie unmittelbar (der Rumpf steht in derselben Zeile).
-  for (const text of [link, run]) {
-    for (const line of text.split('\n').filter((l) => /this\.(openCheckout|startCheckin|showCheckout|promptCheckin)\(/.test(l))) {
-      assert.match(line, /openAction\(\(\) => |^\s+(if \(row[^)]*\) )?this\.startCheckin/);
-    }
-  }
+  // Geöffnet wird nur im Rumpf von `openAction(() => …)` (einzeilig oder als Block), nie unmittelbar.
+  const outside = (text) => text.replace(/this\.lockCtl\.openAction\(\(\) => (\{[\s\S]*?\n {6}\}|[^\n]*?)\);/g, '');
+  for (const text of [link, run]) assert.doesNotMatch(outside(text), /this\.(openCheckout|startCheckin|showCheckout|promptCheckin|showDay)\(/);
+  // Der Tag geht über `openDay` (und damit über die Sperre), nicht unmittelbar über `showDay`.
+  assert.match(run, /type === 'day'\) \{\s*this\.openDay\(action\.date\);/);
+  // Eine Klick-Adresse hat Vorrang vor dem Check-out einer vergessenen Schicht.
+  assert.match(link, /this\.runClickAction\(action\);\s*return;/);
   assert.doesNotMatch(listen, /this\.(openCheckout|startCheckin|showCheckout|promptCheckin|showDay|openDay)\(/);
   assert.doesNotMatch(source, /openDayFromLink/);
 });
@@ -155,6 +156,7 @@ test('openFromLink always scrubs the click parameters from the address', () => {
   const link = method('openFromLink');
   for (const name of ['open', 'checkin', 's', 'e', 'checkout']) assert.match(link, new RegExp(`delete\\(['"]${name}['"]\\)|'${name}'`));
   assert.match(link, /history\.replaceState/);
+  assert.match(link, /if \(scrubbed\.length > 0\) \{/);   // unabhängig davon, ob die Werte gültig sind
   assert.ok(link.indexOf('history.replaceState') < link.indexOf('this.paired'), 'erst aufräumen, dann prüfen');
   assert.match(link, /!this\.paired \|\| this\.screen !== 'week'/);
 });
