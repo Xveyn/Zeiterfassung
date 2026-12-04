@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseSyncResponse } from '../sync.js';
 import { pendingReservationMinutes } from '../reservations.js';
-import { Store } from '../store.js';
-import { createMemoryAdapter } from '../memory-adapter.js';
+import { MAX_WRITE_ATTEMPTS, Store } from '../store.js';
+import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
+import { StaleWriteError } from '../write-guard.js';
+import { createVaultAdapter, memoryVaultKeyStore } from '../vault.js';
 import { daySave, editorRows } from '../view-model.js';
 
 const SLOT = { start: '08:00', end: '12:00', pause: 0, kategorie: 'Projekt' };
@@ -333,7 +335,7 @@ test('days and the new token are written in one batch', async () => {
   const adapter = createMemoryAdapter();
   const batches = [];
   const original = adapter.batch.bind(adapter);
-  adapter.batch = async (ops) => { batches.push(ops); return original(ops); };
+  adapter.batch = async (ops, options) => { batches.push(ops); return original(ops, options); };
   const { store } = await make({ adapter });
   await store.saveDay('2026-10-07', [SLOT]);
   batches.length = 0;
@@ -895,8 +897,8 @@ test('with the feature off, reservations neither count as pending nor as rejecte
 // --- Neu laden, während dieser Tab schreibt (#564) ---------------------------------------------------
 
 /** Ein Speicher-Adapter mit einer Schranke für den nächsten Aufruf: `holdAt('getAll', name)` hält `getAll(name)` an,
- *  nachdem gelesen wurde (`load()` hat gelesen, aber noch nicht getauscht), `holdAt('batch')` das nächste Schreiben,
- *  bevor es ankommt. */
+ *  nachdem gelesen wurde (`load()` hat gelesen, aber noch nicht getauscht), `holdAt('read', name)` ebenso `read`,
+ *  `holdAt('batch')` das nächste Schreiben, bevor es ankommt. */
 function gatedAdapter() {
   const inner = createMemoryAdapter();
   let gate = null;
@@ -912,9 +914,15 @@ function gatedAdapter() {
       if (gate?.kind === 'getAll' && gate.name === name) await pass();
       return rows;
     },
-    async batch(ops) {
+    async read(name, key) {
+      const result = await inner.read(name, key);
+      if (gate?.kind === 'read' && gate.name === name) await pass();
+      return result;
+    },
+    baseline: (name, key) => inner.baseline(name, key),
+    async batch(ops, options) {
       if (gate?.kind === 'batch') await pass();
-      return inner.batch(ops);
+      return inner.batch(ops, options);
     },
   };
   const holdAt = (kind, name) => {
@@ -999,16 +1007,30 @@ test('kept meta still takes the counter and token another tab advanced meanwhile
   assert.deepEqual(Object.keys(store.sickDays()), ['2026-10-08']);
 });
 
-test('kept meta keeps its own counter when the other one belongs to another pairing or is not newer', async () => {
-  for (const other of [{ key: 'N'.repeat(43), seq: 9, token: 'T-NEW' }, { key: 'K'.repeat(43), seq: 2, token: 'T-OLD' }]) {
-    const { store, inner, holdAt } = await gatedStore();
-    await store.setMeta({ key: 'K'.repeat(43), seq: 3, token: 'T-A', sick_capable: true });
-    await inner.batch([{ store: 'meta', op: 'put', key: 'meta', value: { ...store.getMeta(), ...other } }]);
+test('kept meta takes key, counter and token of another pairing stored meanwhile', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  await store.setMeta({ key: 'K'.repeat(43), seq: 3, token: 'T-A', sick_capable: true });
+  await inner.batch([{ store: 'meta', op: 'put', key: 'meta', value: {          // ein anderer Tab hat neu gekoppelt
+    ...store.getMeta(), key: 'N'.repeat(43), seq: 9, token: 'T-NEW' } }]);
 
-    await writeWhileLoading(store, holdAt, 'meta', () => store.markSick('2026-10-08', '2026-10-08'));
+  await writeWhileLoading(store, holdAt, 'meta', () => store.markSick('2026-10-08', '2026-10-08'));
 
-    assert.deepEqual([store.getMeta().seq, store.getMeta().token], [3, 'T-A'], other.token);
-  }
+  const meta = store.getMeta();
+  assert.deepEqual([meta.key, meta.seq, meta.token], ['N'.repeat(43), 9, 'T-NEW']);   // geschrieben auf den frischen Stand
+  assert.deepEqual(Object.keys(store.sickDays()), ['2026-10-08']);
+});
+
+test('kept meta keeps its own counter when the stored one of the same pairing is older', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  await store.setMeta({ key: 'K'.repeat(43), seq: 3, token: 'T-A', sick_capable: true });
+  await inner.batch([{ store: 'meta', op: 'put', key: 'meta', value: {
+    ...store.getMeta(), seq: 2, token: 'T-OLD' } }]);
+
+  await writeWhileLoading(store, holdAt, 'meta', () => store.markSick('2026-10-08', '2026-10-08'));
+
+  const stored = (await inner.read('meta', 'meta')).value;
+  for (const meta of [store.getMeta(), stored]) assert.deepEqual([meta.seq, meta.token], [3, 'T-A']);
+  assert.deepEqual(Object.keys(store.sickDays()), ['2026-10-08']);
 });
 
 test('a write still on its way when load() starts is kept', async () => {
@@ -1040,8 +1062,10 @@ test('two unfinished writes to the same day: load() keeps the day until the last
   let holding = false;
   const adapter = {
     getAll: (name) => inner.getAll(name),
-    batch: (ops) => (holding ? new Promise((resolve) => { held.push(() => resolve(inner.batch(ops))); })
-      : inner.batch(ops)),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: (ops, options) => (holding ? new Promise((resolve) => { held.push(() => resolve(inner.batch(ops, options))); })
+      : inner.batch(ops, options)),
   };
   const { store } = await make({ adapter });
   holding = true;
@@ -1062,12 +1086,14 @@ test('after a failed write load() takes the day from the database again', async 
   let failNext = false;
   const adapter = {
     getAll: (name) => inner.getAll(name),
-    batch: async (ops) => {
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, options) => {
       if (failNext) {
         failNext = false;
         throw new Error('Speicher voll');
       }
-      return inner.batch(ops);
+      return inner.batch(ops, options);
     },
   };
   const { store } = await make({ adapter });
@@ -1106,7 +1132,9 @@ test('a write a few microtasks after the last read still survives load()', async
         }
         return rows;
       },
-      batch: (ops) => inner.batch(ops),
+      read: (name, key) => inner.read(name, key),
+      baseline: (name, key) => inner.baseline(name, key),
+      batch: (ops, options) => inner.batch(ops, options),
     };
     ({ store } = await make({ adapter }));
     armed = true;
@@ -2141,4 +2169,739 @@ test('broken sick records in the stored meta are skipped on load', async () => {
   const broken = new Store(other, clock());
   await broken.load();
   assert.deepEqual(broken.sickDays(), {});
+});
+
+// --- Meta bedingt schreiben (#549) ------------------------------------------------------------------
+
+const KEY_K = 'K'.repeat(43);
+const KEY_N = 'N'.repeat(43);
+
+// Die Zwei-Tab-Tests laufen im Klartext und mit Vault; alle Tabs eines Tests teilen sich dann einen Schlüsselspeicher.
+let activeKeys = null;
+
+/** Registriert den Test zweimal: unverschlüsselt und `(verschlüsselt)`; `tabs()`/`fresh()` folgen dem Modus. */
+function bothModes(name, fn) {
+  test(name, fn);
+  test(`${name} (verschlüsselt)`, async (t) => {
+    activeKeys = memoryVaultKeyStore();
+    try { await fn(t); } finally { activeKeys = null; }
+  });
+}
+
+const tabAdapter = (backend, keys) => (keys
+  ? createVaultAdapter(createMemoryAdapter(backend), { keys, encrypt: true }) : createMemoryAdapter(backend));
+
+/** `n` Tabs über einem gemeinsamen Speicher, alle geladen; mit `keys` verschlüsselt (Vault). */
+async function tabs(n = 2, { keys = activeKeys } = {}) {
+  const backend = createMemoryBackend();
+  const stores = [];
+  for (let i = 0; i < n; i += 1) {
+    const store = new Store(tabAdapter(backend, keys), clock());
+    await store.load();
+    stores.push(store);
+  }
+  return { stores, backend };
+}
+
+/** Schreibt die Meta am Store vorbei in die Datenbank, wie ein Tab mit der alten PWA (ganzer Datensatz). */
+const putMeta = (backend, value) => tabAdapter(backend, activeKeys).batch([{ store: 'meta', op: 'put', key: 'meta', value }]);
+
+/** Ein neu geladener Store über `backend`, zum Nachsehen, was in der Datenbank steht. */
+async function fresh(backend, keys = activeKeys) {
+  const store = new Store(tabAdapter(backend, keys), clock());
+  await store.load();
+  return store;
+}
+
+/** Ein Speicher-Adapter, der jeden Aufruf mitschreibt (Methode, Argumente). */
+function recordingAdapter(inner = createMemoryAdapter()) {
+  const calls = [];
+  const adapter = {
+    getAll: (name) => { calls.push({ method: 'getAll', name }); return inner.getAll(name); },
+    read: (name, key) => { calls.push({ method: 'read', name, key }); return inner.read(name, key); },
+    baseline: (name, key) => { calls.push({ method: 'baseline', name, key }); return inner.baseline(name, key); },
+    batch: (ops, options) => { calls.push({ method: 'batch', ops, options }); return inner.batch(ops, options); },
+  };
+  return { adapter, calls };
+}
+
+const nextTask = () => new Promise((resolve) => { setImmediate(resolve); });
+
+bothModes('a stale tab writing one field leaves the field another tab wrote', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await b.setMeta({ note_display: 'inline' });
+  await a.setMeta({ shift_step_minutes: 30 });                         // a kennt note_display nicht
+
+  const meta = (await fresh(backend)).getMeta();
+  assert.deepEqual([meta.note_display, meta.shift_step_minutes], ['inline', 30]);
+  assert.equal(a.getMeta().note_display, 'inline');                    // a hat den geschriebenen Stand übernommen
+});
+
+bothModes('two tabs reporting sick days at once keep both', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.setMeta({ sick_capable: true });
+  await b.load();
+
+  await a.markSick('2026-10-01', '2026-10-01');
+  await b.markSick('2026-10-05', '2026-10-05');                       // b kennt den Tag von a nicht
+
+  assert.deepEqual(Object.keys((await fresh(backend)).sickDays()).sort(), ['2026-10-01', '2026-10-05']);
+  assert.deepEqual(Object.keys(b.sickDays()).sort(), ['2026-10-01', '2026-10-05']);
+});
+
+bothModes('clearing and rejecting sick days build on the stored days', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.setMeta({ sick_capable: true });
+  await b.load();
+  await a.markSick('2026-10-01', '2026-10-02');
+  await b.markSick('2026-10-05', '2026-10-05');
+
+  await a.clearSick(['2026-10-01']);                                  // a kennt 2026-10-05 nicht
+  await a.markSickError('2026-10-02', 'Krankheit 2026-10-02: kaputt', 1);
+
+  const days = (await fresh(backend)).sickDays();
+  assert.deepEqual(Object.keys(days).sort(), ['2026-10-02', '2026-10-05']);
+  assert.equal(days['2026-10-02'].error, 'Krankheit 2026-10-02: kaputt');
+});
+
+bothModes('reporting sick follows the capability in storage, not a stale tab', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await b.setMeta({ sick_capable: true });                            // b hat inzwischen abgeglichen
+  await a.markSick('2026-10-01', '2026-10-01');                       // a kennt die Fähigkeit noch nicht
+  assert.deepEqual(Object.keys((await fresh(backend)).sickDays()), ['2026-10-01']);
+
+  await b.setMeta({ sick_capable: false });
+  await assert.rejects(() => a.clearSick(['2026-10-01']), /Desktop/);
+  assert.deepEqual(Object.keys((await fresh(backend)).sickDays()), ['2026-10-01']);
+});
+
+bothModes('saving categories builds on the stored block', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.applyResponse(withDesktop(), emptySnapshot(), RES_TODAY);
+  await b.load();
+
+  await b.saveCategories({ categories: ['Von B'], category_times: {} });
+  await a.saveCategories({ categories: ['Von A'], category_times: {} });   // a kennt den Block von b nicht
+
+  const meta = (await fresh(backend)).getMeta();
+  assert.equal(meta.categories_edit.dirty_version, 2);
+  assert.deepEqual(meta.categories, ['Von A']);
+  assert.deepEqual(a.getMeta().categories, ['Von A']);
+});
+
+bothModes('a category error is marked on the stored block, only in the version that was sent', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.applyResponse(withDesktop(), emptySnapshot(), RES_TODAY);
+  await b.load();
+  await a.saveCategories({ categories: ['Eins'], category_times: {} });   // Version 1, gesendet
+  await b.load();
+  await b.saveCategories({ categories: ['Zwei'], category_times: {} });   // Version 2; a kennt sie nicht
+
+  await a.markSettingsError('abgelehnt', 1);                                // gilt nicht mehr
+  assert.equal((await fresh(backend)).getMeta().categories_edit.error, null);
+
+  await a.markSettingsError('abgelehnt', 2);
+  const meta = (await fresh(backend)).getMeta();
+  assert.deepEqual([meta.categories, meta.categories_edit.error], [['Zwei'], 'abgelehnt']);
+});
+
+bothModes('the counter never goes down within one pairing', async () => {
+  const { stores: [a], backend } = await tabs(1);
+  await a.setMeta({ key: KEY_K, seq: 7, token: 'T-A', token_expires_at: '2026-11-01T12:00:00Z' });
+  await createMemoryAdapter(backend).batch([{ store: 'meta', op: 'put', key: 'meta', value: {   // ein veralteter Tab
+    ...a.getMeta(), seq: 5, token: 'T-OLD', token_expires_at: '2026-10-20T12:00:00Z' } }]);
+
+  await a.setMeta({ note_display: 'inline' });
+
+  for (const meta of [(await fresh(backend)).getMeta(), a.getMeta()]) {
+    assert.deepEqual([meta.seq, meta.token, meta.token_expires_at, meta.note_display],
+      [7, 'T-A', '2026-11-01T12:00:00Z', 'inline']);
+  }
+});
+
+bothModes('the counter rule applies before the change is computed', async () => {
+  const { stores: [a], backend } = await tabs(1);
+  await a.setMeta({ key: KEY_K, seq: 7, token: 'T-A' });
+  await createMemoryAdapter(backend).batch([{ store: 'meta', op: 'put', key: 'meta', value: {
+    ...a.getMeta(), seq: 5, token: 'T-OLD' } }]);
+
+  const meta = await a.updateMeta((m) => ({ seq: m.seq + 1 }));
+
+  assert.equal(meta.seq, 8);
+  assert.equal((await fresh(backend)).getMeta().seq, 8);
+});
+
+bothModes('another pairing in storage wins over a stale tab', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.setMeta({ key: KEY_K, seq: 3, token: 'T-A' });
+  await b.load();
+  await b.setMeta({ key: KEY_N, seq: 0, token: 'T-N' });              // b koppelt neu
+
+  await a.setMeta({ note_display: 'inline' });
+
+  for (const meta of [a.getMeta(), (await fresh(backend)).getMeta()]) {
+    assert.deepEqual([meta.key, meta.seq, meta.token, meta.note_display], [KEY_N, 0, 'T-N', 'inline']);
+  }
+});
+
+bothModes('load() keeps the higher counter of the same pairing when storage holds an older one', async () => {
+  const { stores: [a], backend } = await tabs(1);
+  await a.setMeta({ key: 'KEY', seq: 7, token: 'T7', token_expires_at: 'E7' });
+  // Ein Tab mit alter PWA schreibt die ganze Meta zurück: Zähler 5 unter demselben Schlüssel.
+  await putMeta(backend, { ...(await fresh(backend)).getMeta(), seq: 5, token: 'T5', token_expires_at: 'E5' });
+
+  await a.load();
+  assert.deepEqual([a.getMeta().seq, a.getMeta().token, a.getMeta().token_expires_at], [7, 'T7', 'E7']);
+});
+
+bothModes('load() takes the stored pairing when its key differs', async () => {
+  const { stores: [a], backend } = await tabs(1);
+  await a.setMeta({ key: 'KEY', seq: 7, token: 'T7', token_expires_at: 'E7' });
+  await putMeta(backend, { ...(await fresh(backend)).getMeta(), key: 'ANDERE', seq: 2, token: 'T2', token_expires_at: 'E2' });
+
+  await a.load();
+  assert.deepEqual([a.getMeta().key, a.getMeta().seq, a.getMeta().token], ['ANDERE', 2, 'T2']);
+});
+
+bothModes('re-pairing in this tab starts the counter at the pairing values', async () => {
+  const { stores: [a], backend } = await tabs(1);
+  await a.setMeta({ key: KEY_K, seq: 9, token: 'T-OLD' });
+
+  await a.setMeta({ key: KEY_N, seq: 0, token: 'T-NEW', token_expires_at: '2026-11-07T12:00:00Z' });
+
+  for (const meta of [a.getMeta(), (await fresh(backend)).getMeta()]) {
+    assert.deepEqual([meta.key, meta.seq, meta.token], [KEY_N, 0, 'T-NEW']);
+  }
+});
+
+bothModes('a burst of meta writes in one tab does not make another tab\'s write fail', async () => {
+  const { stores: [a, b], backend } = await tabs(2);
+
+  const burst = [];
+  for (let i = 1; i <= 20; i += 1) {
+    burst.push(a.setMeta({ box_have: i }));
+    if (i % 4 === 0) burst.push(a.updateMeta(() => ({ relay_secret: `R${i}` })));
+  }
+  const other = b.setMeta({ note_display: 'inline' });
+
+  await Promise.all([...burst, other]);
+
+  const meta = (await fresh(backend)).getMeta();
+  assert.deepEqual([meta.box_have, meta.note_display], [20, 'inline']);
+});
+
+test('setMeta changes memory at once, before the write has arrived', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+
+  const saving = store.setMeta({ box_have: 7 });
+  assert.equal(store.getMeta().box_have, 7);                          // synchron, wie `_rememberHave` es liest
+  await gate.reached;
+  assert.equal(store.getMeta().box_have, 7);
+  assert.equal((await inner.read('meta', 'meta')).value.box_have, 0);
+  gate.open();
+  await saving;
+
+  assert.equal((await inner.read('meta', 'meta')).value.box_have, 7);
+});
+
+/** Ein Speicher-Adapter, der die nächsten `adapter.hold` Schreibvorgänge festhält, bis `held[i]()` sie freigibt. */
+function heldAdapter(inner = createMemoryAdapter()) {
+  const held = [];
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    hold: 0,
+    batch: (ops, options) => {
+      if (adapter.hold === 0) return inner.batch(ops, options);
+      adapter.hold -= 1;
+      return new Promise((resolve, reject) => { held.push(() => inner.batch(ops, options).then(resolve, reject)); });
+    },
+  };
+  return { adapter, held, inner };
+}
+
+test('a second setMeta in the same tab stays in memory while the first write lands', async () => {
+  const { adapter, held, inner } = heldAdapter();
+  const { store } = await make({ adapter });
+  adapter.hold = 2;
+  const first = store.setMeta({ note_display: 'inline', box_have: 1 });
+  const second = store.setMeta({ shift_step_minutes: 30, box_have: 2 });
+  await nextTask();
+  assert.equal(held.length, 1);                                       // das zweite beginnt erst nach dem ersten
+  assert.deepEqual([store.getMeta().note_display, store.getMeta().shift_step_minutes, store.getMeta().box_have],
+    ['inline', 30, 2]);
+
+  held[0]();
+  await first;                                                        // das erste ist angekommen, das zweite nicht
+  assert.deepEqual([store.getMeta().note_display, store.getMeta().shift_step_minutes, store.getMeta().box_have],
+    ['inline', 30, 2]);
+  await nextTask();
+  assert.equal(held.length, 2);
+  held[1]();
+  await second;
+
+  const stored = (await inner.read('meta', 'meta')).value;
+  for (const meta of [stored, store.getMeta()]) {
+    assert.deepEqual([meta.note_display, meta.shift_step_minutes, meta.box_have], ['inline', 30, 2]);
+  }
+});
+
+test('parallel setMeta calls of one tab never run out of attempts', async () => {
+  const inner = createMemoryAdapter();
+  const { store } = await make({ adapter: inner });
+
+  const results = await Promise.allSettled([1, 2, 3, 4, 5, 6, 7].map((have) => store.setMeta({ box_have: have })));
+
+  assert.deepEqual(results.map((result) => result.status), Array(7).fill('fulfilled'));
+  assert.equal((await inner.read('meta', 'meta')).value.box_have, 7);
+  assert.equal(store.getMeta().box_have, 7);
+});
+
+test('the later of two setMeta calls on the same field wins', async () => {
+  const { adapter, held, inner } = heldAdapter();
+  const { store } = await make({ adapter });
+  adapter.hold = 1;                                                   // nur das erste Schreiben bleibt hängen
+  const first = store.setMeta({ shift_step_minutes: 30 });
+  const second = store.setMeta({ shift_step_minutes: 60 });
+  await nextTask();
+
+  held[0]();
+  await Promise.all([first, second]);
+
+  assert.equal((await inner.read('meta', 'meta')).value.shift_step_minutes, 60);
+  assert.equal(store.getMeta().shift_step_minutes, 60);
+});
+
+test('_metaIdle waits for every queued meta change, also one queued while waiting', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+  const first = store.setMeta({ note_display: 'inline' });
+  let idle = false;
+  const idling = store._metaIdle().then(() => { idle = true; });
+  await gate.reached;
+  const second = store.setMeta({ shift_step_minutes: 30 });          // kommt dazu, während gewartet wird
+  await nextTask();
+  assert.equal(idle, false);
+
+  gate.open();
+  await idling;
+
+  const stored = (await inner.read('meta', 'meta')).value;
+  assert.deepEqual([stored.note_display, stored.shift_step_minutes], ['inline', 30]);
+  await Promise.all([first, second]);
+});
+
+test('a load() while setMeta reads keeps the new value in memory', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('read', 'meta');
+  const saving = store.setMeta({ note_display: 'inline' });
+  await gate.reached;
+
+  await store.load();                                                 // die Datenbank kennt den Wert noch nicht
+
+  assert.equal(store.getMeta().note_display, 'inline');
+  gate.open();
+  await saving;
+  assert.equal((await inner.read('meta', 'meta')).value.note_display, 'inline');
+});
+
+test('updateMeta gives up after MAX_WRITE_ATTEMPTS and writes nothing', async () => {
+  const inner = createMemoryAdapter();
+  let failing = false;
+  let attempts = 0;
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, { expect = [] } = {}) => {
+      if (failing && expect.length > 0) {                             // ein anderer Tab schreibt immer dazwischen
+        attempts += 1;
+        throw new StaleWriteError();
+      }
+      return inner.batch(ops, { expect });
+    },
+  };
+  const { store } = await make({ adapter });
+  const before = store.getMeta();
+  failing = true;
+
+  await assert.rejects(store.updateMeta(() => ({ note_display: 'inline' })),
+    (error) => error instanceof StaleWriteError && /gleichzeitig an anderer Stelle/.test(error.message));
+
+  assert.deepEqual([attempts, MAX_WRITE_ATTEMPTS], [5, 5]);
+  assert.deepEqual(store.getMeta(), before);
+  assert.equal((await inner.read('meta', 'meta')).value.note_display, 'line');
+});
+
+test('a change that throws in updateMeta writes nothing', async () => {
+  const { adapter, calls } = recordingAdapter();
+  const { store } = await make({ adapter });
+  const before = store.getMeta();
+  calls.length = 0;
+
+  await assert.rejects(store.updateMeta(() => { throw new Error('nein'); }), /nein/);
+
+  assert.deepEqual(calls.filter((call) => call.method === 'batch'), []);
+  assert.deepEqual(store.getMeta(), before);
+});
+
+test('a change without anything to write leaves storage and memory alone', async () => {
+  const { adapter, calls } = recordingAdapter();
+  const { store } = await make({ adapter });
+  await store.applyResponse(withDesktop(), emptySnapshot(), RES_TODAY);
+  await store.setMeta({ sick_capable: true });
+  const before = store.getMeta();
+  calls.length = 0;
+
+  await store.saveCategories({ categories: ['Projekt', 'Intern'], category_times: DEFAULTS.category_times });
+  await store.markSettingsError('abgelehnt');                          // kein Block
+  await store.clearSick(['2026-10-01']);                               // kein Krankheitstag
+  await store.markSickError('2026-10-01', 'kein Tag');
+  await store.updateMeta(() => undefined);                             // wie `null`: nichts zu schreiben
+
+  assert.deepEqual(calls.filter((call) => call.method === 'batch'), []);
+  assert.deepEqual(store.getMeta(), before);
+});
+
+test('a failed meta change does not hold up the next one', async () => {
+  const inner = createMemoryAdapter();
+  const { store } = await make({ adapter: inner });
+
+  const failing = store.updateMeta(() => { throw new Error('nein'); });
+  const next = store.setMeta({ note_display: 'inline' });
+
+  await assert.rejects(failing, /nein/);
+  await next;
+  assert.equal((await inner.read('meta', 'meta')).value.note_display, 'inline');
+});
+
+test('after giving up, memory equals the stored meta: without the own patch, with later ones still pending', async () => {
+  const backend = createMemoryBackend();
+  const inner = createMemoryAdapter(backend);
+  let stale = 0;
+  let holdNext = false;
+  let release = null;
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, { expect = [] } = {}) => {
+      if (stale > 0 && expect.length > 0) {                          // ein anderer Tab schreibt immer dazwischen
+        stale -= 1;
+        throw new StaleWriteError();
+      }
+      if (holdNext) {
+        holdNext = false;
+        await new Promise((resolve) => { release = resolve; });
+      }
+      return inner.batch(ops, { expect });
+    },
+  };
+  const { store } = await make({ adapter });
+  await createMemoryAdapter(backend).batch([{ store: 'meta', op: 'put', key: 'meta', value: {   // ein anderer Tab
+    ...store.getMeta(), note_display: 'inline' } }]);
+  stale = MAX_WRITE_ATTEMPTS;
+  holdNext = true;
+
+  const first = store.setMeta({ shift_step_minutes: 30 });
+  const second = store.setMeta({ box_have: 4 });
+  await assert.rejects(first, StaleWriteError);
+
+  const meta = store.getMeta();                                       // das zweite Schreiben hängt noch
+  assert.deepEqual([meta.note_display, meta.shift_step_minutes, meta.box_have], ['inline', 10, 4]);
+  for (let i = 0; i < 20 && !release; i += 1) await nextTask();
+  assert.ok(release, 'das zweite Schreiben ist angekommen');
+  release();
+  await second;
+  const stored = (await fresh(backend)).getMeta();
+  assert.deepEqual(store.getMeta(), stored);
+  assert.deepEqual([stored.note_display, stored.shift_step_minutes, stored.box_have], ['inline', 10, 4]);
+});
+
+test('a frozen store neither reads nor writes on updateMeta', async () => {
+  const { store } = await make();
+  const before = store.getMeta();
+  store.freeze();
+  let computed = false;
+
+  const result = await store.updateMeta(() => { computed = true; return { note_display: 'inline' }; });
+  await store.setMeta({ push_signature: 'spät' });                    // z. B. ein Zeitplan-Versand nach dem Trennen
+
+  assert.equal(computed, false);
+  assert.deepEqual(result, before);
+  assert.deepEqual(store.getMeta(), before);
+});
+
+test('setMeta sends a condition on the meta', async () => {
+  const { adapter, calls } = recordingAdapter();
+  const { store } = await make({ adapter });
+  calls.length = 0;
+
+  await store.setMeta({ note_display: 'inline' });
+
+  const writes = calls.filter((call) => call.method === 'batch');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].options.expect.map(({ store: name, key }) => [name, key]), [['meta', 'meta']]);
+  assert.equal(writes[0].options.expect[0].baseline.token, 'T0');     // der Stand, auf dem gerechnet wurde
+});
+
+test('with encryption on a stale tab still keeps the other tab\'s field', async () => {
+  const keys = memoryVaultKeyStore();
+  const { stores: [a, b], backend } = await tabs(2, { keys });
+  await b.setMeta({ note_display: 'inline' });
+  await a.setMeta({ shift_step_minutes: 30 });
+
+  const meta = (await fresh(backend, keys)).getMeta();
+  assert.deepEqual([meta.note_display, meta.shift_step_minutes], ['inline', 30]);
+  assert.equal(backend.meta.get('meta').vault, 1);                    // wirklich versiegelt geschrieben
+});
+
+// --- Abgleich bedingt anwenden (#549) ---------------------------------------------------------------
+
+bothModes('a day another tab saved while the request was out is not overwritten by the response', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await b.saveDay('2026-10-07', [SLOT]);                                // b, während a's Anfrage unterwegs ist (a hat nichts gesendet)
+  await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+  const day = (await fresh(backend));
+  assert.deepEqual(day.getDay('2026-10-07').slots, [SLOT]);
+  assert.ok(day.dirtyDates().includes('2026-10-07'));
+});
+
+bothModes('a clean day in the inner window another tab edited meanwhile is not deleted', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+  await b.load();
+  await b.saveDay('2026-10-07', [SLOT]);
+
+  await a.applyResponse(parsedResponse(), emptySnapshot(), TODAY);   // a hält den Tag für sauber, die Antwort kennt ihn nicht
+
+  for (const store of [await fresh(backend), a]) {
+    assert.deepEqual(store.getDay('2026-10-07')?.slots, [SLOT]);
+    assert.equal(store.getDay('2026-10-07').dirty, true);
+  }
+});
+
+bothModes('a day another tab created that the response also brings keeps the other tab\'s version', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await b.saveDay('2026-10-07', [SLOT]);
+
+  await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay(), '2026-10-06': remoteDay() } }),
+    emptySnapshot(), TODAY);
+
+  for (const store of [a, await fresh(backend)]) {                     // a hat neu geladen und neu gerechnet
+    assert.deepEqual(store.getDay('2026-10-07').slots, [SLOT]);
+    assert.equal(store.getDay('2026-10-07').dirty, true);
+    assert.deepEqual(store.getDay('2026-10-06')?.slots, [OTHER]);      // der Rest der Antwort gilt
+    assert.equal(store.getMeta().token, 'T1');
+  }
+});
+
+bothModes('a reservation another tab saved during the request survives', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-12T12:00:00Z' } }),
+    emptySnapshot(), RES_TODAY);
+  await b.load();
+  await b.saveReservation('2026-10-20', [RES_LATE]);
+
+  await a.applyResponse(parsedWith({}), emptySnapshot(a.snapshotReservations()), RES_TODAY);   // a hält ihn für sauber
+
+  const day = (await fresh(backend)).getReservation('2026-10-20');
+  assert.deepEqual([day?.slots, day?.dirty], [[RES_LATE], true]);
+});
+
+bothModes('a meta field another tab wrote during the request survives, and the response still applies', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await b.setMeta({ note_display: 'inline' });
+
+  const applied = await a.applyResponse(parsedResponse(), emptySnapshot(), TODAY);
+
+  assert.equal(applied, true);
+  for (const meta of [(await fresh(backend)).getMeta(), a.getMeta()]) {
+    assert.deepEqual([meta.note_display, meta.token], ['inline', 'T1']);
+  }
+});
+
+test('an own saveDay between computing and writing is not overwritten', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+  const applying = store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }),
+    store.snapshotDirty(), TODAY);
+  await gate.reached;                                                 // gerechnet, das Schreiben der Antwort steht
+
+  await store.saveDay('2026-10-07', [SLOT]);
+  gate.open();
+  await applying;
+
+  const stored = (await inner.read('entries', '2026-10-07')).value;
+  assert.deepEqual(stored.entry.slots, [SLOT]);
+  assert.ok(stored.dirty_version > stored.synced_version);
+  assert.deepEqual([store.getDay('2026-10-07').slots, store.getDay('2026-10-07').dirty], [[SLOT], true]);
+  assert.equal((await inner.read('meta', 'meta')).value.token, 'T1');
+});
+
+test('after MAX_WRITE_ATTEMPTS the response is not applied and memory equals storage', async () => {
+  const backend = createMemoryBackend();
+  const inner = createMemoryAdapter(backend);
+  let skewed = false;
+  let attempts = 0;
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => (skewed ? { anders: true } : inner.baseline(name, key)),   // ein anderer Tab schreibt immer dazwischen
+    batch: (ops, options) => {
+      if (skewed) attempts += 1;
+      return inner.batch(ops, options);
+    },
+  };
+  const { store } = await make({ adapter });
+  await store.saveDay('2026-10-05', [SLOT]);
+  skewed = true;
+
+  await assert.rejects(store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY),
+    (error) => error instanceof StaleWriteError && /gleichzeitig an anderer Stelle/.test(error.message));
+
+  assert.equal(attempts, MAX_WRITE_ATTEMPTS);
+  assert.equal(store.getMeta().token, 'T0');
+  const stored = await fresh(backend);
+  assert.deepEqual(store.days(), stored.days());
+  for (const date of stored.days()) assert.deepEqual(store.getDay(date), stored.getDay(date));
+  assert.deepEqual(store.getMeta(), stored.getMeta());
+});
+
+test('applyResponse sends a condition for every record it writes or deletes', async () => {
+  const backend = createMemoryBackend();
+  const { adapter, calls } = recordingAdapter(createMemoryAdapter(backend));
+  const { store } = await make({ adapter });
+  await store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-12T12:00:00Z' } },
+    { entries: { '2026-10-06': remoteDay() } }), emptySnapshot(), TODAY);
+  const before = Object.fromEntries(Object.entries(backend).map(([name, rows]) => [name, new Map(rows)]));
+  calls.length = 0;
+
+  await store.applyResponse(parsedWith({ '2026-10-21': { slots: [RES], modified_at: '2026-10-12T12:00:00Z' } },
+    { entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+
+  const writes = calls.filter((call) => call.method === 'batch');
+  assert.equal(writes.length, 1);
+  const { ops, options } = writes[0];
+  const marks = (list) => list.map(({ store: name, key }) => `${name}/${key}`).sort();
+  assert.deepEqual(marks(ops.filter((op) => op.op === 'delete')), ['entries/2026-10-06', 'reservations/2026-10-20']);
+  assert.deepEqual(marks(options.expect), ['entries/2026-10-06', 'entries/2026-10-07', 'meta/meta',
+    'reservations/2026-10-20', 'reservations/2026-10-21']);
+  assert.deepEqual(marks(options.expect), [...new Set(marks(ops))]);
+  for (const { store: name, key, baseline } of options.expect) {
+    assert.deepEqual(baseline, before[name].get(key), `${name}/${key}`);   // der Stand, auf dem gerechnet wurde
+  }
+});
+
+test('a frozen store ignores a late response', async () => {
+  const { store } = await make();
+  await store.saveDay('2026-10-05', [SLOT]);
+  const before = { meta: store.getMeta(), days: store.days() };
+  store.freeze();
+
+  const applied = await store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }),
+    store.snapshotDirty(), TODAY);
+
+  assert.equal(applied, false);
+  assert.deepEqual({ meta: store.getMeta(), days: store.days() }, before);
+});
+
+test('a store frozen while the response waits for a meta write applies nothing', async () => {
+  const { adapter, held, inner } = heldAdapter();
+  const { store } = await make({ adapter });
+  adapter.hold = 1;
+  const having = store.setMeta({ box_have: 3 });
+  const applying = store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+  await nextTask();
+  store.freeze();
+  held[0]();
+  await having;
+
+  assert.equal(await applying, false);
+  assert.equal(store.getDay('2026-10-07'), null);
+  assert.equal((await inner.read('entries', '2026-10-07')).value, undefined);
+  assert.equal((await inner.read('meta', 'meta')).value.token, 'T0');
+});
+
+test('a store frozen while its stale write is on its way does not reload', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+  const applying = store.applyResponse(parsedResponse(), emptySnapshot(), TODAY);
+  await gate.reached;
+  await inner.batch([{ store: 'meta', op: 'put', key: 'meta', value: { ...store.getMeta(), token: 'T-OTHER' } }]);
+  store.freeze();
+  gate.open();
+
+  assert.equal(await applying, false);
+  assert.equal(store.getMeta().device_id, 'phone-0001');               // nicht aus dem eingefrorenen Adapter neu geladen
+});
+
+test('a sick day reported while the response is applied survives', async () => {
+  const backend = createMemoryBackend();
+  const inner = createMemoryAdapter(backend);
+  let hold = null;
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    async batch(ops, options) {
+      await inner.batch(ops, options);                               // das Schreiben kommt an ...
+      if (hold) {                                                     // ... ist aber erst später fertig
+        const current = hold;
+        hold = null;
+        current.reached();
+        await current.opened;
+      }
+    },
+  };
+  const { store } = await makeSick({ adapter });
+  let reached;
+  let open;
+  const atGate = new Promise((resolve) => { reached = resolve; });
+  hold = { reached, opened: new Promise((resolve) => { open = resolve; }) };
+  const marking = store.markSick('2026-10-01', '2026-10-01');
+  await atGate;
+
+  const applying = store.applyResponse(sickResponse({}), sickSnapshot(store), SICK_TODAY);
+  await nextTask();
+  open();
+  await Promise.all([marking, applying]);
+
+  for (const meta of [store.getMeta(), (await fresh(backend)).getMeta()]) {
+    assert.deepEqual([Object.keys(meta.sick), meta.token], [['2026-10-01'], 'T1']);
+  }
+});
+
+bothModes('a response for a pairing another tab replaced meanwhile is not applied', async () => {
+  const { stores: [a, b], backend } = await tabs();
+  await a.setMeta({ key: KEY_K, seq: 3, token: 'T-A' });
+  await b.load();
+  await b.setMeta({ key: KEY_N, seq: 0, token: 'T-N' });              // b koppelt neu, während a's Anfrage unterwegs ist
+
+  const applied = await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+
+  assert.equal(applied, false);
+  for (const store of [await fresh(backend), a]) {
+    assert.deepEqual([store.getMeta().key, store.getMeta().token], [KEY_N, 'T-N']);
+    assert.equal(store.getDay('2026-10-07'), null);
+  }
+});
+
+test('a pairing stored in this tab while the response waits for a meta write wins', async () => {
+  const { adapter, held, inner } = heldAdapter();
+  const { store } = await make({ adapter });
+  adapter.hold = 1;
+  const having = store.setMeta({ box_have: 3 });
+  const applying = store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
+  const pairing = store.setMeta({ key: KEY_N, seq: 0, token: 'T-N' });   // neu gekoppelt; die Antwort gehört zur alten Kopplung
+  await nextTask();
+  held[0]();
+  await Promise.all([having, pairing]);
+
+  assert.equal(await applying, false);
+  const stored = (await inner.read('meta', 'meta')).value;
+  for (const meta of [stored, store.getMeta()]) assert.deepEqual([meta.key, meta.token], [KEY_N, 'T-N']);
+  assert.equal(store.getDay('2026-10-07'), null);
 });

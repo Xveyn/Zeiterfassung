@@ -7,7 +7,8 @@ import { Store } from '../store.js';
 import { pendingReservationMinutes } from '../reservations.js';
 import { decodeRequest } from '../relay-frame.js';
 import { endpointOf, isPaired } from '../transport.js';
-import { createMemoryAdapter } from '../memory-adapter.js';
+import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
+import { StaleWriteError } from '../write-guard.js';
 import { b64d, b64e, deviceKeys, isEnvelope, openEnvelope, pairKeys, seal } from '../crypto.js';
 import {
   SKEW_WARN_MS, SyncClient, SyncError, classifyHttpError, classifyNetworkError, clockSkewMs,
@@ -527,7 +528,7 @@ test('the token in the answer is stored together with the days', async () => {
   const adapter = createMemoryAdapter();
   const batches = [];
   const original = adapter.batch.bind(adapter);
-  adapter.batch = async (ops) => { batches.push(ops); return original(ops); };
+  adapter.batch = async (ops, options) => { batches.push(ops); return original(ops, options); };
   const { client } = await make({ adapter });
   batches.length = 0;
 
@@ -627,6 +628,35 @@ test('an error from a sync that was running while re-pairing is discarded, not t
   assert.equal(store.getMeta().token, fixture('pair-response.json').token);
 });
 
+test('an answer is discarded when another tab paired anew during the request', async () => {
+  const backend = createMemoryBackend();
+  let reached;
+  let release;
+  const atServer = new Promise((resolve) => { reached = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { store, client } = await make({ adapter: createMemoryAdapter(backend), handler: async () => {
+    reached();
+    await gate;
+    return reply(200, fixture('sync-response.json'));
+  } });
+  await store.saveDay('2026-10-07', [SLOT]);
+  const other = new Store(createMemoryAdapter(backend), () => new Date(NOW));
+  await other.load();
+
+  const running = client.sync();
+  await atServer;
+  await other.setMeta({ key: b64e(NEW_KEY), seq: 0, token: 'T-NEW', address: { host: '192.168.1.99', port: 17655 } });
+  release();
+  const result = await running;
+
+  assert.equal(result.discarded, true);
+  const stored = storedMeta(backend);
+  assert.deepEqual([stored.key, stored.token], [b64e(NEW_KEY), 'T-NEW']);
+  const day = backend.entries.get('2026-10-07');
+  assert.ok(day.dirty_version > day.synced_version);                    // nicht als übertragen markiert
+  assert.deepEqual(store.dirtyDates(), ['2026-10-07']);
+});
+
 
 // --- Verschlüsselung des Abgleichs (#249) ---------------------------------------------------------------
 
@@ -642,6 +672,98 @@ test('the request counter is stored before the request goes out and grows with e
 
   assert.deepEqual(seen, [1, 2]);
   assert.equal(store.getMeta().seq, 2);
+});
+
+/** Zwei Tabs über derselben Datenbank: der erste ist gekoppelt (seq 3), der zweite hat danach Zähler und
+ *  Token weitergeschrieben, wie nach einem Abgleich im anderen Tab. Der erste Tab weiß davon nichts. */
+async function staleTab(handler) {
+  const backend = createMemoryBackend();
+  const first = await make({ adapter: createMemoryAdapter(backend), handler });
+  await first.store.setMeta({ seq: 3 });
+  const other = new Store(createMemoryAdapter(backend), () => new Date(NOW));
+  await other.load();
+  await other.setMeta({ seq: 5, token: 'T5' });
+  assert.equal(first.store.getMeta().seq, 3);
+  return { ...first, backend };
+}
+
+const storedMeta = (backend) => backend.meta.get('meta');
+
+test('the request counter counts on from the stored meta, not from a stale memory', async () => {
+  const { client, fetchFn, backend } = await staleTab();
+
+  await client.sync();
+
+  assert.equal(fetchFn.calls[0].seq, 6);
+  assert.equal(storedMeta(backend).seq, 6);
+});
+
+test('the request carries the token stored with that counter and the answer is not discarded', async () => {
+  const { client, fetchFn } = await staleTab();
+
+  const result = await client.sync();
+
+  assert.equal(fetchFn.calls[0].init.headers.Authorization, 'Bearer T5');
+  assert.notEqual(result.discarded, true);
+});
+
+test('unpair counts on from the stored meta and sends the stored token', async () => {
+  const { client, fetchFn, backend } = await staleTab(() => reply(200, {}));
+
+  const result = await client.unpair();
+
+  assert.equal(result.state, 'sent');
+  assert.equal(fetchFn.calls[0].seq, 6);
+  assert.equal(fetchFn.calls[0].init.headers.Authorization, 'Bearer T5');
+  assert.equal(storedMeta(backend).seq, 6);
+});
+
+/** Ein Speicher, dessen bedingtes Schreiben immer scheitert, sobald `failing` gesetzt ist (ein anderer Tab schreibt
+ *  jedes Mal dazwischen). */
+function alwaysStaleAdapter() {
+  const inner = createMemoryAdapter();
+  const state = { failing: false };
+  const adapter = {
+    getAll: (name) => inner.getAll(name),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: async (ops, { expect = [] } = {}) => {
+      if (state.failing && expect.length > 0) throw new StaleWriteError();
+      return inner.batch(ops, { expect });
+    },
+  };
+  return { adapter, state };
+}
+
+const LOCAL_CONFLICT = { kind: 'transient', code: 'local_conflict', retryable: true };
+
+test('a counter that cannot be stored is reported as a transient local conflict', async () => {
+  const { adapter, state } = alwaysStaleAdapter();
+  const { client, fetchFn } = await make({ adapter });
+  state.failing = true;
+
+  await assert.rejects(client.sync(), (error) => error instanceof SyncError
+    && error.kind === LOCAL_CONFLICT.kind && error.code === LOCAL_CONFLICT.code && error.retryable === true);
+  assert.equal(fetchFn.calls.length, 0);
+});
+
+test('an answer that cannot be stored is reported as a transient local conflict', async () => {
+  const { adapter, state } = alwaysStaleAdapter();
+  const { client } = await make({
+    adapter,
+    handler: () => { state.failing = true; return reply(200, fixture('sync-response.json'), { sealed: true }); },
+  });
+
+  await assert.rejects(client.sync(), (error) => error instanceof SyncError
+    && error.kind === LOCAL_CONFLICT.kind && error.code === LOCAL_CONFLICT.code);
+});
+
+test('unpair still never throws when the counter cannot be stored', async () => {
+  const { adapter, state } = alwaysStaleAdapter();
+  const { client } = await make({ adapter });
+  state.failing = true;
+
+  assert.equal((await client.unpair()).state, 'failed');
 });
 
 /** Web Locks im Kleinen: Anfragen mit demselben Namen laufen nacheinander (Gegenstück zu `navigator.locks`). */
@@ -688,7 +810,9 @@ test('a day saved while the sync reloads the store goes out in that sync and is 
       }
       return rows;
     },
-    batch: (ops) => inner.batch(ops),
+    read: (name, key) => inner.read(name, key),
+    baseline: (name, key) => inner.baseline(name, key),
+    batch: (ops, options) => inner.batch(ops, options),
   };
   const desk = fixture('sync-response.json');
   const { store, fetchFn } = await make({ adapter, handler: (_url, _init, _count, call) => {

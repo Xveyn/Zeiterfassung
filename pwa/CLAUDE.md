@@ -55,7 +55,19 @@ ES-Module flach im Ordner:
   Sammlungen), `dirty_version`/`synced_version`, Anwenden der Sync-Antwort,
   Lesefenster. Mit
   `memory-adapter.js` (Tests) und `db.js` (IndexedDB-Adapter, eine Transaktion
-  je `batch`).
+  je `batch`). **Adapter-Vertrag:** `getAll(store)` merkt sich die gelesenen Datensätze als Bezugspunkte (roher
+  gespeicherter Wert, nicht gelesene Schlüssel gelten als nicht vorhanden); `read(store, key)` liefert
+  `{value, baseline}` frisch, ohne die gemerkten Bezugspunkte zu bewegen; `baseline(store, key)` ist synchron;
+  `batch(ops, {expect})` vergleicht in **einer** Transaktion die gespeicherten Werte mit den erwarteten Bezugspunkten und
+  schreibt bei einer Abweichung nichts, sondern wirft `StaleWriteError`. `createMemoryBackend()` mit mehreren
+  `createMemoryAdapter(backend)` stellt in Tests mehrere Tabs nach. Die Meta schreibt nur `updateMeta(fn)` (und
+  `applyResponse`): frisch lesen, normalisieren, `fn` auf dem frischen Stand, bedingt schreiben, bei Abweichung bis zu
+  `MAX_WRITE_ATTEMPTS` (5) Versuche, vor jedem Neuversuch eine kurze gestreute Pause (`retryPause`, 5 bis 40 ms Obergrenze,
+  `setTimeout`), damit ein Stoß in der Warteschlange eines Tabs den anderen nicht aushungert; je Store eine Warteschlange, die Schreibvorgänge eines Tabs laufen in
+  Aufrufreihenfolge. `setMeta(patch)` setzt den Patch sofort in den Speicher (synchrone Leser) und hält ihn, bis er
+  geschrieben ist; gibt `updateMeta` auf, entspricht der Speicher dem zuletzt gespeicherten Stand.
+- `write-guard.js` — die Bezugspunkte des bedingten Schreibens: `sameRaw` (Vergleich roher gespeicherter Werte) und
+  `StaleWriteError`, die Adapter (`db.js`, `memory-adapter.js`) und `vault.js` teilen. Mit `// @ts-check`.
 - `sync.js` — Client: Koppeln (`pair` im LAN, `pairRelay` über die Box), Ping, Abgleich; schickt jede
   verschlüsselte Anfrage über einen Transport. `sync-errors.js` — `SyncError` und die Einordnung der
   Server-Fehler in `SyncError.kind` (`sync.js` führt die Namen weiter aus). `transport.js` — `LanTransport`
@@ -153,7 +165,7 @@ cd pwa && node --test
 Der CI-Job `pwa` (`.github/workflows/test.yml`) läuft mit Node 22.
 
 **Typprüfung (#513):** `npm run typecheck` (`tsc --noEmit` über JSDoc, CI-Job `typecheck-js`, Required Check). Geprüft
-wird nur, was `// @ts-check` am Dateianfang trägt: heute `store.js`, `sync.js`, `view-model.js`, `slot-order.js` und `sick.js`. Die
+wird nur, was `// @ts-check` am Dateianfang trägt: heute `store.js`, `sync.js`, `view-model.js`, `slot-order.js`, `sick.js` und `write-guard.js`. Die
 Liste wächst pro PR; TypeScript ist die einzige devDependency, zur Laufzeit bleibt die PWA ohne Abhängigkeiten.
 
 ## Vertrag gegen Drift
@@ -347,9 +359,9 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
 - **Fähigkeit `sick_days`.** Nur wenn die Antwort sie nennt, sendet die PWA den Bereich `sick`, zeigt Krankheit an und
   bietet sie an; ohne sie löscht sie auch nie einen lokalen Datensatz (ein älterer Desktop kennt den Bereich nicht
   und ließe ihn fallen).
-- **Speicher in der Meta** (`sick`, `sick_capable`): kein IndexedDB-Upgrade. Dafür teilen die Krankheitstage das
-  Schreiben der Meta als ganzer Datensatz (`setMeta`): ein veralteter zweiter Tab, der die Meta schreibt, schreibt auch
-  seinen Stand von `sick` zurück (offener Punkt unter „Mehrere Tabs (#277)“).
+- **Speicher in der Meta** (`sick`, `sick_capable`): kein IndexedDB-Upgrade. Die Meta wird feldweise und
+  bedingt geschrieben (`updateMeta`, s. „Mehrere Tabs (#277)“): Krankheit melden und entfernen rechnen ihren Patch auf
+  dem frischen Stand, ein veralteter zweiter Tab schreibt `sick` nicht mehr zurück.
 - **Kein `minutes` auf dem Draht.** Die PWA sendet nur Tage. Die Minuten rechnet der Desktop: bei einem schon bekannten
   Tag behält er seine, sonst nimmt er die Reservierung (in dem Stand, den sie vor derselben Anfrage hatte), die Regel
   für Wochenende und Feiertag oder die synchronisierte Grundlage (`sick_hours_basis`).
@@ -943,7 +955,7 @@ Rückfrage (`unpairDialog`), nichts wird sofort gelöscht. Spec: `docs/superpowe
   Fehler (auch `404` eines älteren Desktops, `401`, Zeitüberschreitung) ist `failed`, gelöscht wird trotzdem.
 - **Fähigkeit.** Die Sync-Antwort trägt `unpair: true`, `parseSyncResponse` liest sie, `Store.applyResponse` legt sie als
   `meta.desktop_unpair` ab; ohne sie warnt die Rückfrage vorab (älterer Desktop).
-- **Nach dem Löschen schreibt nichts mehr.** `Store.freeze()` (nach `wipe()`) macht jeden späteren Schreibweg zum No-op: `setMeta` schreibt die ganze Meta, ein spät fertiger Zeitplan-Versand legte sonst Schlüssel und Token zurück in die Datenbank; `sendPushPlan` prüft zusätzlich `App.unpairing`. „Erreicht“ für die Rückfrage entscheidet `reachedAfterSyncError` (`view-model.js`): jede Antwort mit Status und `desktop_silent` ja, keine Antwort und `token_expired`/`token_revoked` nein.
+- **Nach dem Löschen schreibt nichts mehr.** `Store.freeze()` (nach `wipe()`) macht jeden späteren Schreibweg zum No-op, auch die Meta-Schreibvorgänge (`updateMeta`, `applyResponse`): ein unbedingter Weg wie `saveDay`, der erst nach dem `wipe()` fertig wird, legte sonst einen Tag zurück (die Meta-Wege lesen frisch und schrieben nur Standardwerte plus Patch, ohne Schlüssel und Token); `sendPushPlan` prüft zusätzlich `App.unpairing`. „Erreicht“ für die Rückfrage entscheidet `reachedAfterSyncError` (`view-model.js`): jede Antwort mit Status und `desktop_silent` ja, keine Antwort und `token_expired`/`token_revoked` nein.
 - **Vertrag.** Klartext und Antwort der Abmeldung stehen in `test/fixtures/unpair-request.json` (`{}`) und `unpair-response.json` (`{ok: true}`); `sync.test.js` und `tests/test_mobile_contract.py` lesen beide.
 - **Relay-Pfade.** `relay-frame.js` (`PATHS`) und `src/mobile_relay_codec.py` (`_PATHS`) erlauben `/v1/unpair`; Fixture
   `test/fixtures/relay-frames.json` hält beide zusammen.
@@ -1215,13 +1227,18 @@ Issue #490.
   ausgeliefert ist — Expand/Contract wie in „Kompatibilität“, Regel 3. Bis dahin ändert sich für Nutzer nichts.
 - **Bestand.** Gemischt lesbar: Klartext-Datensätze passieren unverändert, jedes Schreiben verwendet das aktuelle Format. Mit
   eingeschalteter Verschlüsselung schreibt `migrate()` (beim Start in `main()`) den Rest einmal versiegelt zurück; scheitert das,
-  bleibt es Klartext und die App startet trotzdem. **Offen, vor dem Einschalten zu lösen:** `migrate` liest und schreibt in zwei
-  Schritten; schreibt ein zweiter offener Tab dazwischen denselben Schlüssel, überschreibt `migrate` ihn mit dem alten Stand
-  (in Node nachgestellt). Nötig ist ein Schreiben mit Vergleich (compare-and-put in einer Transaktion von `db.js`) oder ein anderer Weg;
-  solange `ENCRYPT_AT_REST` aus ist, ruft nichts `migrate` auf. Ebenfalls offen: `batch` versiegelt vor dem Schreiben
+  bleibt es Klartext und die App startet trotzdem. `vault.batch` reicht die Bedingungen
+  (`expect`) durch, `migrate` schreibt bedingt und wiederholt bei Abweichung: schreibt ein zweiter Tab dazwischen,
+  überschreibt `migrate` ihn nicht. **Offen, vor dem Einschalten zu lösen:** `batch` versiegelt vor dem Schreiben
   (`sealOps`, asynchron), die Reihenfolge der Schreibvorgänge ist damit nicht mehr die der Aufrufe; dauert das Versiegeln
   des ersten länger, überschreibt es in der Datenbank das spätere (im Review zu #564 mit künstlich langsamem
-  Schlüsselzugriff nachgestellt). Nötig ist eine Verkettung der Schreibvorgänge in `vault.batch`.
+  Schlüsselzugriff nachgestellt). Für die Meta und `applyResponse` fängt das die Bedingung ab, für Tage und Reservierungen
+  (Tag speichern, leeren, Reservierung speichern), die unbedingt schreiben, nicht. Nötig ist eine Verkettung der
+  Schreibvorgänge in `vault.batch`. **Ebenso offen:** `vault.migrate()` ruft `getAll` am Adapter des Stores und bewegt
+  damit dessen Bezugspunkte (s. „Mehrere Tabs (#277)“); `main()` ruft es nach `store.load()`, erreichbar nur mit
+  Verschlüsselung an und ohne Web Locks. Nötig ist `migrate` vor `store.load()` oder ein erneutes Laden danach. **Und:** zwischen
+  `wipe()` und `freeze()` (`app.js`, Trennen) kann ein wartendes `setMeta` einen Meta-Datensatz aus Standardwerten plus Patch
+  anlegen, der mit eingeschalteter Verschlüsselung nach dem Löschen des Schlüssels unlesbar ist (`key_unavailable`, der nächste Start zeigt den Fehlerbildschirm); Abhilfe ist `freeze()` vor dem Löschen.
 - **Schlüssel fehlt oder Datensatz nicht lesbar.** `getAll` wirft `VaultError` (`key_unavailable`, `unreadable`,
   `unsupported`), ein solcher Datensatz gilt nie als leer. `main()` zeigt dann `vaultView` (Text aus
   `messages.describeVaultError`) statt der App: bei `key_unavailable`/`unreadable` „Neu koppeln“ mit Rückfrage (`wipe()`
@@ -1256,8 +1273,23 @@ eine gerade gespeicherte Änderung gegen den älteren Stand, und die Antwort des
 Datenbank. Jeder Schreibweg des Stores läuft deshalb über `_commit`, nie direkt über `adapter.batch`. Bleibt so die
 eigene Meta stehen, übernimmt `load()` daraus nur Zähler und Token eines anderen Tabs, wenn der inzwischen abgeglichen
 hat (dieselbe Kopplung, höherer `seq`): mit dem eigenen Stand käme `409 replay`.
-Offen: andere Schreibwege eines veralteten Tabs (Tag speichern, Einstellungen, Krankheit melden und entfernen) lesen den
-Stand weiter nur einmal.
+
+Die Meta schreibt jeder Tab bedingt (`updateMeta`, s. „Module“, `store.js`): Einstellungen, Krankheit und Kategorien
+rechnen ihren Patch auf dem frisch gelesenen Stand, ein veralteter Tab überschreibt keine Felder eines anderen. **Zähler-Regel:**
+innerhalb einer Kopplung sinkt `seq` nie, in `updateMeta` wie in `load()`; steht im Speicher ein höherer `seq` derselben
+Kopplung, kommen `seq`, `token` und `token_expires_at` von dort (auch wenn ein Tab mit älterer PWA die ganze Meta mit
+niedrigerem Zähler zurückgeschrieben hat). Der Zähler der Anfrage kommt aus dem von `updateMeta` zurückgegebenen Stand (`sync.js`).
+`applyResponse` wartet, bis kein Meta-Schreiben dieses Tabs läuft, und schreibt jeden Datensatz, den es berührt, bedingt;
+bei Abweichung `_settle()`, `load()`, neu rechnen (höchstens fünfmal), dann der Fehler. Liegt eine andere Kopplung im
+Speicher, wird die Antwort verworfen (`false`); ein eingefrorener Store schreibt nichts.
+„Gesendet und unverändert“ erkennt `applyResponse` nur an `dirty_version`: speichert ein veralteter Tab während der
+Anfrage denselben Tag (oder dieselbe Reservierung) mit derselben Versionsnummer über einen unbedingten Schreibweg,
+ersetzt der Abgleich nach dem Neuladen dessen Stand durch den des Desktops. Das betrifft nur die ausgenommenen
+Schreibwege eines veralteten Tabs; Krankheitstage und Kategorien laufen über `updateMeta` und sind nicht betroffen. Die Bezugspunkte des Adapters bewegt nur `Store.load()`; ein `getAll`
+am Adapter des Stores außerhalb davon (heute `vault.migrate()`) verschöbe sie, ohne den Speicher zu erneuern, und schaltete
+den Schutz von `applyResponse` still ab.
+Offen: die übrigen Schreibwege eines veralteten Tabs für Tage und Reservierungen (Tag speichern, leeren, Reservierung
+speichern) schreiben weiter unbedingt auf ihren einmal gelesenen Stand.
 
 ## Veröffentlichung
 

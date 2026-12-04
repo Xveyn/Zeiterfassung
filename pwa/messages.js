@@ -85,6 +85,9 @@ export function describeError(error, env = {}) {
       return { text: 'Diese Kopplung ist noch nicht verschlüsselt. Bitte neu koppeln — Ihre nicht übertragenen Einträge bleiben erhalten.', action: 'pair' };
     case 'transient':
       if (error.code === 'replaced') return { text: REPLACED, action: 'retry' };
+      if (error.code === 'local_conflict') {
+        return { text: 'Ein anderer Tab dieser App hat gleichzeitig gespeichert. Bitte gleich erneut versuchen.', action: 'retry' };
+      }
       if (error.code === 'key_unavailable') {
         return { text: 'Der Schlüsselbund am Rechner antwortet gerade nicht (gesperrt?). Bitte gleich erneut versuchen.', action: 'retry' };
       }

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { openDatabase, requestPersistentStorage } from '../db.js';
+import { StaleWriteError } from '../write-guard.js';
 
 /** Minimale Attrappe der IndexedDB-Schnittstelle: genug für Form und Fehlerpfade. Die Handler
  *  werden von `db.js` NACH dem Aufruf zugewiesen, deshalb feuern die Attrappen per Microtask. */
@@ -25,14 +26,33 @@ function fakeFactory({ failOpen = false, throwOnSecondPut = false, failRequest =
           createObjectStore: (name) => created.push(name),
           close: () => { log.closed += 1; },
           transaction(_names, mode) {
+            // Wie der Browser: nach Commit oder Abbruch nimmt die Transaktion keine Anfragen mehr an.
+            const inactiveCheck = () => {
+              if (transaction.completed || transaction.aborted) throw new Error('TransactionInactiveError');
+            };
             const transaction = {
+              pending: 0,
+              aborted: false,
               objectStore: (name) => ({
+                get: (key) => {
+                  inactiveCheck();
+                  const r = {};
+                  transaction.pending += 1;
+                  queueMicrotask(() => {
+                    r.result = structuredClone(data[name].get(key));
+                    r.onsuccess();
+                    transaction.pending -= 1;
+                    queueMicrotask(settle);
+                  });
+                  return r;
+                },
                 put: (value, key) => {
+                  inactiveCheck();
                   puts += 1;
                   if (throwOnSecondPut && puts === 2) throw new Error('DataCloneError');
                   data[name].set(key, value);
                 },
-                delete: (key) => data[name].delete(key),
+                delete: (key) => { inactiveCheck(); data[name].delete(key); },
                 getAllKeys: () => {
                   const r = {};
                   queueMicrotask(() => { r.result = [...data[name].keys()]; r.onsuccess(); });
@@ -45,12 +65,23 @@ function fakeFactory({ failOpen = false, throwOnSecondPut = false, failRequest =
                 },
               }),
             };
-            transaction.abort = () => { log.aborted = true; queueMicrotask(() => transaction.onabort?.()); };
+            transaction.abort = () => {
+              if (transaction.completed) throw new Error('InvalidStateError');
+              log.aborted = true;
+              transaction.aborted = true;
+              queueMicrotask(() => transaction.onabort?.());
+            };
+            // Wie der Browser: `oncomplete` erst, wenn keine Anfrage der Transaktion mehr aussteht.
+            const settle = () => {
+              if (transaction.aborted || transaction.completed || transaction.pending > 0) return;
+              transaction.completed = true;
+              transaction.oncomplete?.();
+            };
             if (mode === 'readwrite' && failRequest) {
               // Wie der Browser: der Fehler steht am Auslöser, `transaction.error` ist noch leer.
               queueMicrotask(() => transaction.onerror({ target: { error: new Error('QuotaExceededError') } }));
             } else if (mode === 'readwrite') {
-              queueMicrotask(() => queueMicrotask(() => { if (!log.aborted) transaction.oncomplete(); }));
+              queueMicrotask(() => queueMicrotask(settle));
             }
             return transaction;
           },
@@ -152,4 +183,77 @@ test('upgrading a version 1 database adds only the reservations store and keeps 
   const { factory, created } = fakeFactory({ existing: ['entries', 'meta'] });
   await openDatabase(factory);
   assert.deepEqual(created.sort(), ['entries', 'meta', 'reservations']);        // keine Duplikate, nichts neu angelegt
+});
+
+test('a conditional batch writes when the expected records are unchanged', async () => {
+  const { factory, data } = fakeFactory();
+  const db = await openDatabase(factory);
+  await db.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'A' } }]);
+  await db.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'B' } }],
+    { expect: [{ store: 'meta', key: 'meta', baseline: db.baseline('meta', 'meta') }] });
+  assert.deepEqual(data.meta.get('meta'), { token: 'B' });
+  assert.deepEqual(db.baseline('meta', 'meta'), { token: 'B' });
+});
+
+test('a conditional batch aborts and writes nothing when another connection changed a record', async () => {
+  const { factory, data, log } = fakeFactory();
+  const first = await openDatabase(factory);
+  const second = await openDatabase(factory);
+  await first.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'A' } }]);
+  await first.getAll('meta');
+  await second.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'FREMD' } }]);
+  log.aborted = false;
+
+  await assert.rejects(() => first.batch([
+    { store: 'entries', op: 'put', key: '2026-10-07', value: { a: 1 } },
+    { store: 'meta', op: 'put', key: 'meta', value: { token: 'B' } }],
+  { expect: [{ store: 'meta', key: 'meta', baseline: first.baseline('meta', 'meta') }] }),
+  (error) => error instanceof StaleWriteError);
+
+  assert.equal(log.aborted, true);
+  assert.equal(data.entries.size, 0);
+  assert.deepEqual(data.meta.get('meta'), { token: 'FREMD' });
+  assert.deepEqual(first.baseline('meta', 'meta'), { token: 'A' });
+});
+
+test('a missing record matches an absent baseline and a changed absence is stale', async () => {
+  const { factory } = fakeFactory();
+  const first = await openDatabase(factory);
+  const second = await openDatabase(factory);
+  await first.batch([{ store: 'meta', op: 'put', key: 'x', value: 1 }],
+    { expect: [{ store: 'meta', key: 'x', baseline: undefined }] });
+  await assert.rejects(() => second.batch([{ store: 'meta', op: 'put', key: 'x', value: 2 }],
+    { expect: [{ store: 'meta', key: 'x', baseline: undefined }] }), StaleWriteError);
+});
+
+test('an op that throws in a conditional batch aborts and rejects with that error', async () => {
+  const { factory, log } = fakeFactory({ throwOnSecondPut: true });
+  const db = await openDatabase(factory);
+  await assert.rejects(() => db.batch([
+    { store: 'entries', op: 'put', key: 'a', value: 1 },
+    { store: 'entries', op: 'put', key: 'b', value: 2 }],
+  { expect: [{ store: 'meta', key: 'meta', baseline: undefined }] }), /DataCloneError/);
+  assert.equal(log.aborted, true);
+});
+
+test('read returns a fresh value and its baseline without moving the remembered one', async () => {
+  const { factory } = fakeFactory();
+  const first = await openDatabase(factory);
+  const second = await openDatabase(factory);
+  await first.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'A' } }]);
+  await second.batch([{ store: 'meta', op: 'put', key: 'meta', value: { token: 'B' } }]);
+
+  assert.deepEqual(await first.read('meta', 'meta'), { value: { token: 'B' }, baseline: { token: 'B' } });
+  assert.deepEqual(first.baseline('meta', 'meta'), { token: 'A' });
+  assert.deepEqual(await first.read('meta', 'fehlt'), { value: undefined, baseline: undefined });
+});
+
+test('getAll remembers exactly the rows it read', async () => {
+  const { factory } = fakeFactory();
+  const first = await openDatabase(factory);
+  const second = await openDatabase(factory);
+  await second.batch([{ store: 'entries', op: 'put', key: 'd1', value: { v: 1 } }]);
+  assert.equal(first.baseline('entries', 'd1'), undefined);
+  await first.getAll('entries');
+  assert.deepEqual(first.baseline('entries', 'd1'), { v: 1 });
 });

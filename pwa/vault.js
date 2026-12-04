@@ -12,6 +12,9 @@
 // `ENCRYPT_AT_REST`. Ein älterer Stand liest einen verschlüsselten Datensatz als „nicht gekoppelt“ und
 // überschriebe ihn beim nächsten Speichern mit Klartext-Standardwerten.
 import { b64d, b64e } from './crypto.js';
+import { StaleWriteError } from './write-guard.js';
+
+const MIGRATE_ATTEMPTS = 5;
 
 export const ENCRYPT_AT_REST = false;
 
@@ -156,31 +159,56 @@ export function createVaultAdapter(inner, { keys, encrypt = ENCRYPT_AT_REST } = 
       op.op === 'put' ? { ...op, value: await sealRecord(record, op.store, op.key, op.value) } : op)));
   }
 
-  const batch = async (ops) => { await inner.batch(await sealOps(ops)); };
+  // Bedingungen (`expect`) gehen unverändert an den inneren Adapter: verglichen wird der rohe, versiegelte Stand,
+  // den dieser merkt; der Vault berechnet selbst keine Bezugspunkte.
+  const batch = async (ops, options) => { await inner.batch(await sealOps(ops), options); };
+
+  async function openRows(store, rows) {
+    // Der Schlüssel einmal je Aufruf, nicht je Datensatz: `Store.load` läuft bei jedem Abgleich.
+    const record = rows.some(({ value }) => isSealed(value) && value.vault === FORMAT) ? await keys.get() : undefined;
+    return Promise.all(rows.map(async ({ key, value }) => ({
+      key, value: isSealed(value) ? await openRecord(record, store, key, value) : value })));
+  }
 
   return {
     encrypting: encrypt,
-    async getAll(store) {
-      const rows = await inner.getAll(store);
-      // Der Schlüssel einmal je Aufruf, nicht je Datensatz: `Store.load` läuft bei jedem Abgleich.
-      const record = rows.some(({ value }) => isSealed(value) && value.vault === FORMAT) ? await keys.get() : undefined;
-      return Promise.all(rows.map(async ({ key, value }) => ({
-        key, value: isSealed(value) ? await openRecord(record, store, key, value) : value })));
+    getAll: async (store) => openRows(store, await inner.getAll(store)),
+    /** `value` geöffnet, `baseline` roh (versiegelt) wie vom inneren Adapter. */
+    async read(store, key) {
+      const { value, baseline } = await inner.read(store, key);
+      if (!isSealed(value)) return { value, baseline };
+      const [{ value: opened }] = await openRows(store, [{ key, value }]);
+      return { value: opened, baseline };
     },
+    baseline: (store, key) => inner.baseline(store, key),
     batch,
     /** Schreibt alle Klartext-Datensätze versiegelt zurück; liefert ihre Zahl (0: nichts zu tun).
-     *  Lücke, die vor dem Einschalten von `ENCRYPT_AT_REST` zu schließen ist: schreibt ein zweiter Tab zwischen
-     *  `getAll` und `batch` denselben Schlüssel, überschreibt dieser Aufruf ihn mit dem alten Stand. */
+     *  Jeder Datensatz wird nur geschrieben, wenn er noch so ist, wie `migrate` ihn gelesen hat: schreibt ein
+     *  zweiter Tab dazwischen, bleibt dessen Stand stehen und `migrate` liest neu (höchstens `MIGRATE_ATTEMPTS`
+     *  Versuche, dann `StaleWriteError`; der nächste Start versucht es wieder). */
     async migrate() {
       if (!encrypt) return 0;
-      const ops = [];
-      for (const store of STORES) {
-        for (const { key, value } of await inner.getAll(store)) {
-          if (!isSealed(value)) ops.push({ store, op: 'put', key, value });
+      for (let attempt = 1; ; attempt += 1) {
+        const ops = [];
+        const expect = [];
+        for (const store of STORES) {
+          const rows = await inner.getAll(store);
+          // Sofort nach dem Lesen: ein eigenes Schreiben dazwischen verschöbe den gemerkten Bezugspunkt.
+          const baselines = rows.map(({ key }) => inner.baseline(store, key));
+          rows.forEach(({ key, value }, i) => {
+            if (isSealed(value)) return;
+            ops.push({ store, op: 'put', key, value });
+            expect.push({ store, key, baseline: baselines[i] });
+          });
+        }
+        if (ops.length === 0) return 0;
+        try {
+          await batch(ops, { expect });
+          return ops.length;
+        } catch (error) {
+          if (!(error instanceof StaleWriteError) || attempt >= MIGRATE_ATTEMPTS) throw error;
         }
       }
-      if (ops.length > 0) await batch(ops);
-      return ops.length;
     },
     /** Löscht alle Datensätze und den Schlüssel, auch wenn sich nichts mehr öffnen lässt (Neu koppeln). */
     async wipe() {

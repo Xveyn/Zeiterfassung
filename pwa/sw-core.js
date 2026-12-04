@@ -62,6 +62,7 @@ export const PRECACHE = [
   './crypto.js',
   './store.js',
   './db.js',
+  './write-guard.js',
   './vault.js',
   './lock.js',
   './sync.js',
