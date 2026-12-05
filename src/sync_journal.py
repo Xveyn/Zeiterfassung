@@ -51,7 +51,8 @@ def _atomic_write_json(path: str, obj: Any) -> None:
     schützt)."""
     directory = os.path.dirname(path) or "."
     # Präfix mit dem Zielnamen: bleibt die Temp-Datei nach einem Absturz liegen (sie trägt das ganze
-    # Sync-Doc samt Krankheitstagen), finden „Entfernen“ und Uninstaller sie über `<ziel>.*tmp` (#550).
+    # Sync-Doc samt Krankheitstagen), finden der nächste Start (`stale_temps`, #572), „Entfernen“ und
+    # Uninstaller sie über `<ziel>.*tmp` (#550).
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=os.path.basename(path) + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

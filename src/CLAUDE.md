@@ -1423,7 +1423,10 @@ selbst nach dem Aufbau.
   **Temp-Dateien**, die nach einem Absturz liegen bleiben: jedes `mkstemp` trägt
   den Zielnamen als Präfix (ein Test verlangt einen Präfix), und das Muster
   steht in `removal.CREDENTIAL_TEMP_PATTERNS` bzw. `USER_DATA_TEMP_PATTERNS`
-  sowie in `installer.iss` (#550).
+  sowie in `installer.iss` (#550). Dieselben Muster räumt `stale_temps.sweep`
+  beim Start ab, sobald ein Rest älter als 10 Minuten ist (#572); dort zählt
+  `*` als die acht Zeichen von `mkstemp`; ein Schreiber mit anderem Namensschema
+  bliebe dort liegen, auch wenn sein Muster passt.
 - **Nicht** nach `main.py`: der Einstiegspunkt ist Bootstrap (Stores bauen, Wiring,
   `_hold_app_mutex`/`_ensure_device_id`/`_sweep_orphan_tombstones`/`_refresh_linux_integration`).
   Wer dort Fachlogik ablegt, erzeugt wieder den Zyklus, den R1 aufgelöst hat — Symptom ist

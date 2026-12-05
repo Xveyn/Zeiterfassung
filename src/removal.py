@@ -51,17 +51,22 @@ LOGS_DIR = "logs"
 
 # Temp-Reste, die ein Schreiber nach einem Absturz liegen lässt, als Muster im Datenordner. Spiegel von
 # `installer.iss` (`DeleteCredentialBackups` bzw. `DeleteUserData`), ein Test hält beide zusammen; ein
-# weiterer Test verlangt für jedes `mkstemp` in `src/` einen Präfix, sonst passte kein Muster.
-CREDENTIAL_TEMP_PATTERNS: tuple[str, ...] = tuple(
-    pattern for name in CREDENTIAL_FILES for pattern in (
+# weiterer Test verlangt für jedes `mkstemp` in `src/` einen Präfix, sonst passte kein Muster. Beim Start
+# räumt `stale_temps.sweep` dieselben Muster ab (#572).
+CREDENTIAL_TEMP_PATTERNS: tuple[str, ...] = (
+    *(pattern for name in CREDENTIAL_FILES for pattern in (
         f".{name.removesuffix('.json')}-*.tmp",       # `secure_file`: `.<stamm>-<zufall>.tmp`, trägt Secrets
         f"{name}.*.tmp",                              # `json_store`: `<datei>.<zufall>.tmp`
-    ))
+    )),
+    # Bis 1.25.2 mit Bindestrich: Geräteschlüssel und Relay-Geheimnis im Klartext.
+    ".mobile-keys-*.tmp", ".mobile-relay-*.tmp",
+)
+# Das Journal vor #550 (`mkstemp` ohne Präfix: `tmp` plus acht Zeichen), mit dem ganzen Sync-Doc.
+LEGACY_JOURNAL_TEMP_PATTERN = "tmp????????.tmp"
 USER_DATA_TEMP_PATTERNS: tuple[str, ...] = (
     # `json_store` und das Journal (`<datei>.<zufall>.tmp`), `sync_history` (`<datei>.tmp`)
     *(f"{name}.*tmp" for name in (*USER_DATA_FILES, SETTINGS_FILE)),
-    # Das Journal vor #550 (`mkstemp` ohne Präfix: `tmp` plus acht Zeichen), mit dem ganzen Sync-Doc.
-    "tmp????????.tmp",
+    LEGACY_JOURNAL_TEMP_PATTERN,
 )
 
 README_HINT = (

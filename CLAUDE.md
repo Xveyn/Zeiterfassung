@@ -1635,6 +1635,14 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   Sync-Push und ohne Update-Anwendung; der Single-Instance-Port bleibt bis
   zum Schluss belegt. **macOS: nur die plist löschen, kein `launchctl
   unload`** — das beendete den per RunAtLoad gestarteten App-Prozess selbst.
+- `src/stale_temps.py` — räumt beim Start Temp-Reste abgestürzter Schreibvorgänge im
+  Datenordner ab (#572), mit den Mustern aus `removal.py`, aber nur Namen, die ein
+  Schreiber auch anlegt (die acht Zeichen von `mkstemp`), und nur Dateien älter als
+  `MIN_AGE_SECONDS` (10 Minuten): Skalierungs-Neustart und Beenden geben den
+  Single-Instance-Guard frei, bevor die alte Instanz endet. Den allgemeinen Namen
+  `tmp????????.tmp` des Journals vor #550 nur, wenn die Datei wie ein Sync-Doc beginnt.
+  Tk-frei, wirft keinen `OSError`, das Log nennt nur Anzahlen; aufgerufen in `main.py`
+  nach `recover_pending_apply`
 - `src/dialogs/smtp_dialog.py` — Anlegen/Bearbeiten eines SMTP-Kontos inkl.
   Verbindungstest
 - `src/reservations.py` — Reservierungen (zukünftige Soll-Zeiten, eigenes Konzept
