@@ -4,8 +4,13 @@
 // Gegenstück am Desktop: `src/mobile_relay_codec.py`; den Gleichlauf hält
 // `test/fixtures/relay-frames.json`. Die Box selbst: `relay/src/frames.js`.
 export const SUBPROTOCOL = 'zeit.v1';
-export const MAX_FRAME = 1_048_576;          // ganze Nachricht samt Typ-Byte (`LIMITS.maxFrame`)
+// Es gilt `MAX_FRAME` ≤ `LIMITS.maxFrame` des Relays ≤ `MAX_RECEIVE_FRAME` (#538): keine eigene Nachricht wird
+// abgelehnt, und keine, die der Relay zustellt, ist hier zu groß (ein Desktop bis 1.30.1 sendet bis 1 MiB).
+// Warum die Grenzen auseinanderliegen: relay/CLAUDE.md, „maxFrame“.
+export const MAX_FRAME = 262_144;            // ganze gesendete Nachricht samt Typ-Byte
 export const MAX_PAYLOAD = MAX_FRAME - 1;    // Nutzbytes eines `put`
+export const MAX_RECEIVE_FRAME = 1_048_576;
+export const MAX_RECEIVE_PAYLOAD = MAX_RECEIVE_FRAME - 1;
 export const PUTS_PER_MINUTE = 60;           // `LIMITS.putsPerMinute`
 export const TYPE = { put: 1, slot: 2, ok: 3 };
 
@@ -81,7 +86,7 @@ export function decodeMessage(data) {
 
 function parseJson(bytes) {
   if (!(bytes instanceof Uint8Array)) throw invalid('Bytes erwartet');
-  if (bytes.length > MAX_PAYLOAD) throw tooLarge();
+  if (bytes.length > MAX_RECEIVE_PAYLOAD) throw tooLarge();
   let value;
   try {
     value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));

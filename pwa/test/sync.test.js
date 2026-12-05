@@ -1103,6 +1103,68 @@ test('exactly 400 untransferred days need one request, not two', async () => {
   assert.equal(fetchFn.calls.filter((c) => c.url.endsWith('/v1/sync')).length, 1);
 });
 
+// --- Zu große Anfrage: kleinere Päckchen (#538) ------------------------------------------------------
+
+const dayN = (i) => new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10);
+const tooLargeLan = (max) => (url, init, n, call) => (call.plain && Object.keys(call.plain.entries).length > max
+  ? reply(413, { error: { code: 'payload_too_large', message: 'Body ist zu groß.' } })
+  : reply(200, fixture('sync-response.json')));
+const sentChunks = (fetchFn) => fetchFn.calls.filter((c) => c.url.endsWith('/v1/sync') && c.plain)
+  .map((c) => Object.keys(c.plain.entries).length);
+
+test('a request the desktop finds too large (LAN 413) is sent again in halves, and the rest follows in that size', async () => {
+  const { store, client, fetchFn } = await make({ handler: tooLargeLan(100) });
+  for (let i = 0; i < 400; i += 1) await store.saveDay(dayN(i), [SLOT]);
+
+  const result = await client.sync();
+
+  assert.deepEqual(sentChunks(fetchFn), [400, 200, 100, 100, 100, 100]);
+  assert.equal(result.sent, 400);
+  assert.deepEqual(store.dirtyDates(), []);
+});
+
+test('halving starts from the days actually pending, not from the chunk limit', async () => {
+  const { store, client, fetchFn } = await make({ handler: tooLargeLan(4) });
+  for (let i = 0; i < 10; i += 1) await store.saveDay(dayN(i), [SLOT]);
+
+  await client.sync();
+
+  assert.deepEqual(sentChunks(fetchFn), [10, 5, 2, 2, 2, 2, 2]);
+  assert.deepEqual(store.dirtyDates(), []);
+});
+
+test('a single day that is still too large ends the sync with the error instead of looping', async () => {
+  const { store, client, fetchFn } = await make({ handler: tooLargeLan(0) });
+  for (let i = 0; i < 3; i += 1) await store.saveDay(dayN(i), [SLOT]);
+
+  await assert.rejects(() => client.sync(), (error) => error instanceof SyncError && error.code === 'payload_too_large');
+
+  assert.deepEqual(sentChunks(fetchFn), [3, 1]);
+  assert.equal(store.dirtyDates().length, 3);
+});
+
+test('after a too large first request, the first chunk that goes through still carries the sick days', async () => {
+  const { store, client, fetchFn } = await make({ handler: tooLargeLan(100) });
+  await store.setMeta({ sick_capable: true });
+  await store.markSick('2026-10-05', '2026-10-05');
+  for (let i = 0; i < 400; i += 1) await store.saveDay(dayN(i), [SLOT]);
+
+  await client.sync();
+
+  const accepted = fetchFn.calls.filter((c) => c.url.endsWith('/v1/sync') && Object.keys(c.plain.entries).length <= 100);
+  assert.deepEqual(Object.keys(accepted[0].plain.sick), ['2026-10-05']);
+  assert.ok(accepted.slice(1).every((c) => !('sick' in c.plain)));
+});
+
+test('other client errors are not retried in halves', async () => {
+  const { store, client, fetchFn } = await make({ handler: () => reply(400, { error: { code: 'invalid_envelope', message: 'x' } }) });
+  for (let i = 0; i < 10; i += 1) await store.saveDay(dayN(i), [SLOT]);
+
+  await assert.rejects(() => client.sync(), SyncError);
+
+  assert.deepEqual(sentChunks(fetchFn), [10]);
+});
+
 // --- Krankheitstage ----------------------------------------------------------------------------------
 
 test('the answer carries the sick days only with the capability', () => {
@@ -1513,6 +1575,52 @@ async function makeRelay({ handler = () => reply(200, fixture('sync-response.jso
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('over the relay, days that do not fit one message go out in halves instead of failing (#538)', async () => {
+  const { store, client, fetchFn } = await makeRelay();
+  const category = `Kategorie-${'x'.repeat(80)}`;
+  const slots = Array.from({ length: 10 }, (_, k) => ({
+    start: `${String(k).padStart(2, '0')}:00`, end: `${String(k).padStart(2, '0')}:30`, pause: 0, kategorie: category }));
+  for (let i = 0; i < 400; i += 1) await store.saveDay(new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10), slots);
+
+  const result = await client.sync();
+
+  const sent = fetchFn.calls.filter((c) => c.url.endsWith('/v1/sync')).map((c) => Object.keys(c.plain.entries).length);
+  assert.deepEqual(sent, [100, 100, 100, 100]);       // 400 und 200 passten nicht in eine Nachricht der Box
+  assert.equal(result.sent, 400);
+  assert.deepEqual(store.dirtyDates(), []);
+});
+
+test('over the relay, an answer too large for one message is fetched again with half the days (#538)', async () => {
+  const { store, client, fetchFn } = await makeRelay({ handler: (url, init, n, call) => (
+    call.plain && Object.keys(call.plain.entries).length > 50
+      ? reply(413, { error: { code: 'response_too_large', message: 'Antwort zu groß.' } })
+      : reply(200, fixture('sync-response.json'))) });
+  for (let i = 0; i < 120; i += 1) await store.saveDay(new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10), [SLOT]);
+
+  const result = await client.sync();
+
+  const sent = fetchFn.calls.filter((c) => c.url.endsWith('/v1/sync')).map((c) => Object.keys(c.plain.entries).length);
+  assert.deepEqual(sent, [120, 60, 30, 30, 30, 30]);
+  assert.equal(result.sent, 120);
+  assert.deepEqual(store.dirtyDates(), []);
+});
+
+// Ein Desktop ab #538 schickt das `413` im Umschlag (die Route erkennt die Größe selbst), ein älterer im Klartext.
+test('over the relay, a sealed answer-too-large from the desktop is fetched again with half the days', async () => {
+  const { store, client, fetchFn } = await makeRelay({ handler: (url, init, n, call) => (
+    call.plain && Object.keys(call.plain.entries).length > 50
+      ? reply(413, { error: { code: 'response_too_large', message: 'Antwort zu groß.' } }, { sealed: true })
+      : reply(200, fixture('sync-response.json'))) });
+  for (let i = 0; i < 120; i += 1) await store.saveDay(new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10), [SLOT]);
+
+  const result = await client.sync();
+
+  const sent = fetchFn.calls.filter((c) => c.url.endsWith('/v1/sync')).map((c) => Object.keys(c.plain.entries).length);
+  assert.deepEqual(sent, [120, 60, 30, 30, 30, 30]);
+  assert.equal(result.sent, 120);
+  assert.deepEqual(store.dirtyDates(), []);
+});
 
 test('pairRelay stores a relay pairing and leaves no address', async () => {
   const { store, client, fetchFn, sockets } = await makeRelay({

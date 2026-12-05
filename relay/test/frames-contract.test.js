@@ -22,8 +22,12 @@ test('the fixture constants match the relay', () => {
   const protocol = /const PROTOCOL = '([^']+)'/.exec(box);
   assert.ok(protocol, 'const PROTOCOL in relay/src/box.js nicht gefunden');
   assert.equal(c.subprotocol, protocol[1]);
-  assert.equal(c.max_frame, LIMITS.maxFrame);
-  assert.equal(c.max_payload, LIMITS.maxFrame - 1);
+  // Die Clients senden nie mehr, als die Box annimmt, und empfangen alles, was sie zustellt (#538).
+  assert.ok(c.max_frame <= LIMITS.maxFrame, `Clients senden ${c.max_frame}, die Box nimmt ${LIMITS.maxFrame}`);
+  assert.ok(LIMITS.maxFrame <= c.max_receive_frame,
+    `die Box stellt bis ${LIMITS.maxFrame} zu, die Clients lesen ${c.max_receive_frame}`);
+  assert.equal(c.max_payload, c.max_frame - 1);
+  assert.equal(c.max_receive_payload, c.max_receive_frame - 1);
   assert.equal(c.puts_per_minute, LIMITS.putsPerMinute);
   assert.deepEqual(c.types, FRAME);
 });

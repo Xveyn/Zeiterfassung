@@ -261,8 +261,8 @@ class ReservationStore:
                     now: str | None = None) -> bool:
         """Übernimmt vom Handy gesendete Tage per LWW. `days` ist bereits geprüft
         (`mobile_reservations.parse_reservations`). Ein Tag gewinnt nur mit einem
-        **größeren** Schlüssel als der Desktop-Stand: dieselbe Anfrage zweimal ist
-        damit ein No-op, ohne Schreiben und ohne Kalender-Abgleich.
+        **größeren** Schlüssel als der Desktop-Stand: dieselbe Anfrage zweimal mit demselben
+        `floor` ist damit ein No-op, ohne Schreiben und ohne Kalender-Abgleich.
 
         Zwei Uhren, zwei Korrekturen (Review, wie `mobile_sync._phone_doc` bei den
         Ist-Zeiten): `floor` (das `last_pull_at` des Handys + 1 s) hebt einen älteren

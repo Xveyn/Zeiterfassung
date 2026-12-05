@@ -20,8 +20,10 @@ const RELAY_OFFLINE = 'Der Relay ist nicht erreichbar. Bitte die Internetverbind
 const DESKTOP_SILENT = 'Der Relay hat die Anfrage angenommen, aber der Desktop hat nicht geantwortet. Läuft die Zeiterfassung am Rechner (nicht im Ruhezustand), und ist dort die Handy-Erfassung eingeschaltet? Wurde dieses Handy am Desktop widerrufen oder neu gekoppelt, hilft nur neu koppeln: Einstellungen → Verbindung → „QR neu scannen / Neu koppeln“.';
 const THROTTLED = 'Zu viele Anfragen auf einmal. Bitte eine Minute warten und erneut versuchen.';
 const REPLACED = 'Eine zweite Verbindung dieser Web-App hat übernommen. Bitte erneut versuchen.';
-const TOO_LARGE_ANSWER = 'Die Antwort des Desktops ist für den Relay zu groß. Unter Einstellungen → Verbindung lässt sich der Verlauf auf 90 Tage zurücksetzen.';
-const TOO_LARGE_REQUEST = 'Es sind zu viele nicht übertragene Änderungen auf einmal. Bitte später erneut versuchen.';
+// Beide erst, wenn das Halbieren der Päckchen nicht mehr hilft (`sync.js`, `_run`): erneut versuchen ändert nichts.
+// Das Zurücksetzen auf 90 Tage hilft nur gegen einen Desktop bis 1.30.1, ein neuerer kürzt den Verlauf selbst (#538).
+const TOO_LARGE_ANSWER = 'Die Antwort des Desktops ist für den Relay zu groß: zu viele Slots oder zu lange Notizen in den letzten Monaten. Im WLAN gibt es diese Grenze nicht (Chrome auf Android, dafür neu koppeln). Mit einer Desktop-App bis 1.30.1 hilft auch, den Verlauf unter Einstellungen → Verbindung auf 90 Tage zurückzusetzen.';
+const TOO_LARGE_REQUEST = 'Die Änderungen dieses Handys sind für den Relay zu groß, auch einzeln übertragen: ein Tag oder die Reservierungen enthalten zu viele Slots oder zu lange Texte. Im WLAN gibt es diese Grenze nicht (Chrome auf Android, dafür neu koppeln).';
 const ADDRESS_RE = /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/;
 
 /** Text für „offline“. Ein Netzfehler verrät den Grund nicht (Rechner aus oder Browser sperrt): der Text nennt

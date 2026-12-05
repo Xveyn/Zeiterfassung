@@ -78,10 +78,10 @@ def principal_for(env, token):
     return mobile_routes.make_verifier(env.ctx.devices, env.ctx.now)(token)
 
 
-def call(env, method, path, *, body=b"", query=None, token=None, principal=None):
+def call(env, method, path, *, body=b"", query=None, token=None, principal=None, capacity=None):
     if principal is None:
         principal = ANONYMOUS if token is None else principal_for(env, token)
-    request = ApiRequest(method, path, query or {}, body)
+    request = ApiRequest(method, path, query or {}, body, response_capacity=capacity)
     return mobile_routes.dispatch(request, env.ctx, principal)
 
 
@@ -431,9 +431,9 @@ def day(modified_at="2026-10-07T18:30:00Z", slots=(SLOT,), deleted=False):
     return {"slots": list(slots), "modified_at": modified_at, "deleted": deleted}
 
 
-def sync(env, token, entries=None, device=PHONE, seq=None, **over):
+def sync(env, token, entries=None, device=PHONE, seq=None, capacity=None, **over):
     body = sync_body(env, entries, device=device, seq=seq, **over)
-    return opened(env, call(env, "POST", "/v1/sync", body=body, token=token), device)
+    return opened(env, call(env, "POST", "/v1/sync", body=body, token=token, capacity=capacity), device)
 
 
 def unchanged_but_seq(record):
@@ -1212,3 +1212,61 @@ def test_unpair_with_the_previous_token_after_a_renewal_revokes_the_device(env):
 
     assert response.status == 200
     assert env.ctx.devices.get(PHONE)["revoked_by"] == "device"
+
+
+# --- Antwort zu groß für eine Nachricht des Relays (#538) ------------------------------------------------
+
+TINY = 1000          # Platz für die Antwort, in den kein Abgleich passt
+
+
+def test_an_answer_too_large_for_the_relay_is_applied_but_keeps_token_and_last_pull_at(env):
+    _record, token = add_device(env)
+    before = env.ctx.devices.get(PHONE)
+
+    raw = call(env, "POST", "/v1/sync", body=sync_body(env, {"2026-10-07": day()}), token=token, capacity=TINY)
+    response = opened(env, raw)
+
+    assert is_sealed(raw.body)                                   # authentisch, nicht der Klartext-Ersatzrahmen
+    assert response.status == 413 and error_code(response) == "response_too_large"
+    after = env.ctx.devices.get(PHONE)
+    assert unchanged_but_seq(after) == unchanged_but_seq(before)
+    assert after["last_seq"] > before.get("last_seq", 0)
+    assert env.ctx.storage.get("2026-10-07")["slots"] == [SLOT]   # angewendet
+    assert env.changes == [1]                                     # die App zeigt den neuen Stand
+    assert sync(env, token, {"2026-10-07": day()}).status == 200  # das alte Token gilt weiter
+
+
+def test_after_an_answer_too_large_the_same_days_again_change_nothing_and_raise_no_conflict(env):
+    _record, token = add_device(env)
+    sync(env, token)
+    stored = env.ctx.storage.get_all_raw()
+
+    assert sync(env, token, {"2026-10-07": day()}, capacity=TINY).status == 413
+    applied = env.ctx.storage.get_all_raw()
+    assert applied != stored
+    assert sync(env, token, {"2026-10-07": day()}).status == 200
+
+    assert env.ctx.storage.get_all_raw() == applied
+    assert env.ctx.conflicts_store.get_all() == []
+
+
+def test_after_an_answer_too_large_a_newer_desktop_reservation_survives_the_second_attempt(env, tmp_path):
+    """Hob der erste Versuch `last_pull_at` an, gewönne beim zweiten der ältere Stand des Handys."""
+    _record, token = add_device(env, now="2026-10-01T00:00:00Z")
+    store, calls = with_reservations(env, tmp_path)
+    env.clock["now"] = "2026-10-08T09:00:00Z"
+    assert sync(env, token).status == 200
+    store.apply_reconciled({"2026-10-20": {
+        "slots": [{"start": "13:00", "end": "17:00", "kategorie": "Desktop", "pause": 0,
+                   "gcal_event_id": None, "send_reminder_minutes": None}],
+        "modified_at": "2026-10-08T11:00:00Z", "deleted": False}})
+    phone = {"2026-10-20": {**RES_DAY, "modified_at": "2026-10-08T10:00:00Z"}}
+    desktop = store.get_all_raw()["2026-10-20"]
+    env.clock["now"] = "2026-10-08T12:00:00Z"
+
+    assert sync(env, token, reservations=phone, capacity=TINY).status == 413
+    env.clock["now"] = "2026-10-08T12:00:02Z"
+    assert sync(env, token, reservations=phone).status == 200
+
+    assert store.get_all_raw()["2026-10-20"] == desktop
+    assert calls == []

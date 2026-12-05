@@ -369,7 +369,8 @@ def build_response(merged: Mapping[str, Any], *, sent_dates: Iterable[str],
                    reminders: Mapping[str, Any] | None = None,
                    slot_order: str = DEFAULT_MODE,
                    sick: Mapping[str, Any] | None = None,
-                   sick_sent: Iterable[str] = ()) -> dict[str, Any]:
+                   sick_sent: Iterable[str] = (),
+                   capacity: int | None = None) -> dict[str, Any]:
     """Die Antwort des Abgleichs aus dem Merge-Ergebnis, ohne `token`/`expires_at`
     (die ergänzt die Route). Fenster `[heute − Fenster, heute + WINDOW_AHEAD_DAYS]` (heute ist das lokale
     Datum des Desktops) plus alle gesendeten Tage — beides für Einträge **und**
@@ -383,8 +384,15 @@ def build_response(merged: Mapping[str, Any], *, sent_dates: Iterable[str],
 
     `sick` ist der Block der Krankheitstage (`mobile_sick.build_sick`), `None` ohne
     Krankheits-Store. Die Antwort trägt davon die Tage im Fenster, das sie nennt, plus die
-    gesendeten (`sick_sent`); er zählt nicht ins Mengenbudget."""
+    gesendeten (`sick_sent`); er zählt nicht ins Mengenbudget.
+
+    `capacity` (Relay, #538): höchste Länge der serialisierten Antwort in Bytes. Das Budget von
+    `fit_window` ist dann höchstens, was neben dem Rest der Antwort frei bleibt — gemessen mit den
+    gesendeten Tagen, den Tagen nach heute und Konflikten und Krankheitstagen über das ganze gewährte
+    Fenster (eine obere Schranke). Das Standardfenster bleibt auch dann; passt es nicht, ist die
+    Antwort zu groß, und der Transport meldet das."""
     sent = set(sent_dates)
+    sent_sick = set(sick_sent)
     last = (today + datetime.timedelta(days=WINDOW_AHEAD_DAYS)).isoformat()
 
     clean_entries: dict[str, dict[str, Any]] = {}
@@ -395,15 +403,41 @@ def build_response(merged: Mapping[str, Any], *, sent_dates: Iterable[str],
                 clean_entries[date] = clean
     sizes = {date: _entry_bytes(date, clean) for date, clean in clean_entries.items()
              if date not in sent}
+
+    def assemble(granted: int, entries_from: str) -> dict[str, Any]:
+        """Die Antwort für das Fenster `granted`; Einträge erst ab `entries_from` (sonst wie das Fenster)."""
+        first = (today - datetime.timedelta(days=granted)).isoformat()
+
+        def visible(date: str) -> bool:
+            return date in sent or first <= date <= last
+
+        entries = {date: clean for date, clean in sorted(clean_entries.items())
+                   if date in sent or max(first, entries_from) <= date <= last}
+        return _response_shell(
+            granted, entries=entries, conflicts=_conflict_views(merged, visible), now=now,
+            excluded=excluded, window_max_days=window_max_days, categories=categories,
+            defaults=defaults, desktop=desktop, slot_order=slot_order, reservations=reservations,
+            reminders=reminders,
+            sick=None if sick is None else {date: day for date, day in sick.items()
+                                            if date in sent_sick or first <= date <= last})
+
+    budget = MAX_RESPONSE_ENTRY_BYTES
+    if capacity is not None:
+        # Alles außer den Einträgen in [heute − Fenster, heute] — genau die zählt `fit_window`.
+        tomorrow = (today + datetime.timedelta(days=1)).isoformat()
+        rest = len(json.dumps(assemble(window_days, tomorrow), ensure_ascii=False,
+                              separators=(",", ":")).encode("utf-8"))
+        budget = min(budget, capacity - rest)
     granted = fit_window(sizes, today=today, window_days=window_days,
-                         floor_days=min(WINDOW_DAYS, window_days),
-                         budget=MAX_RESPONSE_ENTRY_BYTES)
-    first = (today - datetime.timedelta(days=granted)).isoformat()
+                         floor_days=min(WINDOW_DAYS, window_days), budget=budget)
+    return assemble(granted, "")
 
-    def visible(date: str) -> bool:
-        return date in sent or first <= date <= last
 
-    entries = {date: clean for date, clean in sorted(clean_entries.items()) if visible(date)}
+def _response_shell(granted: int, *, entries: dict[str, Any], conflicts: list[dict[str, Any]], now: str,
+                    excluded: bool, window_max_days: int, categories: list[str],
+                    defaults: Mapping[str, Any], desktop: Mapping[str, str], slot_order: str,
+                    reservations: Mapping[str, Any] | None, reminders: Mapping[str, Any] | None,
+                    sick: dict[str, Any] | None) -> dict[str, Any]:
     response: dict[str, Any] = {
         "protocol": PROTOCOL,
         "server_time": now,
@@ -413,7 +447,7 @@ def build_response(merged: Mapping[str, Any], *, sent_dates: Iterable[str],
         "window_ahead_days": WINDOW_AHEAD_DAYS,
         "window_max_days": window_max_days,
         "entries": entries,
-        "conflicts": _conflict_views(merged, visible),
+        "conflicts": conflicts,
         "categories": list(categories),
         "defaults": dict(defaults),
         "desktop": dict(desktop),
@@ -436,9 +470,7 @@ def build_response(merged: Mapping[str, Any], *, sent_dates: Iterable[str],
     if sick is not None:
         # Fähigkeit: der Desktop nimmt `sick` an (Feature-Erkennung der PWA), auch mit leerem Block.
         response["sick_days"] = True
-        sent_sick = set(sick_sent)
-        response["sick"] = {date: day for date, day in sick.items()
-                            if date in sent_sick or first <= date <= last}
+        response["sick"] = sick
     return response
 
 
@@ -548,7 +580,8 @@ def perform_sync(request: SyncRequest, *, device_id: str, device_name: str,
                  categories: list[str] | None = None,
                  local_now: datetime.datetime | None = None,
                  sick_store: SickStore | None = None,
-                 vacation_store: VacationStore | None = None) -> dict[str, Any]:
+                 vacation_store: VacationStore | None = None,
+                 capacity: int | None = None) -> dict[str, Any]:
     """Wendet den Abgleich an und liefert die Antwort (ohne `token`/`expires_at`).
 
     `last_pull_at` ist der Stand aus dem Gerätespeicher des Desktops, nie der Wert
@@ -560,7 +593,8 @@ def perform_sync(request: SyncRequest, *, device_id: str, device_name: str,
 
     Ohne `sick_store` bleibt `request.sick` unbeachtet und die Antwort ohne Krankheit; mit ihm
     bekommen Snapshot **und** Anwenden den Store (sonst fehlten dem Merge die lokalen Tage).
-    `vacation_store` braucht nur die Vorbelegung fehlender Minuten.
+    `vacation_store` braucht nur die Vorbelegung fehlender Minuten. `capacity` geht an
+    `build_response` (Relay: Obergrenze der Antwort, `None` im LAN).
 
     Idempotent: derselbe Request liefert dasselbe Ergebnis (der Merge ist es, und
     `merge` dedupliziert gleichwertige offene Konflikte)."""
@@ -635,7 +669,7 @@ def perform_sync(request: SyncRequest, *, device_id: str, device_name: str,
                               window_max_days=cap, reservations=reservations,
                               reminders=reminders,
                               slot_order=normalize_mode(settings.get("slot_order_mode")),
-                              sick=sick, sick_sent=request.sick)
+                              sick=sick, sick_sent=request.sick, capacity=capacity)
     finally:
         if sync_guard is not None:
             sync_guard.release()

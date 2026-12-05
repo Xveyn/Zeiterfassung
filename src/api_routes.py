@@ -89,6 +89,9 @@ class ApiRequest:
     path: str                                   # ohne Query, nicht prozentdekodiert
     query: Mapping[str, list[str]]
     body: bytes = b""
+    # Höchste Länge in Bytes, die der Klartext einer versiegelten Handy-Antwort haben darf, wenn der
+    # Transport sie begrenzt (Relay, #538); `None`: keine Grenze (LAN, lokale API).
+    response_capacity: int | None = None
 
 
 @dataclass(frozen=True)

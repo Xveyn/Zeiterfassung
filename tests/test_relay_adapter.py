@@ -4,6 +4,7 @@ echtes `dispatch` und echte Umschläge des Test-Handys."""
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import json
 import logging
 import threading
@@ -12,9 +13,9 @@ import time
 import pytest
 
 from src import api_server, mobile_crypto as mc, mobile_keys, mobile_pairing, mobile_routes
-from src.api_routes import ApiResponse
-from src.mobile_relay_codec import MAX_PAYLOAD, encode_too_large_response
-from src.relay_adapter import RelayAdapter, RelayResult
+from src.api_routes import ApiRequest, ApiResponse
+from src.mobile_relay_codec import MAX_PAYLOAD, FrameTooLarge, encode_response, encode_too_large_response
+from src.relay_adapter import RESPONSE_CAPACITY, RelayAdapter, RelayResult
 from src.time_utils import utc_now_iso
 from tests.mobile_phone import FakeRing, Phone
 from tests.test_mobile_service import make_service
@@ -470,6 +471,91 @@ def test_an_oversized_answer_falls_back_to_the_413_frame(ctx, monkeypatch):
 
     assert raw == encode_too_large_response(envelope["seq"], envelope["n"])
     assert answer(raw)["status"] == 413
+
+
+def _sealed_frame(length):
+    _, response_key = mc.device_keys(mc.new_device_key())
+    envelope = mc.seal(response_key, direction="res", method="POST", path="/v1/sync", device_id="d",
+                       seq=mc.MAX_SEQ, plaintext=b"x" * length)
+    return encode_response(200, envelope, mc.MAX_SEQ, envelope["n"])
+
+
+def test_the_response_capacity_is_the_largest_plaintext_whose_sealed_frame_still_fits():
+    """Mit dem längsten Zähler gerechnet (#538): genau so viel passt, ein Byte mehr nicht."""
+    assert len(_sealed_frame(RESPONSE_CAPACITY)) <= MAX_PAYLOAD
+    with pytest.raises(FrameTooLarge):
+        _sealed_frame(RESPONSE_CAPACITY + 1)
+
+
+def test_the_renewal_reserve_covers_what_the_route_adds_after_the_window_was_fitted():
+    now = utc_now_iso()
+    record = mobile_pairing.issue_device("phone-0001", "Pixel", now)[0]
+    renewed, token = mobile_pairing.renew(record, now, keep_previous=False)
+    added = len(json.dumps({"x": 1, "token": token, "expires_at": renewed["expires_at"]},
+                           ensure_ascii=False, separators=(",", ":"))) - len('{"x":1}')
+
+    assert added <= mobile_routes._RENEWAL_RESERVE
+
+
+def _large_history(today, days=365, slots=6):
+    note = ("Übergabe Prüfung Ärzte " * 5)[:100]
+    starts = [f"{(k * 20) // 60:02d}:{(k * 20) % 60:02d}" for k in range(slots)]
+    ends = [f"{(k * 20 + 15) // 60:02d}:{(k * 20 + 15) % 60:02d}" for k in range(slots)]
+    return {(today - datetime.timedelta(days=i)).isoformat(): {
+        "slots": [{"start": s, "end": e, "pause": 0, "kategorie": "Projekt"} for s, e in zip(starts, ends, strict=True)],
+        "notes": {s: note for s in starts}, "modified_at": "2026-01-01T00:00:00Z", "device_id": "DESK",
+        "deleted": False} for i in range(days + 1)}
+
+
+def test_a_sync_over_the_relay_trims_a_large_history_to_the_frame_instead_of_a_413(ctx):
+    ctx.storage.apply_merge(_large_history(ctx.today()))
+    adapter = RelayAdapter(ctx)
+    phone = paired(ctx, adapter)
+    envelope, payload = sync_payload(phone, body={**sync_body(), "window_days": 365})
+
+    raw = adapter.handle(payload)
+
+    res = answer(raw)
+    assert res["status"] == 200 and res["n"] == envelope["n"]
+    assert len(raw) <= MAX_PAYLOAD
+    body = phone.open_sync_response(res["body"])
+    assert 90 <= body["window_days"] < 365
+
+
+def test_a_history_whose_standard_window_does_not_fit_gets_a_sealed_413_and_keeps_the_pull(ctx):
+    """Schon 90 Tage passen nicht: angewendet, aber `413 response_too_large` im Umschlag, nicht der
+    Klartext-Ersatzrahmen; `last_pull_at` und Token bleiben (die Route, #538)."""
+    ctx.storage.apply_merge(_large_history(ctx.today(), slots=12))
+    adapter = RelayAdapter(ctx)
+    phone = paired(ctx, adapter)
+    before = ctx.devices.get(phone.device_id)
+    token = phone.token
+    envelope, payload = sync_payload(phone)
+
+    raw = adapter.handle(payload)
+
+    res = answer(raw)
+    assert res["status"] == 413 and res["n"] == envelope["n"]
+    assert phone.open_sync_response(res["body"])["error"]["code"] == "response_too_large"
+    after = ctx.devices.get(phone.device_id)
+    assert after["last_pull_at"] == before["last_pull_at"] and after["token_hash"] == before["token_hash"]
+    assert phone.token == token
+
+
+def test_the_same_history_over_the_lan_keeps_the_full_year(ctx):
+    """Die Kapazität kommt nur vom Relay: `dispatch` ohne sie rechnet wie bisher."""
+    ctx.storage.apply_merge(_large_history(ctx.today()))
+    adapter = RelayAdapter(ctx)
+    phone = paired(ctx, adapter)
+    envelope = phone.sync_request({**sync_body(), "window_days": 365})
+    principal = mobile_routes.make_verifier(ctx.devices, ctx.now)(phone.token)
+    assert isinstance(principal, mobile_routes.MobilePrincipal)
+
+    response = mobile_routes.dispatch(
+        ApiRequest("POST", "/v1/sync", {}, json.dumps(envelope).encode()), ctx, principal)
+
+    assert response.status == 200
+    assert phone.open_sync_response(response.body)["window_days"] == 365
 
 
 def test_an_unserializable_answer_becomes_a_500_with_the_nonce(ctx, monkeypatch):

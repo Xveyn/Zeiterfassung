@@ -84,7 +84,11 @@ Relay ersetzt den Slot der Absender-Rolle, zählt `ver` hoch, stellt dem Gegenü
 
 - **`maxFrame`** (`LIMITS.maxFrame`, 1 048 576) gilt für die **ganze** Nachricht samt Typ-Byte; die Nutzbytes
   eines `put` sind also höchstens `maxFrame − 1`. Größer schließt mit 1009 (die Laufzeit kann schon früher
-  mit 1009 schließen).
+  mit 1009 schließen). **Die Clients senden weniger, als der Relay annimmt** (#538): höchstens `MAX_FRAME`
+  (262 144, `pwa/relay-frame.js`, `src/mobile_relay_codec.py`) und empfangen bis `MAX_RECEIVE_FRAME`
+  (1 048 576). Es gilt `MAX_FRAME ≤ maxFrame ≤ MAX_RECEIVE_FRAME`; `frames-contract.test.js` hält das fest. So
+  lässt sich `maxFrame` später auf 256 KiB senken: ein Desktop bis 1.30.1 sendet Antworten bis 1 MiB, ein Absenken
+  schließt dessen große Antworten mit 1009.
 - **Put-Drossel** (`LIMITS.putsPerMinute`, 60): je Socket ein Token-Eimer im Speicher, der sich laufend
   auffüllt (Stoß bis 60). Ein `put` darüber wird weder geschrieben noch zugestellt, die Box schließt mit
   `1008 too many`. Grund: ein Socket mit gültigem Geheimnis könnte sonst das gemeinsame Schreibkontingent
@@ -158,12 +162,15 @@ Schließ-Codes der Box (`box.js`) und was der Client darauf tun muss:
 - **Der Desktop beantwortet nur `seq > last_seq`** (`should_answer`), mit dem **gespeicherten**
   `record["last_seq"]` des Geräts, nie einem Zähler im Speicher: sonst beantwortete er nach einem Neustart ein
   erneut zugestelltes, schon angewendetes `req` mit `409 replay` und überschriebe das gute `res`.
-- **Zu große Antwort:** passt die versiegelte Antwort nicht in `maxFrame − 1`, sendet der Desktop
-  `413 response_too_large` (`encode_too_large_response`).
+- **Zu große Antwort:** der Desktop richtet das Fenster der Antwort an seiner Sendegrenze aus (`RESPONSE_CAPACITY`
+  in `src/relay_adapter.py`); passt selbst das Standardfenster samt gesendeter Tage nicht in `MAX_FRAME − 1`, sendet
+  er `413 response_too_large` im Umschlag, und das Handy schickt weniger Tage. Den Klartext-Ersatzrahmen
+  (`encode_too_large_response`) sendet er nur noch als Rückfall für eine andere Antwort, die nicht passt.
 - Rahmen-Typen vom Relay, die der Client nicht kennt, **muss** er übergehen — so kann später z. B. ein
   `0x04 peer` (Anwesenheit) dazukommen, ohne alte Clients zu brechen.
 - Eine Aufteilung großer Nachrichten gibt es nicht: je Austausch geht genau ein `put`, zu Großes endet in
-  `request_too_large` (PWA) bzw. `413 response_too_large` (Desktop). Käme sie, müsste ihr Takt **unter**
+  `request_too_large` (PWA) bzw. `413 response_too_large` (Desktop); das Handy halbiert dann die Zahl der Tage
+  und sendet erneut (`pwa/sync.js`, `_run`). Käme sie, müsste ihr Takt **unter**
   `putsPerMinute` (60/min) bleiben.
 - **Gegenstücke der Rahmen:** `pwa/relay-frame.js` und `src/mobile_relay_codec.py` kodieren und dekodieren sie, die
   Fixture `pwa/test/fixtures/relay-frames.json` hält beide zusammen; `relay/test/frames-contract.test.js` prüft den

@@ -167,11 +167,23 @@ test('the relay failures have their own texts and say what to do', () => {
 test('too large says whether the answer or the request was too large', () => {
   const answer = describeError(new SyncError({ kind: 'too_large', code: 'response_too_large' }));
   assert.match(answer.text, /Antwort/);
-  assert.match(answer.text, /90 Tage/);
   const request = describeError(new SyncError({ kind: 'too_large', code: 'request_too_large' }));
-  assert.match(request.text, /zu viele/);
+  assert.match(request.text, /Änderungen/);
   assert.notEqual(answer.text, request.text);
   assert.ok(describeError(new SyncError({ kind: 'too_large' })).text.length > 10);
+});
+
+// Gemeldet wird erst, wenn das Halbieren nicht mehr hilft (#538): erneut versuchen ändert nichts, und ein neuerer
+// Desktop kürzt den Verlauf schon selbst. Der Ausweg ist das WLAN; das Zurücksetzen hilft nur gegen einen älteren.
+test('too large points to the WLAN, not to trying again, and limits the 90-day reset to older desktops', () => {
+  const answer = describeError(new SyncError({ kind: 'too_large', code: 'response_too_large' })).text;
+  const request = describeError(new SyncError({ kind: 'too_large', code: 'request_too_large' })).text;
+  for (const text of [answer, request]) {
+    assert.match(text, /WLAN/);
+    assert.doesNotMatch(text, /später erneut/);
+  }
+  assert.match(answer, /bis 1\.30\.1[^.]*90 Tage/);
+  assert.doesNotMatch(request, /90 Tage/);
 });
 
 test('offline over the relay is about the internet, not the WLAN or the browser', () => {

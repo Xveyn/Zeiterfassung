@@ -35,8 +35,13 @@ from src import mobile_pairing
 from src.pwa_constants import PWA_URL
 
 SUBPROTOCOL: Final[str] = "zeit.v1"
-MAX_FRAME: Final[int] = 1_048_576          # ganze Nachricht samt Typ-Byte
+# Es gilt `MAX_FRAME` ≤ `maxFrame` des Relays ≤ `MAX_RECEIVE_FRAME` (#538): keine eigene Nachricht wird
+# abgelehnt, und keine, die der Relay zustellt, schließt hier die Verbindung (ein Handy oder Desktop bis 1.30.1
+# sendet bis 1 MiB). Warum die Grenzen auseinanderliegen: relay/CLAUDE.md, „maxFrame“.
+MAX_FRAME: Final[int] = 262_144            # ganze gesendete Nachricht samt Typ-Byte
 MAX_PAYLOAD: Final[int] = MAX_FRAME - 1    # Nutzbytes eines `put`
+MAX_RECEIVE_FRAME: Final[int] = 1_048_576
+MAX_RECEIVE_PAYLOAD: Final[int] = MAX_RECEIVE_FRAME - 1
 PUTS_PER_MINUTE: Final[int] = 60
 TYPE_PUT: Final[int] = 1
 TYPE_SLOT: Final[int] = 2
@@ -60,7 +65,7 @@ class FrameError(ValueError):
 
 
 class FrameTooLarge(FrameError):
-    """Nutzlast größer als `MAX_PAYLOAD` Bytes."""
+    """Nutzlast über der Grenze: `MAX_PAYLOAD` beim Senden, `MAX_RECEIVE_PAYLOAD` beim Empfangen."""
 
     code = "too_large"
 
@@ -157,7 +162,7 @@ def _reject_constant(name: str) -> NoReturn:
 def _parse_object(payload: bytes) -> dict[str, Any]:
     if not isinstance(payload, (bytes, bytearray)):
         raise FrameError("Bytes erwartet")
-    if len(payload) > MAX_PAYLOAD:
+    if len(payload) > MAX_RECEIVE_PAYLOAD:
         raise FrameTooLarge("Nutzlast zu groß")
     try:
         value = json.loads(bytes(payload).decode("utf-8"), parse_constant=_reject_constant)

@@ -6,6 +6,9 @@ import pytest
 
 from src import mobile_crypto as mc
 from src import mobile_sync
+from src.mobile_relay_codec import MAX_PAYLOAD, FrameTooLarge, encode_response
+from src.mobile_routes import _RENEWAL_RESERVE
+from src.relay_adapter import RESPONSE_CAPACITY
 
 TODAY = datetime.date(2026, 10, 8)
 NOW = "2026-10-08T12:00:00Z"
@@ -94,3 +97,126 @@ def test_the_budget_counts_bytes_the_way_the_response_is_sealed():
 
     assert mobile_sync._entry_bytes("2026-10-07", clean) == expected
 
+
+# --- Relay (#538): die Antwort muss in einen Rahmen der Box passen ----------------------------------
+
+PROFILES = {
+    "typisch": {"slots": 1, "every_day": False, "note": ""},
+    "viel": {"slots": 3, "every_day": False, "note": "Kunde Mustermann, Baustelle Nord 12 ab"},
+    "extrem": {"slots": 6, "every_day": True, "note": ("Übergabe Prüfung Ärzte " * 5)[:100]},
+}
+
+
+def history(days, *, slots, every_day, note, ahead=14):
+    """Ein Verlauf mit Notizen, von `heute + ahead` bis `heute − days`; Slots im 20-Minuten-Takt."""
+    out = {}
+    for i in range(-ahead, days + 1):
+        day = TODAY - datetime.timedelta(days=i)
+        if not every_day and day.weekday() >= 5:
+            continue
+        starts = [f"{(k * 20) // 60:02d}:{(k * 20) % 60:02d}" for k in range(slots)]
+        ends = [f"{(k * 20 + 15) // 60:02d}:{(k * 20 + 15) % 60:02d}" for k in range(slots)]
+        entry = {"slots": [{"start": s, "end": e, "pause": 0, "kategorie": "Projekt"}
+                           for s, e in zip(starts, ends, strict=True)],
+                 "modified_at": "2026-10-07T18:30:00Z", "device_id": "DESK", "deleted": False}
+        if note:
+            entry["notes"] = {s: note for s in starts}
+        out[day.isoformat()] = entry
+    return out
+
+
+def relay_build(merged_entries, *, capacity=RESPONSE_CAPACITY - _RENEWAL_RESERVE, sent=(), conflicts=(),
+                window_days=365):
+    return mobile_sync.build_response(
+        {"entries": merged_entries, "conflicts": list(conflicts), "devices": {}}, sent_dates=sent,
+        today=TODAY, now=NOW, excluded=False, categories=["Projekt"], defaults=DEFAULTS, desktop=DESKTOP,
+        window_days=window_days, window_max_days=365, capacity=capacity)
+
+
+def relay_frame(response):
+    """Die Antwort so, wie sie über die Box geht: Token der Route dazu, versiegelt, im Rahmen mit dem
+    größten Zähler (längste Ziffernfolge). Wirft `FrameTooLarge`, wenn sie nicht passt."""
+    final = {**response, "token": "t" * 43, "expires_at": NOW}
+    _, response_key = mc.device_keys(mc.new_device_key())
+    envelope = mc.seal(response_key, direction="res", method="POST", path="/v1/sync", device_id="d",
+                       seq=mc.MAX_SEQ, plaintext=json.dumps(final, ensure_ascii=False,
+                                                            separators=(",", ":")).encode("utf-8"))
+    return encode_response(200, envelope, mc.MAX_SEQ, envelope["n"])
+
+
+@pytest.mark.parametrize("profile", ["typisch", "viel"])
+def test_over_the_relay_a_normal_year_still_comes_in_full(profile):
+    response = relay_build(history(365, **PROFILES[profile]))
+
+    assert response["window_days"] == 365
+    assert len(relay_frame(response)) <= MAX_PAYLOAD
+
+
+def test_over_the_relay_an_extreme_history_is_trimmed_to_the_frame_but_keeps_the_standard_window():
+    merged = history(365, **PROFILES["extrem"])
+
+    response = relay_build(merged)
+
+    assert 90 <= response["window_days"] < 365
+    assert len(relay_frame(response)) <= MAX_PAYLOAD
+    assert relay_build(merged, capacity=None)["window_days"] == 365      # im LAN wie bisher
+
+
+def test_the_relay_window_uses_the_frame_well():
+    """Kein übervorsichtiges Budget: zwei Tage mehr, und die Antwort passte nicht mehr."""
+    merged = history(365, **PROFILES["extrem"])
+    granted = relay_build(merged)["window_days"]
+
+    wider = relay_build(merged, capacity=None, window_days=granted + 2)
+
+    assert wider["window_days"] == granted + 2
+    with pytest.raises(FrameTooLarge):
+        relay_frame(wider)
+
+
+def test_sent_days_and_conflicts_outside_the_window_take_their_share_of_the_frame():
+    merged = history(365, **PROFILES["extrem"])
+    old = sorted(d for d in merged if d < (TODAY - datetime.timedelta(days=300)).isoformat())[:20]
+    conflict_day = (TODAY - datetime.timedelta(days=5)).isoformat()
+    conflicts = [{"id": f"c{i}", "kind": "entry", "key": conflict_day, "resolved": False,
+                  "candidates": [{**merged[conflict_day], "device_id": "PHONE"}, merged[conflict_day]]}
+                 for i in range(5)]
+    alone = relay_build(merged)["window_days"]
+
+    response = relay_build(merged, sent=old, conflicts=conflicts)
+
+    assert all(d in response["entries"] for d in old) and len(response["conflicts"]) == 5
+    assert 90 <= response["window_days"] < alone
+    assert len(relay_frame(response)) <= MAX_PAYLOAD
+
+
+def test_a_capacity_below_the_standard_window_keeps_the_standard_window():
+    """Passt schon das Standardfenster nicht, bleibt es: die Route schickt dann `413 response_too_large`."""
+    assert relay_build(history(365, **PROFILES["extrem"]), capacity=1000)["window_days"] == 90
+
+
+
+def _fits_over_the_relay(slots, *, every_day, note):
+    try:
+        relay_frame(relay_build(history(365, slots=slots, every_day=every_day, note=note)))
+    except FrameTooLarge:
+        return False
+    return True
+
+
+@pytest.mark.parametrize(("every_day", "note", "last_fitting"), [
+    (True, PROFILES["extrem"]["note"], 9),
+    (False, PROFILES["extrem"]["note"], 13),
+    (True, "", 23),
+    (False, "", 33),
+])
+def test_the_documented_slot_counts_where_the_relay_gives_up_still_hold(every_day, note, last_fitting):
+    """Die Schwellen unter „Datenmenge“ in docs/known-limitations.md: bis hierhin passt das
+    Standardfenster in eine Nachricht, ein Slot mehr nicht."""
+    assert _fits_over_the_relay(last_fitting, every_day=every_day, note=note)
+    assert not _fits_over_the_relay(last_fitting + 1, every_day=every_day, note=note)
+
+
+def test_the_documented_relay_window_of_the_extreme_profile_still_holds():
+    """„rund 144 Tage“ unter „Datenmenge“ in docs/known-limitations.md."""
+    assert 135 <= relay_build(history(365, **PROFILES["extrem"]))["window_days"] <= 155

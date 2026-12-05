@@ -51,10 +51,11 @@ Grenzen, die der Aufrufer kennen muss:
 - **Kopplung nach einem Fehlschlag, der den Code schon verbraucht hat** (Gerät nicht speicherbar):
   eine erneute Zustellung bekommt `403 invalid_code` mit demselben `n`. Das Handy zeigt dann „Code
   ungültig“, der Koppel-Dialog am Desktop den Fehlschlag.
-- **Zu große Antwort:** das `413`-Ersatzframe geht raus, obwohl die Anfrage schon angewendet ist
-  (`last_seq` vorgerückt, Token erneuert). Das Handy arbeitet mit dem alten Token weiter, solange es
-  als vorheriges gilt (rund 7 Tage ab der ersten Erneuerung); das `413` wiederholt sich bei jedem
-  Abgleich, bis der Nutzer das Fenster verkleinert. Danach muss das Handy neu koppeln.
+- **Zu große Antwort:** `_sync` kürzt das Fenster auf `RESPONSE_CAPACITY` (#538) und antwortet selbst
+  mit einem versiegelten `413 response_too_large`, wenn schon das Standardfenster samt gesendeter Tage
+  nicht passt (angewendet, Token und `last_pull_at` unverändert); das Handy schickt dieselben Tage in
+  halben Päckchen erneut. Das `413`-Ersatzframe hier bleibt der Rückfall für jede andere Antwort, die
+  nicht passt; es geht raus, obwohl die Anfrage schon angewendet sein kann.
 """
 from __future__ import annotations
 
@@ -65,19 +66,35 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Final
 
 from dataclasses import dataclass
 
+from src import mobile_crypto as mc
 from src import mobile_pairing, mobile_routes
 from src.api_auth import ANONYMOUS, Denied, Principal
 from src.api_routes import ApiRequest, ApiResponse, error_response
 from src.mobile_relay_codec import (
-    FrameError, FrameTooLarge, RelayRequest, decode_request, encode_response,
+    MAX_PAYLOAD, FrameError, FrameTooLarge, RelayRequest, decode_request, encode_response,
     encode_too_large_response, should_answer,
 )
 
 _log = logging.getLogger(__name__)
+
+
+def _response_capacity() -> int:
+    """Längster Klartext, dessen versiegelte Antwort noch in einen Rahmen passt (#538).
+
+    Gerechnet mit dem längsten Zähler und einer Nonce von 16 Zeichen (12 Byte Base64): der Rahmen ohne
+    Chiffrat ist der feste Teil, das Chiffrat (Klartext plus GCM-Tag) wächst um 4 Zeichen je 3 Byte."""
+    nonce = "A" * 16
+    probe = {"v": mc.PROTOCOL, "seq": mc.MAX_SEQ, "n": nonce, "c": ""}
+    overhead = len(encode_response(200, probe, mc.MAX_SEQ, nonce))
+    return (MAX_PAYLOAD - overhead) * 3 // 4 - mc.TAG_BYTES
+
+
+# Obergrenze für den Klartext einer Antwort über die Box; die Route richtet das Fenster daran aus.
+RESPONSE_CAPACITY: Final[int] = _response_capacity()
 
 # Dieselben Codes und Texte wie die Auth-Antworten des LAN-Wegs (`api_server`); ein Test hält sie gleich.
 _AUTH_MESSAGES: dict[str, str] = {
@@ -238,7 +255,7 @@ class RelayAdapter:
         # Kompakt und ohne `\uXXXX`: sonst wüchse ein feindlicher Nicht-ASCII-Umschlag vor `dispatch` bis
         # auf das Dreifache (der LAN-Weg deckelt den rohen Body bei 1 MiB).
         body = json.dumps(request.envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        api_request = ApiRequest("POST", request.path, {}, body)
+        api_request = ApiRequest("POST", request.path, {}, body, response_capacity=RESPONSE_CAPACITY)
         return mobile_routes.dispatch(api_request, self._ctx, principal)
 
     def _encode(self, response: ApiResponse, request: RelayRequest) -> bytes:
