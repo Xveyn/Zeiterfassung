@@ -435,6 +435,16 @@ def test_the_device_list_temp_file_is_removed_without_data(tmp_path, quiet, monk
     assert not os.path.exists(leftover)
 
 
+def test_the_secret_temp_files_of_1_25_are_removed_without_data(tmp_path, quiet):
+    # Bis 1.25.2 schrieben Geräteschlüssel und Relay-Geheimnis mit Bindestrich im Präfix (#572).
+    for name in (".mobile-keys-a1b2c3d4.tmp", ".mobile-relay-a1b2c3d4.tmp"):
+        _touch(tmp_path / name)
+
+    removal.execute_removal(str(tmp_path), False, "Linux")
+
+    assert not list(tmp_path.glob(".mobile-*"))
+
+
 def test_temp_leftovers_are_ignored_in_the_repo():
     lines = (pathlib.Path(__file__).resolve().parent.parent / ".gitignore").read_text(
         encoding="utf-8").splitlines()

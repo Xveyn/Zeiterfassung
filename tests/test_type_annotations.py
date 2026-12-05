@@ -69,6 +69,7 @@ ANNOTATED_MODULES = [
     "src/autostart.py",
     "src/single_instance.py",
     "src/removal.py",
+    "src/stale_temps.py",
     "src/api_auth.py",
     "src/api_routes.py",
     "src/api_server.py",

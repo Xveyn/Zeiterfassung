@@ -204,6 +204,9 @@ begin
   DeleteMatching('mobile_box.json.*.tmp');
   DeleteMatching('.mobile_box_cursor-*.tmp');
   DeleteMatching('mobile_box_cursor.json.*.tmp');
+  // Bis 1.25.2 mit Bindestrich: Geräteschlüssel und Relay-Geheimnis im Klartext.
+  DeleteMatching('.mobile-keys-*.tmp');
+  DeleteMatching('.mobile-relay-*.tmp');
 end;
 
 procedure DeleteUserData();

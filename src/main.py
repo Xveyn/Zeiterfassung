@@ -367,6 +367,15 @@ def main():
         os.path.join(base, sync_journal.JOURNAL_FILENAME),
         storage, settings, conflicts_store, sick_store=sick_store)
 
+    # Temp-Reste abgestürzter Schreibvorgänge (#572): sie tragen den ganzen Stand und blieben sonst
+    # bis zum Entfernen liegen. Das Journal selbst passt auf kein Muster. Nicht-fatal.
+    try:
+        from src import stale_temps
+        stale_temps.sweep(base)
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "Aufräumen der Temp-Reste fehlgeschlagen (nicht-fatal)")
+
     # Reservierungen hingen bis dahin an gcal_enabled (einmalige Umstellung,
     # s. reservations.migrate_reservations_enabled). Nicht-fatal wie die
     # übrigen Startschritte: ein Schreibfehler darf den Start nicht verhindern.

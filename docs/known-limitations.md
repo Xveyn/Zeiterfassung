@@ -374,9 +374,11 @@ enthalten, ohne dass das ein Bug ist:
 - Nach einem harten Prozessabbruch (Absturz, Kill) mitten im Schreiben von
   `token.json` kann eine Temp-Datei `.token-*.tmp` im Datenordner
   zurückbleiben (`oauth_utils.write_token_json`, vor dem atomaren
-  `os.replace`); ebenso bei den anderen Secret-Dateien. Sie ist harmlos für
-  den nächsten Start und bleibt liegen, solange die App installiert ist;
-  „Entfernen“ und der Uninstaller räumen sie ab (#550).
+  `os.replace`); ebenso bei den anderen Secret-Dateien und den Nutzerdaten
+  (Journal, `sick.json` …). Der nächste Start räumt sie ab, sobald sie älter
+  als 10 Minuten ist (#572); wer gleich nach dem Absturz neu startet, behält
+  sie bis zum Start danach. „Entfernen“ und der Uninstaller räumen sie
+  ebenfalls ab (#550).
 
 ### Deinstallation wartet auf den Schlüsselbund
 
