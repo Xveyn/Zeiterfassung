@@ -13,7 +13,7 @@ import os
 import pytest
 
 from src.storage import (
-    MAX_PAUSE_MINUTES, Storage, repair_notice_text, repair_toast_text, sanitize_slot,
+    MAX_PAUSE_MINUTES, Storage, sanitize_slot,
 )
 from tests.conftest import ist_slot
 
@@ -248,7 +248,7 @@ def test_without_a_backup_nothing_is_written_back(tmp_path, monkeypatch, caplog)
 
     def refuse(*_args):
         raise OSError("Platte voll")
-    monkeypatch.setattr("src.storage.backup_corrupt", refuse)
+    monkeypatch.setattr("src.json_store.backup_corrupt", refuse)
 
     with caplog.at_level(logging.WARNING):
         storage = Storage(path, device_id="dev")
@@ -304,10 +304,10 @@ def test_a_heal_that_cannot_be_written_back_makes_one_backup_not_one_per_start(t
 
 
 def test_a_healed_file_is_not_backed_up_again_on_later_starts(tmp_path, monkeypatch):
-    import src.storage as storage_module
+    import src.json_store as json_store_module
     calls = []
-    real = storage_module.backup_corrupt
-    monkeypatch.setattr(storage_module, "backup_corrupt",
+    real = json_store_module.backup_corrupt
+    monkeypatch.setattr(json_store_module, "backup_corrupt",
                         lambda *a: calls.append(a) or real(*a))
     path = write(tmp_path, {"2026-01-06": None, DAY: entry([ist_slot("08:00", "09:00")])})
 
@@ -361,7 +361,7 @@ def test_a_surrogate_in_a_date_key_drops_the_entry(tmp_path):
 def _break_backup(monkeypatch):
     def refuse(*args):
         raise OSError("Platte voll")
-    monkeypatch.setattr("src.storage.backup_corrupt", refuse)
+    monkeypatch.setattr("src.json_store.backup_corrupt", refuse)
 
 
 def test_a_failed_backup_is_retried_before_the_next_save_overwrites_the_file(tmp_path, monkeypatch):
@@ -423,11 +423,11 @@ def test_a_repair_leaves_a_notice_pointing_at_the_backup(tmp_path):
 
 
 def test_a_repair_without_backup_leaves_a_notice_without_path(tmp_path, monkeypatch):
-    import src.storage as storage_module
+    import src.json_store as json_store_module
 
     def fail(*_args, **_kwargs):
         raise OSError("gesperrt")
-    monkeypatch.setattr(storage_module, "backup_corrupt", fail)
+    monkeypatch.setattr(json_store_module, "backup_corrupt", fail)
     path = write(tmp_path, {"2026-01-05": None})
 
     notice = Storage(path, device_id="dev").repair_notice
@@ -435,12 +435,4 @@ def test_a_repair_without_backup_leaves_a_notice_without_path(tmp_path, monkeypa
     problems, backup = notice
 
     assert backup is None
-    title, text = repair_notice_text(problems, backup)
-    assert "nicht möglich" in text and title
-    assert "ohne Sicherung" in repair_toast_text(None)
-
-
-def test_notice_text_names_the_backup_file():
-    title, text = repair_notice_text("1 Eintrag/Einträge ohne Objektform", "/d/z.json.corrupt-1")
-    assert "/d/z.json.corrupt-1" in text and "ohne Objektform" in text
-    assert "z.json.corrupt-1" in repair_toast_text("/d/z.json.corrupt-1")
+    assert "ohne Objektform" in problems

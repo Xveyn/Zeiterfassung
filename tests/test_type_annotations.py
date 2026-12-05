@@ -42,6 +42,7 @@ ANNOTATED_MODULES = [
     "src/reminders.py",
     "src/scale_watch.py",
     "src/unpair_notice.py",
+    "src/repair_notice.py",
     "src/pause_requirement.py",
     "src/weekly_limit.py",
     "src/send_reminder.py",

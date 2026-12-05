@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 from typing import Any, TypeVar
 
 # Slot-Dicts kommen aus storage/reservations. Der Typ wird hier lokal
@@ -25,6 +26,35 @@ MONTHS_DE = [
     "", "Januar", "Februar", "März", "April", "Mai", "Juni",
     "Juli", "August", "September", "Oktober", "November", "Dezember",
 ]
+
+
+_UTC_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def is_utc_stamp(value: object) -> bool:
+    """Ein Zeitstempel in der Form von `utc_now_iso`. Nur in dieser Form vergleicht der
+    LWW-Merge Stempel richtig als Strings."""
+    return isinstance(value, str) and _UTC_STAMP.fullmatch(value) is not None
+
+
+def is_iso_day(value: object) -> bool:
+    """Ein echter Kalendertag als `YYYY-MM-DD`: nicht `20260105` (nimmt `fromisoformat`
+    auch), nicht `2025-12-32`."""
+    if not isinstance(value, str):
+        return False
+    try:
+        return datetime.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+MIN_YEAR = 2000      # die Jahre, die die App unterstützt (lokale API, Lade-Reparatur)
+MAX_YEAR = 2100
+
+
+def is_app_day(value: object) -> bool:
+    """Ein echter Kalendertag (`is_iso_day`) in den Jahren `MIN_YEAR`–`MAX_YEAR`."""
+    return is_iso_day(value) and MIN_YEAR <= int(str(value)[:4]) <= MAX_YEAR
 
 
 def utc_now_iso() -> str:

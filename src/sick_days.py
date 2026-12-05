@@ -14,31 +14,20 @@ from __future__ import annotations
 
 import datetime
 import logging
-import re
 import threading
 from dataclasses import dataclass
 from typing import Any, Iterable
 
 from src.absence import date_range
-from src.json_store import atomic_write_json, load_json_or_quarantine
-from src.time_utils import utc_now_iso
+from src.json_store import LoadRepair, RepairNotice, atomic_write_json, has_surrogate
+from src.time_utils import is_iso_day, is_utc_stamp, utc_now_iso
 
 _log = logging.getLogger(__name__)
 
 SickDay = dict[str, Any]
 
 MAX_MINUTES = 1440
-_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 REQUIRED_SICK_KEYS = frozenset({"minutes", "modified_at", "device_id", "deleted"})
-
-
-def _is_iso_date(value: object) -> bool:
-    if not isinstance(value, str):
-        return False
-    try:
-        return datetime.date.fromisoformat(value).isoformat() == value
-    except ValueError:
-        return False
 
 
 def _valid_minutes(value: object) -> bool:
@@ -48,16 +37,17 @@ def _valid_minutes(value: object) -> bool:
 
 def clean_record(raw: object) -> SickDay | None:
     """Prüft einen Tagesdatensatz (Fremddaten); `None`, wenn unbrauchbar.
-    Ein Tombstone trägt immer 0 Minuten, unbekannte Felder entfallen."""
+    Ein Tombstone trägt immer 0 Minuten, unbekannte Felder entfallen. Ein Lone
+    Surrogate im Gerät ist unbrauchbar: er ließe sich nie mehr als UTF-8 schreiben."""
     if not isinstance(raw, dict):
         return None
     minutes = raw.get("minutes")
     modified_at = raw.get("modified_at")
     device_id = raw.get("device_id")
     deleted = raw.get("deleted")
-    if (not _valid_minutes(minutes) or not isinstance(modified_at, str)
-            or not _STAMP.fullmatch(modified_at)
-            or not isinstance(device_id, str) or not isinstance(deleted, bool)):
+    if (not _valid_minutes(minutes) or not is_utc_stamp(modified_at)
+            or not isinstance(device_id, str) or has_surrogate(device_id)
+            or not isinstance(deleted, bool)):
         return None
     return {"minutes": 0 if deleted else minutes, "modified_at": modified_at,
             "device_id": device_id, "deleted": deleted}
@@ -71,7 +61,7 @@ def clean_section(raw: object) -> dict[str, SickDay]:
     out: dict[str, SickDay] = {}
     dropped = 0
     for key, value in raw.items():
-        rec = clean_record(value) if _is_iso_date(key) else None
+        rec = clean_record(value) if is_iso_day(key) else None
         if rec is None:
             dropped += 1
             continue
@@ -112,7 +102,7 @@ class SickBlock:
 
 def _check_days(days: dict[str, int]) -> None:
     for date_str, minutes in days.items():
-        if not _is_iso_date(date_str):
+        if not is_iso_day(date_str):
             raise ValueError("Kein gültiges Datum")
         if not _valid_minutes(minutes):
             raise ValueError(f"Minuten außerhalb 0–{MAX_MINUTES}")
@@ -128,13 +118,28 @@ class SickStore:
         self.device_id = device_id
         self._lock = lock if lock is not None else threading.RLock()
         self._data: dict[str, SickDay] = {}
+        self._repair = LoadRepair(filepath)
         self._load()
 
+    @property
+    def repair_notice(self) -> RepairNotice | None:
+        """Gesetzt, wenn `_load` Tage verworfen hat; die App zeigt das einmal an."""
+        return self._repair.notice
+
     def _load(self) -> None:
-        self._data = clean_section(load_json_or_quarantine(self.filepath))
+        """Lädt und bereinigt (`clean_section`). Hat das Tage verworfen, wird erst
+        gesichert und dann zurückgeschrieben (#486, `LoadRepair.heal`); eine unbrauchbare
+        Datei kommt mit Hinweis in Quarantäne (`LoadRepair.load_object`). Sonst
+        überschriebe der nächste Schreibvorgang die Datei ohne Spur."""
+        raw = self._repair.load_object()
+        self._data = clean_section(raw)
+        dropped = len(raw) - len(self._data) if raw is not None else 0
+        if dropped:
+            self._repair.heal(f"{dropped} unbrauchbare(r) Krankheitstag(e) verworfen",
+                              self._save_to_disk)
 
     def _save_to_disk(self) -> None:
-        atomic_write_json(self.filepath, self._data)
+        self._repair.write(lambda: atomic_write_json(self.filepath, self._data))
 
     def _commit(self, new_data: dict[str, SickDay]) -> None:
         """Ersetzt den Speicher und schreibt einmal; scheitert das Schreiben,

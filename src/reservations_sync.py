@@ -10,8 +10,8 @@ pull → merge → push und schreibt neue event_ids pro Slot zurück.
 
 import contextlib
 
-from src.reservations import fit_pause, normalize_pause
-from src.time_utils import utc_now_iso
+from src.reservations import UNKNOWN_STAMP, fit_pause, normalize_pause
+from src.time_utils import is_utc_stamp, utc_now_iso
 
 
 def _slot_from_event(ev, reminder_minutes=None):
@@ -71,7 +71,10 @@ def _adopt_remote(date, remotes, merged, imported_dates, local=None):
     merged[date] = {
         "slots": [_slot_from_event(ev, reminders.get(ev["event_id"]))
                   for ev in remotes],
-        "modified_at": max(ev["modified_at"] for ev in remotes),
+        # Ein Termin ohne gültige Property `modified_at` hat unbekanntes Alter; der
+        # Tag hielte sonst einen Stempel, den die Lade-Reparatur für beschädigt hielte.
+        "modified_at": max((ev["modified_at"] for ev in remotes if is_utc_stamp(ev["modified_at"])),
+                           default=UNKNOWN_STAMP),
         "deleted": False,
     }
     imported_dates.add(date)

@@ -31,7 +31,7 @@ from typing import Any
 
 from src.pause_requirement import check_day_pause
 from src.slot_notes import NoteError, check_note
-from src.time_utils import parse_time, validate_slots
+from src.time_utils import MAX_YEAR, MIN_YEAR, parse_time, validate_slots
 from src.weekly_limit import check_week_limit
 
 _log = logging.getLogger(__name__)
@@ -40,8 +40,6 @@ _log = logging.getLogger(__name__)
 # stehen sie gekürzt (wie `_NAME_ECHO_MAX` bei den Query-Parametern).
 _KEY_ECHO_MAX = 40
 
-MIN_YEAR = 2000
-MAX_YEAR = 2100
 MAX_SLOTS = 50
 MAX_CATEGORY_LEN = 100
 

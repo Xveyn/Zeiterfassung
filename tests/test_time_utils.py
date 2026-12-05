@@ -4,7 +4,8 @@ import pytest
 
 from src.time_utils import (
     format_date, format_hours_colon, format_hours_hm, format_iso_date,
-    format_iso_datetime, format_iso_weekday_date, local_date_of_iso,
+    format_iso_datetime, format_iso_weekday_date, is_app_day, is_iso_day, is_utc_stamp, local_date_of_iso,
+    utc_now_iso,
 )
 
 
@@ -254,3 +255,37 @@ def test_non_strings_give_the_fallback_instead_of_raising():
 
 def test_a_lowercase_z_is_utc_as_well():
     assert format_iso_datetime("2026-11-25T23:30:00z", tz=CET) == "26.11.2026 00:30"
+
+
+@pytest.mark.parametrize("value", ["2026-01-05", "2024-02-29"])
+def test_is_iso_day_accepts_a_real_calendar_day(value):
+    assert is_iso_day(value)
+
+
+@pytest.mark.parametrize("value", ["2025-12-32", "2026-02-29", "20260105", "2026-W01-1", "abc", "",
+                                   "2026-01-05T00:00:00Z", None, 20260105])
+def test_is_iso_day_rejects_everything_else(value):
+    assert not is_iso_day(value)
+
+
+def test_is_utc_stamp_accepts_the_format_of_utc_now_iso():
+    assert is_utc_stamp(utc_now_iso())
+    assert is_utc_stamp("2026-12-01T10:00:00Z")
+
+
+@pytest.mark.parametrize("value", ["2026-12-01T10:00:00", "2026-12-01 10:00:00Z", "2026-12-01T10:00:00.5Z",
+                                   "abc", "", None, 5])
+def test_is_utc_stamp_rejects_everything_else(value):
+    assert not is_utc_stamp(value)
+
+
+@pytest.mark.parametrize("value", ["2000-01-01", "2026-07-15", "2100-12-31"])
+def test_is_app_day_accepts_days_of_the_supported_years(value):
+    assert is_app_day(value)
+
+
+@pytest.mark.parametrize("value", ["1999-12-31", "2101-01-01", "0001-01-01", "9999-12-31",
+                                   "2026-02-30", "20260105", None, 20260105])
+def test_is_app_day_rejects_days_outside_the_supported_years_and_no_days(value):
+    """Der Kalender rechnet mit Daten um Jahr 1 und 9999 über den Rand (`gcal`)."""
+    assert not is_app_day(value)

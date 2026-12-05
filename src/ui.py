@@ -28,7 +28,10 @@ from src.unpair_notice import unpair_notice_channel, unpair_notice_text, unpair_
 from src.relay_service import RelayService
 from src.weekly_limit import format_limit_warnings
 from src.reservations import reservations_active
-from src.storage import repair_notice_text, repair_toast_text
+from src.repair_notice import (
+    RESERVATIONS, SICK, STORAGE, VACATIONS, collect_repairs, repair_log_text, repair_notice_text,
+    repair_toast_text,
+)
 from src.grid_renderer import GridRenderer
 from src.slot_order import normalize_mode, ordered
 from src.paths import get_resource_path, relaunch_command, relaunch_env
@@ -350,7 +353,7 @@ class App:
         self._bg.fetch_sender_email()
         # Erst in der Hauptschleife: main() minimiert das Fenster (--minimized) erst
         # NACH App(); ein Dialog hier liefe modal mitten im Aufbau, vor dem Mappen.
-        self.root.after(300, self._notify_storage_repaired)
+        self.root.after(300, self._notify_repairs)
         self._updates.start()
         self._bg.reconcile_on_start(on_ok=self._on_reconcile_start_done)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -527,21 +530,21 @@ class App:
         except Exception:
             log.warning("Hinweis zur Abmeldung von Handy %s nicht angezeigt", device_id, exc_info=True)
 
-    def _notify_storage_repaired(self):
-        """Einmaliger Hinweis, wenn der Store beim Laden repariert wurde (#242),
-        damit verschwundene Stunden auf die Sicherung zeigen. Wie
+    def _notify_repairs(self):
+        """Einmaliger Hinweis, wenn Stores beim Laden repariert wurden (#242, #486),
+        damit Verschwundenes auf die Sicherung zeigt: einer für alle Stores. Wie
         `_on_secrets_migrated`: Dialog / Tray-Toast / nur Log."""
-        notice = self.storage.repair_notice
-        if notice is None:
+        repairs = collect_repairs((
+            (STORAGE, self.storage), (RESERVATIONS, self.reservation_store),
+            (VACATIONS, self.vacation_store), (SICK, self.sick_store)))
+        if not repairs:
             return
-        problems, backup_path = notice
         if self.root.state() in ("normal", "zoomed"):
-            themed_showwarning(self.root, *repair_notice_text(problems, backup_path))
+            themed_showwarning(self.root, *repair_notice_text(repairs))
         elif self._tray is not None:
-            self._tray.notify(repair_toast_text(backup_path))
+            self._tray.notify(repair_toast_text(repairs))
         else:
-            logging.getLogger(__name__).info(
-                "Zeiterfassungsdaten repariert (Sicherung: %s)", backup_path)
+            logging.getLogger(__name__).info("%s", repair_log_text(repairs))
 
     def _show_limit_warnings(self, warnings):
         if not warnings:

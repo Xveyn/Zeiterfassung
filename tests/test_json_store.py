@@ -15,7 +15,8 @@ import pytest
 
 from src import json_store
 from src.json_store import (
-    KEEP_BACKUPS, atomic_write_json, backup_corrupt, load_json_or_quarantine, quarantine_corrupt,
+    KEEP_BACKUPS, LoadRepair, RepairNotice, atomic_write_json, backup_corrupt, has_surrogate,
+    load_json_or_quarantine, quarantine_corrupt, same_json, scrub_surrogates,
 )
 
 
@@ -277,3 +278,195 @@ def test_a_bom_file_loads_instead_of_being_quarantined(tmp_path):
 
     assert load_json_or_quarantine(str(path)) == {"a": 1}
     assert not list(tmp_path.glob("*.corrupt-*"))
+
+
+# --- LoadRepair (#486) ----------------------------------------------------
+
+def _corrupt_backups(tmp_path):
+    return sorted(p for p in tmp_path.iterdir() if ".corrupt-" in p.name)
+
+
+def _refuse_backup(monkeypatch):
+    def refuse(*_args):
+        raise OSError("Platte voll")
+    monkeypatch.setattr(json_store, "backup_corrupt", refuse)
+
+
+def test_heal_backs_up_the_file_before_writing_the_repair(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text("alt", encoding="utf-8")
+    repair = LoadRepair(str(path))
+
+    repair.heal("2 kaputte Tage", lambda: path.write_text("neu", encoding="utf-8"))
+
+    (backup,) = _corrupt_backups(tmp_path)
+    assert backup.read_text(encoding="utf-8") == "alt"
+    assert path.read_text(encoding="utf-8") == "neu"
+    assert repair.notice == RepairNotice("2 kaputte Tage", str(backup))
+
+
+def test_heal_without_a_backup_writes_nothing_and_leaves_a_notice_without_path(
+        tmp_path, monkeypatch, caplog):
+    path = tmp_path / "s.json"
+    path.write_text("alt", encoding="utf-8")
+    repair = LoadRepair(str(path))
+    _refuse_backup(monkeypatch)
+    written = []
+
+    with caplog.at_level(logging.WARNING):
+        repair.heal("2 kaputte Tage", lambda: written.append(True))
+
+    assert written == []
+    assert repair.notice == RepairNotice("2 kaputte Tage", None)
+    assert "nicht auf die Platte" in caplog.text
+
+
+@pytest.mark.parametrize("error", [OSError("schreibgeschützt"), UnicodeEncodeError("utf-8", "x", 0, 1, "surrogate")])
+def test_a_failing_write_after_the_backup_does_not_stop_the_start(tmp_path, error, caplog):
+    path = tmp_path / "s.json"
+    path.write_text("alt", encoding="utf-8")
+    repair = LoadRepair(str(path))
+
+    def write():
+        raise error
+
+    with caplog.at_level(logging.WARNING):
+        repair.heal("1 kaputter Tag", write)
+
+    (backup,) = _corrupt_backups(tmp_path)
+    assert repair.notice == RepairNotice("1 kaputter Tag", str(backup))
+    assert "nur im Speicher" in caplog.text
+
+
+def _heal_without_backup(path, monkeypatch):
+    repair = LoadRepair(str(path))
+    _refuse_backup(monkeypatch)
+    repair.heal("1 kaputter Tag", lambda: None)
+    return repair
+
+
+def test_write_catches_up_on_the_missing_backup_before_writing(tmp_path, monkeypatch):
+    path = tmp_path / "s.json"
+    path.write_text("alt", encoding="utf-8")
+    repair = _heal_without_backup(path, monkeypatch)
+    monkeypatch.undo()
+
+    repair.write(lambda: path.write_text("neu", encoding="utf-8"))
+    repair.write(lambda: path.write_text("neuer", encoding="utf-8"))
+
+    (backup,) = _corrupt_backups(tmp_path)
+    assert backup.read_text(encoding="utf-8") == "alt"
+    assert path.read_text(encoding="utf-8") == "neuer"
+
+
+def test_write_says_once_that_it_writes_without_a_backup(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "s.json"
+    path.write_text("alt", encoding="utf-8")
+    repair = _heal_without_backup(path, monkeypatch)
+
+    with caplog.at_level(logging.WARNING):
+        repair.write(lambda: path.write_text("neu", encoding="utf-8"))
+    assert "ohne Sicherung" in caplog.text and "1 kaputter Tag" in caplog.text
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        repair.write(lambda: path.write_text("neuer", encoding="utf-8"))
+    assert "ohne Sicherung" not in caplog.text
+    assert path.read_text(encoding="utf-8") == "neuer"
+
+
+def test_a_failed_write_keeps_the_missing_backup_pending(tmp_path, monkeypatch):
+    """Scheitern Sicherung und Schreiben, steht der Müll noch in der Datei: der nächste
+    Schreibvorgang muss die Sicherung erneut versuchen."""
+    path = tmp_path / "s.json"
+    path.write_text("alt", encoding="utf-8")
+    repair = _heal_without_backup(path, monkeypatch)
+
+    def fail():
+        raise OSError("schreibgeschützt")
+    with pytest.raises(OSError):
+        repair.write(fail)
+    monkeypatch.undo()
+    repair.write(lambda: path.write_text("neu", encoding="utf-8"))
+
+    (backup,) = _corrupt_backups(tmp_path)
+    assert backup.read_text(encoding="utf-8") == "alt"
+
+
+def test_after_a_write_without_backup_the_new_state_is_never_backed_up(tmp_path, monkeypatch):
+    path = tmp_path / "s.json"
+    path.write_text("alt", encoding="utf-8")
+    repair = _heal_without_backup(path, monkeypatch)
+    repair.write(lambda: path.write_text("neu", encoding="utf-8"))
+    monkeypatch.undo()
+
+    repair.write(lambda: path.write_text("neuer", encoding="utf-8"))
+
+    assert _corrupt_backups(tmp_path) == []
+
+
+def test_write_without_a_repair_only_writes(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text("alt", encoding="utf-8")
+    repair = LoadRepair(str(path))
+
+    repair.write(lambda: path.write_text("neu", encoding="utf-8"))
+
+    assert _corrupt_backups(tmp_path) == []
+    assert path.read_text(encoding="utf-8") == "neu"
+
+
+@pytest.mark.parametrize("content", ["{kaputt", "[1, 2]", '"text"', "42"])
+def test_load_object_quarantines_an_unusable_file_and_leaves_a_notice(tmp_path, content):
+    path = tmp_path / "s.json"
+    path.write_text(content, encoding="utf-8")
+    repair = LoadRepair(str(path))
+
+    assert repair.load_object() is None
+
+    (backup,) = _corrupt_backups(tmp_path)
+    assert backup.read_text(encoding="utf-8") == content
+    assert not path.exists()
+    assert repair.notice == RepairNotice(repair.notice.problems, str(backup))
+    assert "nicht lesbar" in repair.notice.problems
+
+
+def test_load_object_returns_the_object_without_a_notice(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text('{"a": 1}', encoding="utf-8")
+    repair = LoadRepair(str(path))
+
+    assert repair.load_object() == {"a": 1}
+    assert repair.notice is None
+
+
+def test_load_object_of_a_missing_or_empty_file_is_none_without_a_notice(tmp_path):
+    missing = LoadRepair(str(tmp_path / "fehlt.json"))
+    (tmp_path / "null.json").write_text("null", encoding="utf-8")
+    null = LoadRepair(str(tmp_path / "null.json"))
+
+    assert missing.load_object() is None and missing.notice is None
+    assert null.load_object() is None and null.notice is None
+    assert _corrupt_backups(tmp_path) == []
+
+
+def test_has_surrogate_finds_a_lone_surrogate_only():
+    assert has_surrogate("B\ud800ro")
+    assert has_surrogate("\udfff")
+    assert not has_surrogate("Büro 😀")                  # ein echtes Zeichen außerhalb der BMP
+    assert not has_surrogate("")
+
+
+def test_scrub_surrogates_cleans_texts_and_keys_at_any_depth():
+    dirty = {"k\ud800": ["a\udc00b", {"x": "\ud800"}], "n": 5, "f": None, "ok": "Büro"}
+
+    clean = scrub_surrogates(dirty)
+
+    assert clean == {"k": ["ab", {"x": ""}], "n": 5, "f": None, "ok": "Büro"}
+    json.dumps(clean, ensure_ascii=False).encode("utf-8")                 # schreibbar
+    assert dirty["k\ud800"][0] == "a\udc00b"                               # Kopie, nicht verändert
+
+
+def test_same_json_compares_like_the_file_not_like_python():
+    assert not same_json({"pause": 30.0}, {"pause": 30})
+    assert not same_json({"deleted": True}, {"deleted": 1})
+    assert same_json({"a": 1, "b": [1, 2]}, {"b": [1, 2], "a": 1})       # Reihenfolge egal

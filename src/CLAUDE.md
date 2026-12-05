@@ -321,8 +321,21 @@ Minuten ist kein Inhalt).
   `<name>.corrupt-<stamp>` verschoben und geloggt wird (**N4**); `quarantine_corrupt(path, reason)`
   nimmt einen Grund für die Logzeile, `backup_corrupt(path, reason)` kopiert statt zu verschieben (für
   Dateien, die gleich repariert werden; eine schon vorhandene Sicherung mit gleichem Inhalt wird
-  wiederverwendet, damit ein nicht zurückschreibbarer Stand nicht bei jedem Start eine Kopie anlegt). Genutzt von `storage`,
-  `reservations`, `conflicts_store`, `vacations`, `mobile_store`, `mobile_box_cursor` (beide Helfer),
+  wiederverwendet, damit ein nicht zurückschreibbarer Stand nicht bei jedem Start eine Kopie anlegt).
+  **Reparatur beim Laden (#486):** `LoadRepair(path)` ist die eine Stelle für „erst sichern, dann den
+  reparierten Stand zurückschreiben“: `load_object()` lädt und legt eine unbrauchbare Datei
+  (unparsebar, Top-Level kein Objekt) in Quarantäne — mit Hinweis, denn der Store startet dann leer.
+  `heal(problems, write)` sichert über `backup_corrupt` und schreibt erst danach; scheitert die
+  Sicherung, wird nicht geschrieben (der Stand gilt nur im Speicher). **Jeder Schreibweg des Stores
+  läuft über `write(do_write)`**: es holt die fehlende Sicherung vorher nach und lässt sie offen, bis
+  sie gelungen oder die Datei tatsächlich überschrieben ist (scheitert auch das Schreiben, versucht es
+  der nächste Schreibvorgang erneut); dass ohne Sicherung geschrieben wird, steht einmal im Log. Ein
+  Schreibfehler beim Zurückschreiben hält den Start nicht auf. `notice` ist ein
+  `RepairNotice(problems, backup_path)`. Dazu `has_surrogate`/
+  `scrub_surrogates` (ein Lone Surrogate lädt, lässt sich aber nicht als UTF-8 schreiben) und
+  `same_json` (Vergleich wie in der Datei: `30.0` ≠ `30`, `true` ≠ `1`). `LoadRepair` nutzen `storage`,
+  `reservations`, `vacations` und `sick_days`. Die beiden Grundfunktionen nutzen `storage`,
+  `reservations`, `conflicts_store`, `vacations`, `sick_days`, `mobile_store`, `mobile_box_cursor` (beide Helfer),
   `settings` (nur der Schreib-Helfer) sowie `mobile_keys`,
   `mobile_relay_store` und `mobile_box_store` (nur der Lese-Helfer; geschrieben wird dort gehärtet
   über `secure_file.write_secret_json`).
@@ -345,12 +358,13 @@ Minuten ist kein Inhalt).
   Slot-Listen mit Nicht-Objekten werden nach einer Sicherung (`json_store.backup_corrupt`,
   `<datei>.corrupt-<stamp>`) repariert und zurückgeschrieben — scheitert die Sicherung, wird
   nicht geschrieben; der nächste Schreibvorgang holt die Sicherung nach, bevor er die Datei
-  überschreibt (`_retry_pending_backup`), und sagt im Log „ohne Sicherung“, wenn auch das
+  überschreibt (`json_store.LoadRepair.write`), und sagt im Log „ohne Sicherung“, wenn auch das
   scheitert. Es bleiben die neuesten `json_store.KEEP_BACKUPS` (5) Sicherungen je Datei; zwei
   Vorfälle in derselben Sekunde bekommen verschiedene Namen (`-1`, `-2`). Eine Reparatur
-  hinterlässt `Storage.repair_notice` (`(Problem, Sicherungspfad | None)`); `App._notify_storage_repaired`
-  zeigt sie einmal beim Start (Dialog bei sichtbarem Fenster, Tray-Toast bei `--minimized`, sonst Log;
-  Texte aus `storage.repair_notice_text`/`repair_toast_text`, #242). Dieselbe Reparatur
+  hinterlässt `Storage.repair_notice` (`json_store.RepairNotice(problems, backup_path)`); `App._notify_repairs`
+  zeigt die Hinweise aller vier Stores (Ist-Zeiten, Reservierungen, Urlaub, Krankheit) einmal beim Start
+  gemeinsam (Dialog bei sichtbarem Fenster, Tray-Toast bei `--minimized`, sonst Log;
+  Texte aus `repair_notice.py`, #242, #486). Dieselbe Reparatur
   (`_repair_entry_values`, #254) deckt, was Merge und Schreiben sprengt: `modified_at`/`device_id` ohne Text → `""` (ein `None` wirft in
   `sync._merge_one` einen `TypeError`), `deleted` nur als echtes `True`, Lone Surrogate werden
   aus Texten entfernt (ein Tag mit Surrogat im Schlüssel entfällt), weil sich ein Surrogat nicht
@@ -378,6 +392,38 @@ Minuten ist kein Inhalt).
   `get_all_raw`/`apply_merge` bleiben Rohformat für den Sync.
   `reservations.py` — Reservierungen
   (zukünftige Soll-Zeiten, eigenes Konzept). `settings.py` — Einstellungen mit Defaults.
+  **Beschädigte Dateien der übrigen drei Stores (#486)** reparieren `ReservationStore`, `VacationStore`
+  und `SickStore` beim Laden über denselben `LoadRepair` (Sicherung, Zurückschreiben, Hinweis; eine
+  unbrauchbare Datei kommt in Quarantäne). Anders als bei `Storage` werden die Werte schon
+  beim Laden repariert, nicht an einer Lese-Grenze: Reservierungen und Urlaub reisen nicht per
+  Drive-Sync, und ein Krankheitstag war schon vorher nur bereinigt im Speicher (`clean_section`).
+  Daten gelten nur in den Jahren 2000–2100 (`time_utils.is_app_day`, dieselbe Grenze wie die lokale
+  API): der Kalender rechnet mit Jahr 1 oder 9999 über den Rand.
+  *Reservierungen:* ein Tag ohne Objektform oder Datum entfällt, ebenso ein Slot ohne lesbare Zeiten
+  (`time_utils.parse_time`; der Kalender-Abgleich rechnet `int()` darüber) und ein lebender Tag, dem
+  dadurch kein Slot bleibt (er wäre markiert, aber nicht löschbar, und der Abgleich löschte seine
+  Termine; ohne ihn übernimmt der Abgleich sie). Ein lebender Tag, der schon ohne Slots gespeichert war,
+  bleibt. Übrige Slotfelder falschen Typs werden zu ihrem Leerwert, fehlende bleiben fehlend (eine
+  Datei vor #455 kennt `pause` nicht, das ist keine Reparatur). `modified_at` ohne gültigen Stempel
+  (`time_utils.is_utc_stamp`): trägt ein Slot einen Kalendertermin, `reservations.UNKNOWN_STAMP`
+  (1970, der Termin trägt den Stand und eine dort neuere Änderung gewinnt), sonst die Reparaturzeit —
+  nicht `""`, der Abgleich verwürfe einen Tag ohne Event, dessen Stempel nicht über seinem Watermark
+  liegt (`reservations_sync._merge_one_date`, Fall 4). Aus demselben Grund übernimmt `_adopt_remote`
+  für einen Termin ohne gültige Property `modified_at` `UNKNOWN_STAMP`.
+  *Urlaub:* eine Periode ohne Objektform oder gültigen Zeitraum (`from` ≤ `to`, lebend auch `days` als
+  Objekt) entfällt — ihr Kalendertermin räumt `plan_vacation_sync` ab, der jeden App-Termin ohne
+  lebende Periode löscht; unbrauchbare Tagesminuten werden 0 (der Hinweis nennt ihre Zahl), damit der
+  Zeitraum lückenlos bleibt; fehlende Pflichtfelder werden gefüllt (`apply_reconciled` verlangt sie),
+  `modified_at` ohne gültigen Stempel wird die Reparaturzeit (der Push ist einseitig).
+  *Beide:* `deleted` wird ein echter Wahrheitswert mit derselben Bedeutung: jeder wahre Wert löschte
+  schon vorher (die Leser fragen `get("deleted")`), ein gelöschter Tag lebt nicht wieder auf.
+  *Krankheit:* `clean_section` verwirft, dazu kommen Sicherung, Zurückschreiben und Hinweis (nur die
+  Anzahl, nie ein Datum); ein Lone Surrogate im Gerät macht den Datensatz unbrauchbar —
+  `clean_record` gilt auch für Drive-Sync und Handy-Abgleich, ein solcher Datensatz käme sonst über
+  den Sync in die Datei.
+  Werte, die falsch, aber für keinen Leser schädlich sind, bleiben unangetastet. Was das für Nutzer
+  heißt (verworfene Urlaubstermine, ungeprüfte Fachregeln, gescheiterte Quarantäne):
+  `docs/known-limitations.md`, „Beschädigte oder fremde Daten (lokale Stores)“.
 - `conflicts_store.py` — lokale Sync-Konfliktliste. `category_defaults.py` — Logik der
   Per-Kategorie-Standardzeiten (`category_times`, `resolve_slot_defaults`); `default_times.py` — die
   Darstellung der globalen Standardzeiten (Allgemein/Tageweise), beide Tk-frei.
