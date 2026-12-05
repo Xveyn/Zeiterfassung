@@ -355,9 +355,9 @@ test('a frozen store writes nothing after the wipe: a late setMeta, saveDay or b
   const store = new Store(vault, () => new Date('2026-10-08T12:00:00Z'));
   await store.load();
   await store.setMeta({ device_id: 'phone-0001', token: 'T0', key: 'a'.repeat(43) });
-  await vault.wipe();
 
-  store.freeze();
+  await store.freeze();
+  await vault.wipe();
   await store.setMeta({ push_signature: 'spät', push_sent_at: 1 });       // z. B. ein Zeitplan-Versand, der erst jetzt fertig wird
   await store.saveDay('2026-10-07', [SLOT]);
 
@@ -365,6 +365,55 @@ test('a frozen store writes nothing after the wipe: a late setMeta, saveDay or b
   assert.deepEqual(await inner.getAll('entries'), []);
   const fresh = new Store(vault, () => new Date('2026-10-08T12:00:00Z'));
   await fresh.load();
+  assert.equal(isPaired(fresh.getMeta()), false);
+});
+
+test('frozen before the wipe: writes on their way leave no record and no key behind (#585)', async () => {
+  const { vault, inner, keys } = make();
+  /** Je Methode höchstens eine Schranke: der Aufruf wartet, bis sie geöffnet wird. */
+  const gates = {};
+  const holdAt = (method) => {
+    const gate = {};
+    gate.reached = new Promise((resolve) => { gate.arrive = resolve; });
+    gate.opened = new Promise((resolve) => { gate.open = resolve; });
+    gates[method] = gate;
+    return gate;
+  };
+  const pass = async (method) => {
+    const gate = gates[method];
+    if (!gate) return;
+    delete gates[method];
+    gate.arrive();
+    await gate.opened;
+  };
+  const adapter = {
+    getAll: (name) => vault.getAll(name),
+    baseline: (name, key) => vault.baseline(name, key),
+    async read(name, key) { await pass('read'); return vault.read(name, key); },
+    async batch(ops, options) { await pass('batch'); return vault.batch(ops, options); },
+  };
+  const store = new Store(adapter, () => new Date('2026-10-08T12:00:00Z'));
+  await store.load();
+  await store.setMeta({ device_id: 'phone-0001', token: 'T0', key: 'a'.repeat(43) });
+
+  const writing = holdAt('batch');
+  const saving = store.saveDay('2026-10-07', [SLOT]);                   // schreibt gerade
+  await writing.reached;
+  const reading = holdAt('read');
+  const late = store.setMeta({ push_signature: 'spät' });               // liest gerade frisch
+  await reading.reached;
+  const freezing = store.freeze();
+  writing.open();
+  reading.open();
+  await freezing;
+  await vault.wipe();
+  await Promise.all([saving, late]);
+
+  assert.deepEqual(await inner.getAll('meta'), []);
+  assert.deepEqual(await inner.getAll('entries'), []);
+  assert.equal(await keys.get(), undefined);
+  const fresh = new Store(vault, () => new Date('2026-10-08T12:00:00Z'));
+  await fresh.load();                                                   // kein `key_unavailable`
   assert.equal(isPaired(fresh.getMeta()), false);
 });
 

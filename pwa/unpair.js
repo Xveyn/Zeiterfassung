@@ -3,12 +3,16 @@
 // die Reihenfolge und die Fehlerregeln stehen hier.
 
 /** `steps`: `notifyDesktop() → 'sent' | 'queued' | 'failed'`, `disablePush()`, `clearSession()`, `clearDebug()`,
- *  `wipe()`, `reload()`, `log(label, error)`. Liefert `run()`: `{ ok, notified }` oder `{ ok: false, error }`.
+ *  `freeze()`, `wipe()`, `thaw()`, `reload()`, `log(label, error)`. Liefert `run()`: `{ ok, notified }` oder
+ *  `{ ok: false, error }`.
  *
  *  Die ersten vier Schritte sind best effort: ein Fehler wird geloggt und hält nichts auf, der Nutzer hat
- *  bestätigt. Scheitert `wipe()`, wird nicht neu geladen und nichts als gelöscht gemeldet. Ein Aufruf während
- *  eines laufenden teilt dessen Ergebnis, die Abmeldung geht nie zweimal hinaus. */
-export function createUnpairRunner({ notifyDesktop, disablePush, clearSession, clearDebug, wipe, reload, log }) {
+ *  bestätigt. Gelöscht wird erst nach dem Einfrieren (#585, Begründung in `pwa/CLAUDE.md`, „Trennen“); scheitert
+ *  eines von beiden, wird aufgetaut, nicht neu geladen und nichts als gelöscht gemeldet. Ein Aufruf während eines
+ *  laufenden teilt dessen Ergebnis, die Abmeldung geht nie zweimal hinaus. */
+export function createUnpairRunner({
+  notifyDesktop, disablePush, clearSession, clearDebug, freeze, wipe, thaw, reload, log,
+}) {
   let running = null;
 
   const attempt = async (label, work) => {
@@ -27,9 +31,11 @@ export function createUnpairRunner({ notifyDesktop, disablePush, clearSession, c
     await attempt('Sitzungsmerker löschen', clearSession);
     await attempt('Protokoll löschen', clearDebug);
     try {
+      await freeze();
       await wipe();
     } catch (error) {
       log('Lokale Daten löschen', error);
+      await attempt('Speicher freigeben', thaw);
       return { ok: false, error };
     }
     await attempt('Neu laden', reload);

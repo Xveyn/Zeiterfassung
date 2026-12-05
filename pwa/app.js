@@ -400,7 +400,7 @@ class App {
 
   /** Die Rückfrage vor „Trennen und lokale Daten löschen“. Beim Öffnen läuft immer ein Abgleich (im WLAN die einzige
    *  Erreichbarkeitsprüfung, außerdem frischt er die Fähigkeit des Desktops auf); ein laufender wird abgewartet. Erst
-   *  „Ja, trennen und löschen“ führt aus: Abmeldung, Push, Sitzungsmerker, Protokoll, `wipe()`, Neuladen. */
+   *  „Ja, trennen und löschen“ führt aus: Abmeldung, Push, Sitzungsmerker, Protokoll, Einfrieren, `wipe()`, Neuladen. */
   openUnpair() {
     let dialog;
     let model = null;
@@ -409,7 +409,9 @@ class App {
       disablePush: () => this.disablePush(),
       clearSession: () => this.lockSlot.write(null),
       clearDebug: async () => { if (!(await this.debugLog.clear())) throw new Error('Protokoll nicht geleert'); },
-      wipe: async () => { await this.wipeLocalData(); this.store.freeze(); },
+      freeze: () => this.store.freeze(),
+      wipe: () => this.wipeLocalData(),
+      thaw: () => this.store.thaw(),
       reload: () => this.reload(),
       // Der Schritt steht im Text: `logFailure` verlangt ein festes Wort als Kontext, die Schrittnamen sind feste Wörter.
       log: (step, error) => logFailure('Trennen und lokale Daten löschen', new Error(`${step}: ${errorDetail(error)}`)),
@@ -1559,8 +1561,11 @@ async function main() {
   let store;
   let vault;
   // Notausgang des Fehlerbildschirms und der Sperre: alles Lokale löschen, dann neu laden (nicht übertragene Tage gehen verloren).
+  // Hinter der Sperre läuft die App weiter: erst einfrieren, sonst schreibt sie nach dem Löschen (#585, s. „Trennen“).
+  // Aufgetaut wird nie, neu geladen wird in jedem Fall.
   const resetLocalData = async () => {
     try {
+      await store?.freeze();
       await vault.wipe();
     } catch (wipeError) {
       logFailure('Lokale Daten löschen', wipeError);

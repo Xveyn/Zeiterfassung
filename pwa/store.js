@@ -332,6 +332,8 @@ export class Store {
     /** @type {string | null} Der Tag, den ein Check-out gerade schreibt (s. `markDayError`). */
     this._checkoutDay = null;
     this._frozen = false;
+    /** @type {any} Der echte Adapter, solange der Store eingefroren ist (`freeze`/`thaw`). */
+    this._liveAdapter = null;
   }
 
   /** Schreibt `ops` über den Adapter, als eine Transaktion, nur wenn jeder Datensatz in `expect` noch seinem
@@ -368,18 +370,37 @@ export class Store {
     while (this._inflight.size > 0) await Promise.all([...this._inflight]);
   }
 
-  /** Ab jetzt schreibt dieser Store nichts mehr (Trennen, #499): ein unbedingter Schreibweg (etwa `saveDay`), der erst
-   *  nach dem `wipe()` fertig wird, legte sonst Daten zurück in die Datenbank. Die Meta-Wege lesen frisch und schrieben
-   *  nach dem `wipe()` nur Standardwerte plus Patch, ohne Schlüssel und Token. `setMeta` und
-   *  `updateMeta` ändern dann auch den Speicher nicht mehr. Gelesen wird nichts: der Store gilt als verworfen. */
-  freeze() {
-    this._frozen = true;
-    this._adapter = {
-      getAll: async () => [],
-      read: async () => ({ value: undefined, baseline: undefined }),
-      baseline: () => undefined,
-      batch: async () => {},
-    };
+  /** Ab jetzt schreibt und liest dieser Store nichts mehr, bis `thaw()` ihn freigibt; `setMeta` und `updateMeta` ändern
+   *  auch den Speicher nicht mehr (Trennen, #499, #585; Begründung in `pwa/CLAUDE.md`, „Trennen“). Gesperrt wird sofort,
+   *  erfüllt wird erst, wenn die Schreibvorgänge angekommen sind, die schon unterwegs waren: sie schreiben noch in die
+   *  echte Datenbank, das Löschen muss nach ihnen kommen. */
+  async freeze() {
+    if (!this._frozen) {
+      this._frozen = true;
+      this._liveAdapter = this._adapter;
+      this._adapter = {
+        getAll: async () => [],
+        read: async () => ({ value: undefined, baseline: undefined }),
+        baseline: () => undefined,
+        batch: async () => {},
+      };
+    }
+    await this._settle();
+  }
+
+  /** Hebt `freeze()` auf, wenn das Löschen gescheitert ist (#585), und lädt den Speicher neu: die Datenbank ist dann
+   *  der Stand, und ein `load()` im eingefrorenen Zustand kann den Speicher geleert haben. Was eingefroren geschrieben
+   *  werden sollte, bleibt verworfen, auch wenn es noch unterwegs ist. Wirft `load()`, schreibt der Store trotzdem
+   *  wieder in die Datenbank und der Speicher bleibt bis zum nächsten Laden alt. Ohne `freeze()` tut es nichts. */
+  async thaw() {
+    if (!this._frozen) return;
+    // Erst die eingefroren begonnenen Schreibvorgänge ausklingen lassen: als offen behielte `load()` sie im Speicher.
+    await this._settle();
+    if (!this._frozen) return;                                       // ein zweites `thaw()` war schneller
+    this._adapter = this._liveAdapter;
+    this._liveAdapter = null;
+    this._frozen = false;
+    await this.load();
   }
 
   /** Liest alles aus dem Adapter. Unbrauchbare Datensätze werden übersprungen, nie geworfen:
