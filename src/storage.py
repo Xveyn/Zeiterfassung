@@ -7,9 +7,7 @@ import os
 import threading
 from typing import Any
 
-from src.json_store import (
-    atomic_write_json, backup_corrupt, load_json_or_quarantine, quarantine_corrupt,
-)
+from src.json_store import LoadRepair, RepairNotice, atomic_write_json, has_surrogate, scrub_surrogates
 from src.slot_notes import effective_slots, has_key, notes_from_slots, notes_of, with_notes
 from src.time_utils import utc_now_iso
 
@@ -73,43 +71,6 @@ def sanitize_slot(slot: Any) -> Slot | None:
     return clean
 
 
-def _has_surrogate(text: str) -> bool:
-    return any("\ud800" <= ch <= "\udfff" for ch in text)
-
-
-def _scrub_surrogates(value: Any) -> Any:
-    """Kopie von `value` ohne Lone Surrogate in Texten (auch in Schlüsseln)."""
-    if isinstance(value, str):
-        return "".join(ch for ch in value if not "\ud800" <= ch <= "\udfff") if _has_surrogate(value) else value
-    if isinstance(value, list):
-        return [_scrub_surrogates(item) for item in value]
-    if isinstance(value, dict):
-        return {_scrub_surrogates(k): _scrub_surrogates(v) for k, v in value.items()}
-    return value
-
-
-def repair_notice_text(problems: str, backup_path: str | None) -> tuple[str, str]:
-    """Titel und Text des einmaligen Hinweises nach einer Lade-Reparatur (#242):
-    sagt, was verworfen wurde und wo die unveränderte Kopie liegt."""
-    if backup_path:
-        where = ("Die ursprüngliche Datei wurde gesichert:\n"
-                 f"{backup_path}\n\nFehlen Stunden, stehen sie dort noch drin.")
-    else:
-        where = ("Eine Sicherung war nicht möglich. Die Datei auf der Platte bleibt "
-                 "unverändert, bis die nächste Speicherung sie überschreibt.")
-    return ("Zeiterfassungsdaten repariert",
-            "Beim Start waren Teile der Zeiterfassungsdaten unbrauchbar und wurden "
-            f"verworfen bzw. repariert:\n{problems}\n\n{where}")
-
-
-def repair_toast_text(backup_path: str | None) -> str:
-    """Kurzform für den Tray-Toast (Start mit --minimized)."""
-    if backup_path:
-        return ("Zeiterfassungsdaten repariert, Sicherung: "
-                f"{os.path.basename(backup_path)}")
-    return "Zeiterfassungsdaten repariert, aber ohne Sicherung (siehe Log)."
-
-
 class Storage:
     def __init__(self, filepath: str = "zeiterfassung.json", device_id: str = "",
                  lock: threading.RLock | None = None) -> None:
@@ -121,22 +82,19 @@ class Storage:
         # bewusst ungelockt.
         self._lock = lock if lock is not None else threading.RLock()
         self._data: dict[str, Entry] = {}
-        self._backup_pending: str | None = None     # Grund der noch fehlenden Sicherung
-        # Gesetzt, wenn _load() etwas repariert hat: (Problembeschreibung, Pfad der
-        # Sicherung oder None, falls keine möglich war). Die App zeigt das einmal an (#242).
-        self.repair_notice: tuple[str, str | None] | None = None
+        self._repair = LoadRepair(filepath)
         self._load()
 
+    @property
+    def repair_notice(self) -> RepairNotice | None:
+        """Gesetzt, wenn `_load` etwas repariert hat; die App zeigt das einmal an (#242)."""
+        return self._repair.notice
+
     def _load(self) -> None:
-        data = load_json_or_quarantine(self.filepath)
-        if data is None:  # nicht vorhanden oder korrupt (dann quarantäniert)
-            self._data = {}
-            return
-        if not isinstance(data, dict):
-            # Gültiges JSON, aber kein Store (Liste, Text, Zahl): sonst stürbe schon
-            # der Start in der Migration. Wie unparsebar behandeln.
-            quarantine_corrupt(
-                self.filepath, f"Top-Level ist {type(data).__name__}, erwartet ein Objekt")
+        # Unparsebar oder kein Objekt (Liste, Text, Zahl): Quarantäne mit Hinweis, sonst
+        # stürbe schon der Start in der Migration (`LoadRepair.load_object`).
+        data = self._repair.load_object()
+        if data is None:
             self._data = {}
             return
         self._data = data
@@ -145,9 +103,10 @@ class Storage:
         repaired = self._repair_slot_structure()
         repaired_values = self._repair_entry_values()
         if dropped or repaired or repaired_values:
-            self._heal(f"{dropped} Eintrag/Einträge ohne Objektform, "
-                       f"{repaired} Eintrag/Einträge mit kaputter Slot-Liste, "
-                       f"{repaired_values} Eintrag/Einträge mit unbrauchbaren Metadaten/Zeichen")
+            self._repair.heal(f"{dropped} Eintrag/Einträge ohne Objektform, "
+                              f"{repaired} Eintrag/Einträge mit kaputter Slot-Liste, "
+                              f"{repaired_values} Eintrag/Einträge mit unbrauchbaren Metadaten/Zeichen",
+                              self._save_to_disk)
 
     def _drop_non_object_entries(self) -> int:
         """Entfernt Tage, deren Wert kein Objekt ist (`null`, Text, Liste)."""
@@ -185,7 +144,7 @@ class Storage:
           UTF-8 schreiben: jeder spätere Schreibvorgang scheiterte. In Texten werden sie
           entfernt; ein Tag, dessen Schlüssel eines trägt, entfällt."""
         fixed = 0
-        for day in [d for d in self._data if _has_surrogate(d)]:
+        for day in [d for d in self._data if has_surrogate(d)]:
             del self._data[day]
             fixed += 1
         for entry in self._data.values():
@@ -197,39 +156,13 @@ class Storage:
             if "deleted" in entry and not isinstance(entry["deleted"], bool):
                 entry["deleted"] = entry["deleted"] is True
                 changed = True
-            scrubbed = _scrub_surrogates(entry)
+            scrubbed = scrub_surrogates(entry)
             if scrubbed != entry:
                 entry.clear()
                 entry.update(scrubbed)
                 changed = True
             fixed += changed
         return fixed
-
-    def _heal(self, problems: str) -> None:
-        """Sichert die Datei, dann schreibt sie den reparierten Stand zurück —
-        sonst fände jeder Start dasselbe vor und legte jedes Mal eine Sicherung an.
-        Ohne Sicherung wird nicht geschrieben (nichts geht still verloren); der
-        reparierte Stand gilt dann nur im Speicher."""
-        try:
-            backup_path = backup_corrupt(self.filepath, problems)
-        except OSError:
-            self.repair_notice = (problems, None)
-            # Ohne Sicherung nicht schreiben. Der nächste normale Schreibvorgang
-            # holt sie nach, bevor er die Datei überschreibt (`_save_to_disk`).
-            self._backup_pending = problems
-            log.warning("%s: Reparatur nicht auf die Platte geschrieben (keine Sicherung "
-                        "möglich), der Stand gilt nur im Speicher",
-                        os.path.basename(self.filepath), exc_info=True)
-            return
-        self.repair_notice = (problems, backup_path)
-        try:
-            self._save_to_disk()
-        except (OSError, ValueError):
-            # ValueError: ein einzelnes Surrogat in einer Kategorie lässt sich nicht
-            # als UTF-8 schreiben (UnicodeEncodeError) — das darf den Start nicht kosten.
-            log.warning("%s: Reparatur nicht auf die Platte geschrieben, der Stand "
-                        "gilt nur im Speicher", os.path.basename(self.filepath),
-                        exc_info=True)
 
     def _migrate_legacy_entries(self) -> None:
         """Rüstet Sync-Metadaten nach UND wrappt alte Ein-Eintrag-Tage in eine
@@ -273,21 +206,7 @@ class Storage:
                 entry.setdefault("deleted", False)
 
     def _save_to_disk(self) -> None:
-        self._retry_pending_backup()
-        atomic_write_json(self.filepath, self._data)
-
-    def _retry_pending_backup(self) -> None:
-        """Hat beim Laden die Sicherung gefehlt, steht der Müll noch in der Datei und
-        dieser Schreibvorgang würde ihn ohne Spur überschreiben: Sicherung jetzt noch
-        einmal versuchen, sonst im Log sagen, dass es ohne geschieht. Einmalig."""
-        problems, self._backup_pending = self._backup_pending, None
-        if problems is None:
-            return
-        try:
-            backup_corrupt(self.filepath, problems)
-        except OSError:
-            log.warning("%s: Schreiben ohne Sicherung — verworfen wird: %s",
-                        os.path.basename(self.filepath), problems, exc_info=True)
+        self._repair.write(lambda: atomic_write_json(self.filepath, self._data))
 
     @staticmethod
     def _user_shape(entry: Any) -> dict[str, Any]:

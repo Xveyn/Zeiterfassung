@@ -17,6 +17,8 @@ Stunden.
 Werte sind **Minuten** (CLAUDE.md: Summen nie über Dezimalstunden). Der Store
 reist NICHT per Drive-Sync und trägt daher — wie `reservations.py` — kein
 `device_id`-Feld.
+
+Eine beschädigte Datei wird beim Laden gesichert und repariert (#486, `_load`).
 """
 
 from __future__ import annotations
@@ -32,8 +34,10 @@ from src.absence import apportion_minutes as apportion_minutes
 from src.absence import cap_by_worktime as cap_by_worktime
 from src.absence import cap_notice as cap_notice
 from src.absence import date_range, holiday_dates
-from src.json_store import atomic_write_json, load_json_or_quarantine
-from src.time_utils import utc_now_iso
+from src.json_store import (
+    LoadRepair, RepairNotice, atomic_write_json, has_surrogate, same_json, scrub_surrogates,
+)
+from src.time_utils import is_app_day, is_utc_stamp, utc_now_iso
 
 _log = logging.getLogger(__name__)
 
@@ -120,6 +124,46 @@ def period_for_day(periods: dict[str, Vacation], date_str: str) -> Vacation | No
 _REQUIRED_VACATION_KEYS = frozenset(
     {"name", "from", "to", "days", "gcal_event_id", "modified_at", "deleted"})
 
+_MAX_DAY_MINUTES = 24 * 60
+
+
+def _day_value(value: Any) -> int:
+    """Tagesminuten 0–1440 (`480.0` zählt als 480), sonst 0: der Tag bleibt im
+    Zeitraum, trägt aber keine Stunden."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return value if 0 <= value <= _MAX_DAY_MINUTES else 0
+
+
+def _repaired_period(period: Vacation, now: str) -> tuple[Vacation | None, int]:
+    """(Periode, an der kein Leser mehr scheitert, oder `None`; Zahl der auf 0 gesetzten
+    Tageswerte). Sie entfällt ohne gültigen Zeitraum (`from` ≤ `to`, Jahre 2000–2100),
+    lebend auch ohne `days` als Objekt; ihren Termin räumt `plan_vacation_sync` ab, das
+    jedes App-Event ohne lebende Periode löscht. Tage ohne Datum entfallen, unbrauchbare
+    Minuten werden 0. `deleted` behält seine Bedeutung (ein wahrer Wert löschte schon
+    vorher); `modified_at` ohne gültigen Stempel wird `now`, fehlende Pflichtfelder
+    werden gefüllt."""
+    out = scrub_surrogates(period)
+    out["deleted"] = bool(out.get("deleted"))
+    date_from, date_to, days = out.get("from"), out.get("to"), out.get("days")
+    if not (is_app_day(date_from) and is_app_day(date_to) and date_from <= date_to):
+        return None, 0
+    if not isinstance(days, dict):
+        if not out["deleted"]:
+            return None, 0
+        days = {}
+    out["days"] = {d: _day_value(m) for d, m in days.items() if is_app_day(d)}
+    zeroed = sum(1 for d, m in days.items() if is_app_day(d) and _day_value(m) == 0 and m != 0)
+    if not isinstance(out.get("name"), str):
+        out["name"] = ""
+    if not isinstance(out.get("gcal_event_id"), str):
+        out["gcal_event_id"] = None
+    if not is_utc_stamp(out.get("modified_at")):
+        out["modified_at"] = now
+    return out, zeroed
+
 
 class VacationStore:
     def __init__(self, filepath: str = "vacations.json",
@@ -128,15 +172,43 @@ class VacationStore:
         # Geteilter Daten-Lock (Audit H1/H2) — siehe storage.py.
         self._lock = lock if lock is not None else threading.RLock()
         self._data: dict[str, Vacation] = {}
+        self._repair = LoadRepair(filepath)
         self._load()
 
+    @property
+    def repair_notice(self) -> RepairNotice | None:
+        """Gesetzt, wenn `_load` etwas repariert hat; die App zeigt das einmal an."""
+        return self._repair.notice
+
     def _load(self) -> None:
-        data = load_json_or_quarantine(self.filepath)
-        # None = nicht vorhanden oder korrupt (dann quarantäniert).
-        self._data = data if isinstance(data, dict) else {}
+        """Lädt und repariert (#486): eine unbrauchbare Datei kommt in Quarantäne
+        (`LoadRepair.load_object`; sonst überschriebe das nächste Speichern sie ohne
+        Sicherung); unbrauchbare Perioden entfallen, die übrigen werden repariert
+        (`_repaired_period`). Danach sichern und zurückschreiben (`LoadRepair.heal`)."""
+        data = self._repair.load_object()
+        if data is None:
+            self._data = {}
+            return
+        now = utc_now_iso()
+        self._data = {}
+        dropped = repaired = zeroed = 0
+        for pid, period in data.items():
+            clean, lost = (_repaired_period(period, now)
+                           if isinstance(period, dict) and not has_surrogate(pid) else (None, 0))
+            if clean is None:
+                dropped += 1
+                continue
+            self._data[pid] = clean
+            zeroed += lost
+            repaired += not same_json(clean, period)
+        if dropped or repaired:
+            self._repair.heal(f"{dropped} Urlaub(e) ohne Objektform oder gültigen Zeitraum verworfen, "
+                              f"{zeroed} Tageswert(e) auf 0 gesetzt, "
+                              f"{repaired} Urlaub(e) mit unbrauchbaren Werten repariert",
+                              self._save_to_disk)
 
     def _save_to_disk(self) -> None:
-        atomic_write_json(self.filepath, self._data)
+        self._repair.write(lambda: atomic_write_json(self.filepath, self._data))
 
     @staticmethod
     def _copy(period: Vacation) -> Vacation:

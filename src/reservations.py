@@ -17,6 +17,8 @@ trägt einen Wert.
 Schlüssel an einem eingehenden Slot heißt „nicht angegeben“, nicht 0 (s. `inherit_pause`).
 Eine gelöschte Reservierung bleibt als Tombstone (deleted=True, slots=[])
 erhalten, bis der Reconcile die zugehörigen Events entfernt hat.
+
+Eine beschädigte Datei wird beim Laden gesichert und repariert (#486, `_load`).
 """
 
 from __future__ import annotations
@@ -27,8 +29,8 @@ import os
 import threading
 from typing import Any
 
-from src.json_store import atomic_write_json, load_json_or_quarantine
-from src.time_utils import utc_now_iso
+from src.json_store import LoadRepair, RepairNotice, atomic_write_json, same_json, scrub_surrogates
+from src.time_utils import is_app_day, is_utc_stamp, parse_time, utc_now_iso
 
 # JSON-getragene Records (Audit N8): ein Slot {start, end, kategorie,
 # gcal_event_id, send_reminder_minutes, pause}; ein Reservierungs-Record {slots, modified_at, deleted};
@@ -37,6 +39,9 @@ Slot = dict[str, Any]
 Reservation = dict[str, Any]
 
 _REQUIRED_RESERVATION_KEYS = frozenset({"slots", "modified_at", "deleted"})
+
+# Stempel eines Tages unbekannten Alters: verliert gegen jeden echten (Kalender, Handy).
+UNKNOWN_STAMP = "1970-01-01T00:00:00Z"
 
 
 def _normalize_reminder_minutes(value: Any) -> int | None:
@@ -94,6 +99,59 @@ def inherit_pause(old_slots: list[Slot], new_slots: list[dict[str, Any]]) -> lis
     return result
 
 
+def _integral(value: Any) -> Any:
+    """`30.0` → `30`; alles andere unverändert (eine von Hand bearbeitete Datei)."""
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+def _repaired_slot(slot: Slot) -> Slot | None:
+    """Ein gespeicherter Slot mit brauchbaren Werten, oder `None`, wenn er entfällt.
+
+    Ohne lesbare Zeiten entfällt er: der Kalender-Abgleich rechnet über `start`/`end`
+    (`gcal._event_body`), und der Tages-Dialog speicherte den Tag nicht mehr. Ein Wert
+    falschen Typs wird zu seinem Leerwert; ein fehlender Schlüssel bleibt fehlend
+    (ältere Dateien kennen `pause` und `send_reminder_minutes` nicht)."""
+    if parse_time(slot.get("start")) is None or parse_time(slot.get("end")) is None:
+        return None
+    out = dict(slot)
+    if "kategorie" in out and not isinstance(out["kategorie"], str):
+        out["kategorie"] = ""
+    if out.get("gcal_event_id") is not None and not isinstance(out["gcal_event_id"], str):
+        out["gcal_event_id"] = None
+    if "send_reminder_minutes" in out:
+        out["send_reminder_minutes"] = _normalize_reminder_minutes(
+            _integral(out["send_reminder_minutes"]))
+    if "pause" in out:
+        out["pause"] = normalize_pause(_integral(out["pause"]))
+    return out
+
+
+def _repaired_day(entry: Reservation, now: str) -> tuple[Reservation | None, int]:
+    """(Tag, an dem kein Leser mehr scheitert, oder `None`; Zahl der verworfenen Slots).
+
+    Ein lebender Tag, dem die Reparatur alle Slots nimmt, entfällt: markiert, aber nicht
+    löschbar, und der Kalender-Abgleich löschte seine Termine (ohne ihn übernimmt er sie).
+    `deleted` behält seine Bedeutung (ein wahrer Wert löschte schon vorher). `modified_at`
+    ohne gültigen Stempel: mit Kalendertermin `UNKNOWN_STAMP` (der Termin trägt den Stand),
+    sonst `now` — nicht `""`, der Abgleich verwürfe einen Tag ohne Event, dessen Stempel
+    nicht über seinem Watermark liegt (`_merge_one_date`, Fall 4)."""
+    out = scrub_surrogates(entry)
+    slots = out.get("slots")
+    if isinstance(slots, list):
+        kept = [r for r in (_repaired_slot(s) for s in slots if isinstance(s, dict)) if r is not None]
+        lost = len(slots) - len(kept)
+    else:
+        kept, lost = [], 0
+    out["slots"] = kept
+    out["deleted"] = bool(out.get("deleted"))
+    if not out["deleted"] and not kept and (lost or not isinstance(slots, list)):
+        return None, lost
+    if not is_utc_stamp(out.get("modified_at")):
+        has_event = any(isinstance(s.get("gcal_event_id"), str) and s["gcal_event_id"] for s in kept)
+        out["modified_at"] = UNKNOWN_STAMP if has_event else now
+    return out, lost
+
+
 def _normalize_slot(slot: Slot) -> Slot:
     """Vervollständigt einen Reservierungs-Slot auf
     {start, end, kategorie, gcal_event_id, send_reminder_minutes, pause}.
@@ -117,15 +175,42 @@ class ReservationStore:
         # Geteilter Daten-Lock (Audit H1/H2) — siehe storage.py.
         self._lock = lock if lock is not None else threading.RLock()
         self._data: dict[str, Reservation] = {}
+        self._repair = LoadRepair(filepath)
         self._load()
 
+    @property
+    def repair_notice(self) -> RepairNotice | None:
+        """Gesetzt, wenn `_load` etwas repariert hat; die App zeigt das einmal an."""
+        return self._repair.notice
+
     def _load(self) -> None:
-        data = load_json_or_quarantine(self.filepath)
-        if data is None:  # nicht vorhanden oder korrupt (dann quarantäniert)
+        """Lädt und repariert (#486): eine unbrauchbare Datei kommt in Quarantäne
+        (`LoadRepair.load_object`); Tage ohne Objektform oder Datum der Jahre 2000–2100
+        entfallen, die übrigen werden repariert (`_repaired_day`). Danach sichern und
+        zurückschreiben (`LoadRepair.heal`)."""
+        data = self._repair.load_object()
+        if data is None:
             self._data = {}
             return
-        self._data = data
+        self._data = {d: e for d, e in data.items() if is_app_day(d) and isinstance(e, dict)}
+        dropped_days = len(data) - len(self._data)
         self._migrate_legacy_reservations()
+        now = utc_now_iso()
+        repaired = dropped_slots = 0
+        for date, entry in list(self._data.items()):
+            clean, lost = _repaired_day(entry, now)
+            dropped_slots += lost
+            if clean is None:
+                del self._data[date]
+                dropped_days += 1
+            elif not same_json(clean, entry):
+                self._data[date] = clean
+                repaired += 1
+        if dropped_days or dropped_slots or repaired:
+            self._repair.heal(
+                f"{dropped_days} Tag(e) ohne Objektform, gültiges Datum oder lesbaren Slot verworfen, "
+                f"{dropped_slots} Slot(s) ohne lesbare Zeiten verworfen, "
+                f"{repaired} Tag(e) mit unbrauchbaren Werten repariert", self._save_to_disk)
 
     def _migrate_legacy_reservations(self) -> None:
         """Wrappt alte Ein-Reservierung-Tage in eine Slot-Liste. Idempotent:
@@ -165,7 +250,7 @@ class ReservationStore:
             entry.setdefault("deleted", False)
 
     def _save_to_disk(self) -> None:
-        atomic_write_json(self.filepath, self._data)
+        self._repair.write(lambda: atomic_write_json(self.filepath, self._data))
 
     @staticmethod
     def _user_shape(entry: Reservation) -> dict[str, Any]:
@@ -312,7 +397,7 @@ class ReservationStore:
                                     "deleted": False}
                 changed = True
             if changed:
-                atomic_write_json(self.filepath, merged)
+                self._repair.write(lambda: atomic_write_json(self.filepath, merged))
                 self._data = merged
             return changed
 

@@ -1,6 +1,7 @@
 import glob
 import json
 import logging
+import os
 
 import pytest
 
@@ -241,3 +242,107 @@ def test_replace_block_without_a_change_does_not_write(store, monkeypatch):
     store.replace_block(["2026-03-02", "2026-03-03"],
                         {"2026-03-02": 480, "2026-03-03": 480})
     assert calls == []
+
+
+# --- Beschädigte Datei (#486) --------------------------------------------------------------------
+
+def _sick_backups(tmp_path):
+    return sorted(p.name for p in tmp_path.iterdir() if ".corrupt-" in p.name)
+
+
+def test_dropped_days_are_backed_up_before_the_file_is_healed(tmp_path):
+    original = {"2026-03-02": {"minutes": "8h", "modified_at": "x", "device_id": "d", "deleted": False},
+                "kaputt": _rec(), "2026-03-03": _rec()}
+    path = tmp_path / "sick.json"
+    path.write_text(json.dumps(original), encoding="utf-8")
+
+    store = SickStore(str(path))
+
+    (name,) = _sick_backups(tmp_path)
+    assert json.loads((tmp_path / name).read_text(encoding="utf-8")) == original
+    assert list(json.loads(path.read_text(encoding="utf-8"))) == ["2026-03-03"]
+    assert store.repair_notice is not None
+    assert store.repair_notice.backup_path == str(tmp_path / name)
+    assert "2" in store.repair_notice.problems and "2026-" not in store.repair_notice.problems
+    assert SickStore(str(path)).repair_notice is None                    # geheilt
+
+
+@pytest.mark.parametrize("content", ["[]", "[1, 2]", '"text"', "42", "{kaputt"])
+def test_a_non_object_top_level_is_quarantined_instead_of_overwritten(tmp_path, content):
+    path = tmp_path / "sick.json"
+    path.write_text(content, encoding="utf-8")
+
+    store = SickStore(str(path))
+    notice = store.repair_notice
+    store.save_range({"2026-03-02": 480})
+
+    (name,) = _sick_backups(tmp_path)
+    assert (tmp_path / name).read_text(encoding="utf-8") == content
+    assert notice.backup_path == str(tmp_path / name)                     # nicht still
+
+
+@pytest.mark.parametrize("write_way", ["save_range", "replace_block", "delete_days", "apply_merge"])
+def test_every_way_of_writing_backs_up_first_after_a_failed_backup(tmp_path, monkeypatch, write_way):
+    original = {"kaputt": _rec(), "2026-03-03": _rec()}
+    path = tmp_path / "sick.json"
+    path.write_text(json.dumps(original), encoding="utf-8")
+    monkeypatch.setattr("src.json_store.backup_corrupt", lambda *_a: (_ for _ in ()).throw(OSError()))
+    store = SickStore(str(path), device_id="dev-a")
+    monkeypatch.undo()
+
+    {"save_range": lambda: store.save_range({"2026-03-04": 480}),
+     "replace_block": lambda: store.replace_block(["2026-03-03"], {"2026-03-03": 300}),
+     "delete_days": lambda: store.delete_days(["2026-03-03"]),
+     "apply_merge": lambda: store.apply_merge({"2026-03-05": _rec()}),
+     }[write_way]()
+
+    (name,) = _sick_backups(tmp_path)
+    assert json.loads((tmp_path / name).read_text(encoding="utf-8")) == original
+
+
+def test_without_a_backup_nothing_is_written_until_the_next_save_backs_up(tmp_path, monkeypatch):
+    original = {"kaputt": _rec(), "2026-03-03": _rec()}
+    path = tmp_path / "sick.json"
+    path.write_text(json.dumps(original), encoding="utf-8")
+
+    def refuse(*_args):
+        raise OSError("Platte voll")
+    monkeypatch.setattr("src.json_store.backup_corrupt", refuse)
+    store = SickStore(str(path))
+
+    assert json.loads(path.read_text(encoding="utf-8")) == original
+    assert store.repair_notice.backup_path is None
+
+    monkeypatch.undo()
+    store.save_range({"2026-03-04": 480})
+
+    (name,) = _sick_backups(tmp_path)
+    assert json.loads((tmp_path / name).read_text(encoding="utf-8")) == original
+
+
+def test_a_clean_file_has_no_notice_and_stays_untouched(tmp_path):
+    content = json.dumps({"2026-03-02": _rec(), "2026-03-03": _rec(minutes=0, deleted=True)})
+    path = tmp_path / "sick.json"
+    path.write_text(content, encoding="utf-8")
+    mtime = os.path.getmtime(path)
+
+    store = SickStore(str(path))
+
+    assert store.repair_notice is None
+    assert _sick_backups(tmp_path) == []
+    assert path.read_text(encoding="utf-8") == content and os.path.getmtime(path) == mtime
+
+
+def test_a_lone_surrogate_in_the_device_drops_the_day_so_saving_works_again(tmp_path):
+    path = tmp_path / "sick.json"
+    path.write_text('{"2026-03-02": {"minutes": 480, "modified_at": "2026-03-01T10:00:00Z", '
+                    '"device_id": "dev\\ud800", "deleted": false}}', encoding="utf-8")
+
+    store = SickStore(str(path), device_id="dev-a")
+    store.save_range({"2026-03-04": 480})                                 # warf UnicodeEncodeError
+
+    assert store.day_minutes() == {"2026-03-04": 480}
+
+
+def test_clean_record_rejects_a_lone_surrogate_in_the_device():
+    assert sick_days.clean_record({**_rec(), "device_id": "dev\ud800"}) is None

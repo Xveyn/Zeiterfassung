@@ -13,6 +13,9 @@ vergäße die nächste irgendwann das `fsync`:
   Der Nutzer verliert seine Daten damit nicht unwiederbringlich. Von den
   `.corrupt-*`-Dateien einer Datei bleiben die neuesten `KEEP_BACKUPS`.
 
+Dazu die Reparatur beim Laden (`LoadRepair`, #486): erst sichern, dann den
+reparierten Stand zurückschreiben, ohne Sicherung nie schreiben.
+
 **Bewusst NICHT hier:**
 
 - `settings.py::_quarantine_corrupt` bleibt eigen: es quarantäniert auch bei
@@ -34,7 +37,7 @@ import logging
 import os
 import shutil
 import tempfile
-from typing import Any
+from typing import Any, Callable, NamedTuple
 
 KEEP_BACKUPS = 5     # so viele `<datei>.corrupt-*` bleiben liegen, ältere räumt `backup_corrupt` weg
 
@@ -170,6 +173,117 @@ def _rotate_backups(path: str, keep: str) -> None:
                 os.path.basename(old), KEEP_BACKUPS)
 
 
+def has_surrogate(text: str) -> bool:
+    """Ein Lone Surrogate (JSON-Escape `\\ud800`) lädt als `str`, lässt sich aber nicht als
+    UTF-8 schreiben: jeder spätere Schreibvorgang des Stores scheiterte daran."""
+    return any("\ud800" <= ch <= "\udfff" for ch in text)
+
+
+def scrub_surrogates(value: Any) -> Any:
+    """Kopie von `value` ohne Lone Surrogate in Texten (auch in Schlüsseln)."""
+    if isinstance(value, str):
+        return "".join(ch for ch in value if not "\ud800" <= ch <= "\udfff") if has_surrogate(value) else value
+    if isinstance(value, list):
+        return [scrub_surrogates(item) for item in value]
+    if isinstance(value, dict):
+        return {scrub_surrogates(k): scrub_surrogates(v) for k, v in value.items()}
+    return value
+
+
+def same_json(a: Any, b: Any) -> bool:
+    """Gleich, wie sie in der Datei stünden: anders als `==` unterscheidet das `30.0` von `30`
+    und `true` von `1`. Für die Frage, ob eine Reparatur etwas geändert hat."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
+class RepairNotice(NamedTuple):
+    """Was eine Lade-Reparatur verworfen hat und wo die unveränderte Kopie liegt
+    (`None`: keine Sicherung möglich). Die App zeigt das einmal an."""
+    problems: str
+    backup_path: str | None
+
+
+class LoadRepair:
+    """Laden, Sichern und Zurückschreiben einer Store-Datei, je Store ein Exemplar.
+
+    `load_object` lädt und legt eine unbrauchbare Datei (unparsebar, Top-Level kein
+    Objekt) mit Hinweis in Quarantäne. `heal` sichert eine beim Laden reparierte Datei
+    und schreibt dann über `write` zurück — sonst fände jeder Start dasselbe vor. Ohne
+    Sicherung schreibt es nicht (nichts geht still verloren); der reparierte Stand gilt
+    dann nur im Speicher, und jeder Schreibvorgang des Stores läuft über `write`, das
+    die Sicherung zuerst nachholt. Läuft im single-threaded Boot (`load_object`,
+    `heal`) bzw. unter dem Lock des Stores (`write`)."""
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+        self._pending: str | None = None      # Grund der noch fehlenden Sicherung
+        self._warned = False
+        self.notice: RepairNotice | None = None
+
+    def load_object(self) -> dict[str, Any] | None:
+        """Das Objekt der Datei, oder `None` (fehlt, `null`, oder unbrauchbar und dann
+        nach `<name>.corrupt-<stamp>` verschoben, mit Hinweis). Ein gescheitertes
+        Verschieben läuft als `OSError` hoch (`quarantine_corrupt`)."""
+        data, target = _read_or_quarantine(self._path)
+        if data is not None and not isinstance(data, dict):
+            target = quarantine_corrupt(
+                self._path, f"Top-Level ist {type(data).__name__}, erwartet ein Objekt")
+            data = None
+        if target is not None:
+            self.notice = RepairNotice(
+                "Datei nicht lesbar, vollständig zur Seite gelegt; gestartet ohne diese Daten",
+                target)
+        return data
+
+    def heal(self, problems: str, write: Callable[[], None]) -> None:
+        name = os.path.basename(self._path)
+        try:
+            backup_path = backup_corrupt(self._path, problems)
+        except OSError:
+            self.notice = RepairNotice(problems, None)
+            self._pending = problems
+            log.warning("%s: Reparatur nicht auf die Platte geschrieben (keine Sicherung "
+                        "möglich), der Stand gilt nur im Speicher", name, exc_info=True)
+            return
+        self.notice = RepairNotice(problems, backup_path)
+        try:
+            write()
+        except (OSError, ValueError):
+            # ValueError: ein Wert, der sich nicht als UTF-8 schreiben lässt
+            # (UnicodeEncodeError) — das darf den Start nicht kosten.
+            log.warning("%s: Reparatur nicht auf die Platte geschrieben, der Stand "
+                        "gilt nur im Speicher", name, exc_info=True)
+
+    def write(self, do_write: Callable[[], None]) -> None:
+        """Schreibt über `do_write`. Hat beim Laden die Sicherung gefehlt, steht der Müll
+        noch in der Datei und würde ohne Spur überschrieben: Sicherung vorher erneut
+        versuchen, sonst einmal im Log sagen, dass ohne geschrieben wird. Offen bleibt
+        sie, bis gesichert oder die Datei tatsächlich überschrieben ist."""
+        if self._pending is not None:
+            try:
+                backup_corrupt(self._path, self._pending)
+                self._pending = None
+            except OSError:
+                if not self._warned:
+                    self._warned = True
+                    log.warning("%s: Schreiben ohne Sicherung — verworfen wird: %s",
+                                os.path.basename(self._path), self._pending, exc_info=True)
+        do_write()
+        self._pending = None
+
+
+def _read_or_quarantine(path: str) -> tuple[Any, str | None]:
+    """(Inhalt, Quarantäne-Pfad): `(None, None)` ohne Datei, `(None, Pfad)` bei
+    unparsebarer Datei, die dorthin verschoben wurde."""
+    if not os.path.exists(path):
+        return None, None
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:    # BOM: Windows-Editor
+            return json.load(f), None
+    except (json.JSONDecodeError, ValueError):
+        return None, quarantine_corrupt(path)
+
+
 def load_json_or_quarantine(path: str) -> Any:
     """Lädt `path` als JSON.
 
@@ -180,11 +294,4 @@ def load_json_or_quarantine(path: str) -> Any:
     `None` deckt auch den Fall ab, dass die Datei gültiges JSON, aber `null`
     enthält — sonst landete es ungeprüft im Store.
     """
-    if not os.path.exists(path):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8-sig") as f:    # BOM: Windows-Editor
-            return json.load(f)
-    except (json.JSONDecodeError, ValueError):
-        quarantine_corrupt(path)
-        return None
+    return _read_or_quarantine(path)[0]
