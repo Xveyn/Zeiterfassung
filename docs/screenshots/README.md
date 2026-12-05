@@ -11,18 +11,18 @@ aktuelle Oberfläche zeigt oder eine drei Releases alte.
 |-------|-------|
 | `kalender-v1.30.1.png` | Monatsansicht (Hero-Bild) mit Krankheitstagen (Mi–Fr), Urlaub, violettem Punkt (Reservierung) und bernsteinfarbenem Punkt (Sende-Erinnerung) |
 | `tagesdialog-v1.30.1.png` | Tages-Dialog: Ist-Zeit mit Notiz unter dem Slot, Reservierung, Erinnerung |
-| `senden-v1.30.0.png` | Sende-Dialog mit Zeitraum- und Kategoriewahl, „Nach Kategorie“ und „Nach Notiz aufschlüsseln“ angehakt |
+| `senden-v1.31.0.png` | Sende-Dialog mit Zeitraum- und Kategoriewahl, „Nach Kategorie“ und „Nach Notiz aufschlüsseln“ angehakt, darunter „Urlaub ausweisen“ und „Krankheit ausweisen“ |
 | `bericht-v1.30.0.png` | Erzeugter PDF-Bericht, Seite 1 (Notizen in der Kategorie-Spalte) |
 | `bericht-summe-v1.30.0.png` | Ausschnitt der letzten Berichtsseite: „Summe je Kategorie“, aufgeschlüsselt nach Notiz (die Tabelle steht nie auf Seite 1, xhtml2pdf hält jede Woche zusammen) |
 | `einstellungen-v1.30.0.png` | Einstellungen, Tab „Arbeitszeit" mit „Slots eines Tages" und der Moduswahl der Standardzeiten |
 | `konflikte-v1.30.0.png` | Konfliktdialog: zwei Karten, die sich nur in der Notiz unterscheiden, links die gruppierte Liste |
-| `einstellungen-erinnerungen-v1.30.0.png` | Einstellungen, Tab „Erinnerungen" mit dem Abschnitt „Handy" |
+| `einstellungen-erinnerungen-v1.31.0.png` | Einstellungen, Tab „Erinnerungen" mit dem Abschnitt „Handy" |
 | `einstellungen-mobil-v1.30.0.png` | Einstellungen, Tab „Mobil" mit einem gekoppelten Demo-Handy |
 | `handy-woche-v1.30.0.png` | Handy-Web-App: Woche mit Notizen als eigene Zeile, heutigem Tag, Reservierung und „Noch ausstehend" |
-| `handy-editor-v1.30.0.png` | Handy-Web-App: Tages-Editor, Reiter „Arbeitszeit" mit Notizfeld und aufgeklappter Liste; 390 × 1580 Pixel, damit der ganze Dialog im Bild steht |
-| `handy-einstellungen-v--VERSION--.png` | Handy-Web-App: Einstellungen als Übersicht (Zustandskarte, Gruppen „Dieses Handy“ mit „Check-in & Check-out“ und „Mit dem Desktop“, je Zeile der Zustand) |
-| `handy-checkout-v--VERSION--.png` | Handy-Web-App: Check-out-Dialog einer laufenden Schicht (Projekt seit 08:00, Ende jetzt, Pause, Notiz) über der Woche |
-| `handy-kategorien-v--VERSION--.png` | Handy-Web-App: Einstellungen → Kategorien |
+| `handy-editor-v1.31.0.png` | Handy-Web-App: Tages-Editor, Reiter „Arbeitszeit" mit Notizfeld, aufgeklappter Liste und „Krank melden“; 390 × 1636 Pixel, damit der ganze Dialog im Bild steht |
+| `handy-einstellungen-v1.31.0.png` | Handy-Web-App: Einstellungen als Übersicht (Zustandskarte, Gruppen „Dieses Handy“ mit „Check-in & Check-out“ und „Mit dem Desktop“, je Zeile der Zustand) |
+| `handy-checkout-v1.31.0.png` | Handy-Web-App: Check-out-Dialog einer laufenden Schicht (Projekt seit 08:00, Ende jetzt, Pause, Notiz) über der Woche |
+| `handy-kategorien-v1.31.0.png` | Handy-Web-App: Einstellungen → Kategorien |
 | `handy-einrichtung-v1.30.0.png` | Handy-Web-App: Einrichtungs-Screen vor dem Koppeln (Chrome auf Android, User-Agent per CDP gesetzt) |
 
 ## Neue Screenshots aufnehmen

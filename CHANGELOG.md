@@ -2,6 +2,80 @@
 
 Ältere Versionen stehen im [Archiv](CHANGELOG-archive.md).
 
+## 1.31.0 — 2026-12-05
+
+In der Web-App lässt sich eine Reservierung jetzt mit Check-in und Check-out
+im Moment erfassen. Die Einstellungen der Web-App sind neu geordnet, und
+beschädigte Dateien repariert die App am Rechner jetzt beim Start, mit
+Sicherung und Hinweis.
+
+### Hinzugefügt
+- **Web-App: Check-in & Check-out**: Zu einer Reservierung von heute tippst du
+  beim Anfangen auf „Check-in“ und beim Aufhören auf „Check-out“. Daraus wird
+  ein normaler Zeiteintrag mit den tatsächlichen Zeiten, der wie jeder andere
+  zum Rechner geht. Einschalten lässt es sich unter Einstellungen →
+  Check-in & Check-out (dafür muss am Rechner „Reservierungen verwenden“ an
+  sein), je Kategorie an oder aus.
+  - **Erinnerungen**: Auf Wunsch erinnert das Handy vor, zu oder nach Beginn
+    und Ende.
+  - **Vergessener Check-out**: Die Schicht bleibt offen, die Woche zeigt einen
+    Hinweis, und am nächsten Tag fragt die Web-App beim Start nach. Selbst
+    ausgecheckt wird nie.
+- **Über Zeiterfassung**: Einstellungen → App am Rechner und „Über die App“ in
+  der Web-App verlinken den Quellcode, das Melden von Fehlern und das
+  Mitwirken.
+
+### Geändert
+- **Web-App: Einstellungen neu geordnet**: Statt vier Reitern gibt es eine
+  Übersicht wie in den Einstellungen des Handys, mit Unterseiten: „Dieses
+  Handy“ (Benachrichtigungen, Bedienung, Sicherheit & Speicher) und „Mit dem
+  Desktop“ (Kategorien, Verbindung, Über die App). Jede Zeile zeigt ihren
+  Zustand, ein Punkt markiert, wo etwas zu tun ist.
+- **Updates-Tab**: Beim Öffnen steht sofort der letzte Stand samt Changelog da,
+  und eine Prüfung ohne neue Version lässt die Anzeige stehen, statt zu
+  flackern.
+- **Einstellungen → App**: Die drei Knöpfe unter „Daten“ stehen in einer Reihe.
+- **Handy-Abgleich über den Relay**: Eine Nachricht ist jetzt höchstens
+  256 KiB groß. Bei sehr vielen Einträgen geht der Verlauf deshalb weniger weit
+  zurück (nie unter 90 Tage), und die Web-App schickt viele nicht übertragene
+  Tage in mehreren Päckchen. Mit sehr vielen Slots an jedem Tag (ab etwa 10 mit
+  Notizen, ohne Notizen ab etwa 24) gelingt der Abgleich über den Relay nicht
+  mehr; im WLAN gibt es diese Grenze nicht.
+
+### Behoben
+- **Beschädigte Dateien**: Waren Reservierungen, Urlaub oder Krankheitstage
+  beschädigt, scheiterten Kalender-Abgleich, Dialoge oder Bericht erst beim
+  Lesen, und eine Datei mit falscher Form überschrieb das nächste Speichern
+  ohne Sicherung. Jetzt repariert die App die Dateien beim Start, sichert sie
+  vorher und sagt Bescheid. Ist die Datei der Zeiten unlesbar, legt die App
+  sie wie bisher beiseite, sagt das jetzt aber auch; bisher startete sie still
+  ohne Einträge.
+- **Reste abgestürzter Schreibvorgänge**: Stürzte die App beim Speichern ab,
+  blieb eine Temp-Datei mit dem ganzen Stand im Datenordner liegen, bei
+  Zugangsdaten im Klartext. Die App räumt solche Reste beim nächsten Start ab,
+  ebenso „Zeiterfassung entfernen“ und der Windows-Uninstaller.
+- **Einstellungen nicht mehr modal**: Nach dem Schließen eines Unterdialogs
+  (Koppeln, SMTP, Webhook, Kategorien, Urlaub, Krankheit …) ließ sich das
+  Hauptfenster anklicken, obwohl die Einstellungen noch offen waren.
+- **Reiter „Mobil“**: Während ein Handy abglich oder gekoppelt wurde, hing die
+  Oberfläche einige Sekunden.
+- **Protokoll**: Ein belegter Port steht dort als eine Zeile statt mit
+  Fehlerausgabe, und die Startzeile nennt die UI-Skalierung richtig.
+- **Web-App: mehrere offene Tabs**: Zwei Tabs überschrieben sich gegenseitig
+  Einstellungen, Krankheitstage und Kategorien, und ein Abgleich konnte
+  Einträge überschreiben, die ein anderer Tab gerade gespeichert hatte.
+- **Web-App: Speichern während des Abgleichs**: Eine Änderung, die genau
+  während des Abgleichs gespeichert wurde, konnte verloren gehen.
+- **Web-App: gelöschte Reservierung**: Eine nur am Handy angelegte
+  Reservierung kam zurück, wenn man sie während eines laufenden Abgleichs
+  löschte.
+- **Web-App: Erinnerungen nach „Reparieren“**: „Reparieren“ verlor das Abo für
+  Benachrichtigungen, und der Schalter stand scheinbar auf aus. Die Web-App
+  erneuert das Abo jetzt selbst, die Einstellungen zeigen den neuen Zustand
+  sofort.
+- **Web-App: Trennen**: Ein Schreibvorgang, der beim Trennen gerade unterwegs
+  war, konnte nach dem Löschen der lokalen Daten Reste hinterlassen.
+
 ## 1.30.1 — 2026-11-28
 
 ### Behoben
