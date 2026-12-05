@@ -2623,7 +2623,7 @@ test('after giving up, memory equals the stored meta: without the own patch, wit
 test('a frozen store neither reads nor writes on updateMeta', async () => {
   const { store } = await make();
   const before = store.getMeta();
-  store.freeze();
+  await store.freeze();
   let computed = false;
 
   const result = await store.updateMeta(() => { computed = true; return { note_display: 'inline' }; });
@@ -2795,11 +2795,97 @@ test('applyResponse sends a condition for every record it writes or deletes', as
   }
 });
 
+test('freeze settles only after a write already on its way has arrived; later writes go nowhere (#585)', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+  const saving = store.saveDay('2026-10-07', [SLOT]);
+  await gate.reached;
+  let settled = false;
+  const freezing = store.freeze().then(async () => {
+    settled = true;
+    return (await inner.read('entries', '2026-10-07')).value;          // was unterwegs war, steht vor dem Löschen da
+  });
+  await nextTask();
+  assert.equal(settled, false);
+
+  gate.open();
+  assert.notEqual(await freezing, undefined);
+  await saving;
+  await store.saveDay('2026-10-08', [SLOT]);
+  assert.equal((await inner.read('entries', '2026-10-08')).value, undefined);
+});
+
+test('freeze locks at once: a write begun while it still waits goes nowhere (#585)', async () => {
+  const { store, inner, holdAt } = await gatedStore();
+  const gate = holdAt('batch');
+  const saving = store.saveDay('2026-10-07', [SLOT]);
+  await gate.reached;
+  const freezing = store.freeze();
+
+  await store.saveDay('2026-10-08', [SLOT]);                         // beginnt, während freeze noch wartet
+  gate.open();
+  await freezing;
+  await saving;
+
+  assert.equal((await inner.read('entries', '2026-10-08')).value, undefined);
+});
+
+test('thaw drops a write made while frozen, also one that has not settled yet (#585)', async () => {
+  const { store, adapter } = await make();
+  await store.freeze();
+  const saving = store.saveDay('2026-10-07', [SLOT]);                 // im selben Zug wie thaw
+
+  await store.thaw();
+  await saving;
+
+  assert.equal(store.getDay('2026-10-07'), null);
+  assert.equal((await adapter.read('entries', '2026-10-07')).value, undefined);
+});
+
+test('thaw makes the database the truth again and writes reach it (#585)', async () => {
+  const { store, adapter } = await make();
+  await store.saveDay('2026-10-05', [SLOT]);
+  await store.freeze();
+  await store.load();                                                 // ein Laden im eingefrorenen Zustand liest nichts
+  assert.equal(store.getDay('2026-10-05'), null);
+
+  await store.thaw();
+
+  assert.equal(store.getMeta().token, 'T0');
+  assert.notEqual(store.getDay('2026-10-05'), null);
+  await store.saveDay('2026-10-06', [SLOT]);
+  await store.setMeta({ note_display: 'inline' });
+  assert.notEqual((await adapter.read('entries', '2026-10-06')).value, undefined);
+  assert.equal((await adapter.read('meta', 'meta')).value.note_display, 'inline');
+});
+
+test('two thaws at once leave a store that writes to the database (#585)', async () => {
+  const { store, adapter } = await make();
+  await store.freeze();
+
+  await Promise.all([store.thaw(), store.thaw()]);
+
+  await store.saveDay('2026-10-06', [SLOT]);
+  assert.notEqual((await adapter.read('entries', '2026-10-06')).value, undefined);
+});
+
+test('freezing twice and thawing once writes to the database again; thaw on a live store changes nothing', async () => {
+  const { store, adapter } = await make();
+  await store.thaw();
+  await store.freeze();
+  await store.freeze();
+
+  await store.thaw();
+
+  await store.saveDay('2026-10-06', [SLOT]);
+  assert.notEqual((await adapter.read('entries', '2026-10-06')).value, undefined);
+});
+
 test('a frozen store ignores a late response', async () => {
   const { store } = await make();
   await store.saveDay('2026-10-05', [SLOT]);
   const before = { meta: store.getMeta(), days: store.days() };
-  store.freeze();
+  await store.freeze();
 
   const applied = await store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }),
     store.snapshotDirty(), TODAY);
@@ -2815,7 +2901,7 @@ test('a store frozen while the response waits for a meta write applies nothing',
   const having = store.setMeta({ box_have: 3 });
   const applying = store.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay() } }), emptySnapshot(), TODAY);
   await nextTask();
-  store.freeze();
+  void store.freeze();
   held[0]();
   await having;
 
@@ -2831,7 +2917,7 @@ test('a store frozen while its stale write is on its way does not reload', async
   const applying = store.applyResponse(parsedResponse(), emptySnapshot(), TODAY);
   await gate.reached;
   await inner.batch([{ store: 'meta', op: 'put', key: 'meta', value: { ...store.getMeta(), token: 'T-OTHER' } }]);
-  store.freeze();
+  void store.freeze();
   gate.open();
 
   assert.equal(await applying, false);
@@ -3403,7 +3489,7 @@ test('a frozen store neither reads nor writes on checkout', async () => {
   const store = await loaded(inner);
   await store.checkin(SHIFT);
   const before = store.getMeta();
-  store.freeze();
+  await store.freeze();
 
   await store.checkout(CHECKOUT);
 
@@ -3420,7 +3506,7 @@ test('a store frozen while checkout reads changes neither storage nor memory', a
   const checking = store.checkout(CHECKOUT);
   await gate.reached;
 
-  store.freeze();                                                     // Trennen, während der Check-out liest
+  void store.freeze();                                                // Trennen, während der Check-out liest
   gate.open();
   await checking;
 

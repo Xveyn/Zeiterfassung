@@ -1078,8 +1078,10 @@ das, was fehlt).
   der Seite umgeht die Sperre ohnehin.
 - **Notausgang: nur „Neu koppeln“.** Nach dem ersten Fehlversuch erscheint „Entsperren nicht möglich? Neu koppeln“ (Rückfrage, dann
   `resetLocalData` aus `main()`, derselbe Weg wie beim Fehlerbildschirm von `vault.js`: alle lokalen Daten weg, nicht übertragene Tage
-  gehen verloren). Es gibt bewusst kein „Sperre zurücksetzen, Daten bleiben“: Browser liefern für „abgebrochen“ und „Passkey nicht
-  gefunden“ denselben Fehler, die App kann beides nicht trennen, und wer das Handy in der Hand hat, käme so an die Einträge.
+  gehen verloren). Die App läuft hinter der Sperre weiter, deshalb friert `resetLocalData` den Store vor dem Löschen ein wie
+  das Trennen (#585, s. „Trennen“); aufgetaut wird nie, neu geladen in jedem Fall. Es gibt bewusst kein „Sperre zurücksetzen,
+  Daten bleiben“: Browser liefern für „abgebrochen“ und „Passkey nicht gefunden“ denselben Fehler, die App kann beides nicht
+  trennen, und wer das Handy in der Hand hat, käme so an die Einträge.
 - **Grenzen.** Kein Schutz der gespeicherten Daten und nicht vor Skript im selben Ursprung. Die Vorschau im App-Wechsler wird nicht
   verdeckt. **Auf iOS noch nicht geprüft:** ob der Passkey-Dialog in einer installierten Web-App zuverlässig erscheint, und ob ein
   Fehlschlag im Standalone-Modus zum Notausgang führt, bleibt offen. Ebenso der Back-Forward-Cache und Firefox.
@@ -1104,9 +1106,10 @@ Rückfrage (`unpairDialog`), nichts wird sofort gelöscht. Spec: `docs/superpowe
   Anfangsfokus. Ab „Ja, trennen und löschen“ ist der Dialog nicht mehr schließbar (`cancel`-Ereignis wird verworfen, Knöpfe
   gesperrt); `App.unpairing` sperrt zusätzlich `trigger()`, denn ein weiterer `put` ersetzte die Abmeldung im `req`-Slot.
 - **Ablauf** (`createUnpairRunner`, `unpair.js`): Abmeldung am Desktop → Push abmelden (`disablePush`) →
-  Sitzungsmerker der Sperre → Protokoll → `wipe()` → Neuladen. Die ersten vier Schritte sind best effort (Fehler wird
-  geloggt, nichts hält auf); scheitert `wipe()`, wird nicht neu geladen und der Dialog zeigt den Fehler. Ein zweiter Aufruf
-  teilt den laufenden Lauf (Doppelklick sendet einmal).
+  Sitzungsmerker der Sperre → Protokoll → Store einfrieren → `wipe()` → Neuladen. Die ersten vier Schritte sind best
+  effort (Fehler wird geloggt, nichts hält auf); scheitert das Einfrieren oder `wipe()`, taut `Store.thaw()` den Store
+  wieder auf, es wird nicht neu geladen und der Dialog zeigt den Fehler (ein Neuversuch über den Bestätigungsknopf friert erneut ein). Ein
+  zweiter Aufruf teilt den laufenden Lauf (Doppelklick sendet einmal).
 - **Abmeldung.** `SyncClient.unpair()` → `{state: 'sent' | 'queued' | 'failed'}`, wirft nie; `POST /v1/unpair`, Klartext
   `{}`, unter derselben Sperre wie der Abgleich, `seq` zählt vor dem Senden. LAN: `sent`, wenn der Desktop antwortet. Relay:
   `RelayTransport.exchange({ackOnly: true})` löst beim `ok` des Relays mit `202` auf (`queued`): die Anfrage liegt in der
@@ -1114,7 +1117,7 @@ Rückfrage (`unpairDialog`), nichts wird sofort gelöscht. Spec: `docs/superpowe
   Fehler (auch `404` eines älteren Desktops, `401`, Zeitüberschreitung) ist `failed`, gelöscht wird trotzdem.
 - **Fähigkeit.** Die Sync-Antwort trägt `unpair: true`, `parseSyncResponse` liest sie, `Store.applyResponse` legt sie als
   `meta.desktop_unpair` ab; ohne sie warnt die Rückfrage vorab (älterer Desktop).
-- **Nach dem Löschen schreibt nichts mehr.** `Store.freeze()` (nach `wipe()`) macht jeden späteren Schreibweg zum No-op, auch die Meta-Schreibvorgänge (`updateMeta`, `applyResponse`): ein unbedingter Weg wie `saveDay`, der erst nach dem `wipe()` fertig wird, legte sonst einen Tag zurück (die Meta-Wege lesen frisch und schrieben nur Standardwerte plus Patch, ohne Schlüssel und Token); `sendPushPlan` prüft zusätzlich `App.unpairing`. „Erreicht“ für die Rückfrage entscheidet `reachedAfterSyncError` (`view-model.js`): jede Antwort mit Status und `desktop_silent` ja, keine Antwort und `token_expired`/`token_revoked` nein.
+- **Vor dem Löschen eingefroren (#585).** `Store.freeze()` macht jeden späteren Schreibweg zum No-op, auch die Meta-Schreibvorgänge (`updateMeta`, `applyResponse`), und erfüllt sich erst, wenn die Schreibvorgänge angekommen sind, die schon unterwegs waren. Erst danach löscht `wipe()`: ein Weg wie `saveDay`, der nach dem Löschen ankommt, legte sonst einen Tag zurück, die Meta-Wege (sie lesen frisch) einen Datensatz aus Standardwerten plus Patch ohne Schlüssel und Token, und mit Verschlüsselung wäre ein mit dem alten Schlüssel versiegelter Datensatz nach dem Löschen des Schlüssels unlesbar (`key_unavailable`). Eingefroren wird erst direkt vor `wipe()`, denn Abmeldung und Push abmelden schreiben selbst noch in die Meta. Ein zweiter offener Tab wird nicht eingefroren (#590). `sendPushPlan` prüft zusätzlich `App.unpairing`. „Erreicht“ für die Rückfrage entscheidet `reachedAfterSyncError` (`view-model.js`): jede Antwort mit Status und `desktop_silent` ja, keine Antwort und `token_expired`/`token_revoked` nein.
 - **Vertrag.** Klartext und Antwort der Abmeldung stehen in `test/fixtures/unpair-request.json` (`{}`) und `unpair-response.json` (`{ok: true}`); `sync.test.js` und `tests/test_mobile_contract.py` lesen beide.
 - **Relay-Pfade.** `relay-frame.js` (`PATHS`) und `src/mobile_relay_codec.py` (`_PATHS`) erlauben `/v1/unpair`; Fixture
   `test/fixtures/relay-frames.json` hält beide zusammen.
@@ -1395,9 +1398,7 @@ Issue #490.
   (Tag speichern, leeren, Reservierung speichern), die unbedingt schreiben, nicht. Nötig ist eine Verkettung der
   Schreibvorgänge in `vault.batch`. **Ebenso offen:** `vault.migrate()` ruft `getAll` am Adapter des Stores und bewegt
   damit dessen Bezugspunkte (s. „Mehrere Tabs (#277)“); `main()` ruft es nach `store.load()`, erreichbar nur mit
-  Verschlüsselung an und ohne Web Locks. Nötig ist `migrate` vor `store.load()` oder ein erneutes Laden danach. **Und:** zwischen
-  `wipe()` und `freeze()` (`app.js`, Trennen) kann ein wartendes `setMeta` einen Meta-Datensatz aus Standardwerten plus Patch
-  anlegen, der mit eingeschalteter Verschlüsselung nach dem Löschen des Schlüssels unlesbar ist (`key_unavailable`, der nächste Start zeigt den Fehlerbildschirm); Abhilfe ist `freeze()` vor dem Löschen.
+  Verschlüsselung an und ohne Web Locks. Nötig ist `migrate` vor `store.load()` oder ein erneutes Laden danach.
 - **Schlüssel fehlt oder Datensatz nicht lesbar.** `getAll` wirft `VaultError` (`key_unavailable`, `unreadable`,
   `unsupported`), ein solcher Datensatz gilt nie als leer. `main()` zeigt dann `vaultView` (Text aus
   `messages.describeVaultError`) statt der App: bei `key_unavailable`/`unreadable` „Neu koppeln“ mit Rückfrage (`wipe()`
