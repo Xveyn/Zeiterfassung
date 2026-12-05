@@ -606,11 +606,17 @@ Augenhöhe mit den anderen beiden Plattformen.
   Ausweg vor dem Fenster. Nicht gesperrt ist ein Tag, zu dem das Handy schon einen Datensatz
   hält. Ein älterer Desktop ohne `window_ahead_days` liefert nichts nach heute; das Handy lässt dann noch morgen bearbeiten (Spielraum für die Uhr), und ein Speichern dort kann einen Desktop-Eintrag von morgen ohne Konflikt ersetzen (#265, #250). Bei sehr großen Beständen (viele Slots je Tag) kürzt der
   Desktop das Fenster auf ein Datenbudget von 768 KiB; die Wochenansicht sagt dann „wegen der
-  Datenmenge“. Mehr als 365 Tage gibt es nur am Desktop.
+  Datenmenge“. Über den Relay ist das Budget kleiner (Zahlen je Nutzung unter „Abgleich über den
+  Relay“, „Datenmenge“). Mehr als 365 Tage gibt es nur am Desktop.
 - **Mehr als 400 nicht übertragene Tage** gehen in Päckchen zu höchstens 400 innerhalb eines
   Abgleichs hinaus (`MAX_DAYS_PER_REQUEST`, neueste zuerst); der Server lehnt mehr als 400 je
   Anfrage weiter ab. Scheitert ein späteres Päckchen, bleiben die vorherigen angewendet und der
-  Rest „nicht übertragen“ bis zum nächsten Lauf.
+  Rest „nicht übertragen“ bis zum nächsten Lauf. Ist eine Anfrage oder ihre Antwort zu groß, sendet
+  das Handy die halbe Zahl Tage erneut (#538); über den Relay heißt das bei sehr vollen Tagen mehrere
+  Anfragen statt einer (s. „Abgleich über den Relay“, „Datenmenge“). Bei einer zu großen Antwort hat
+  der Desktop die Tage schon übernommen, das erneute Senden ändert dort nichts. Ein Desktop bis 1.30.1
+  kennt diese Sicherung nicht: ändern dort Handy und Desktop dieselbe Reservierung, kann beim erneuten
+  Senden der ältere Stand des Handys gewinnen (wie nach einer verlorenen Antwort).
 - **Geräteverwaltung und Urlaub sind gerätelokal.** Die Liste der gekoppelten Handys
   und der Urlaub reisen nicht per Drive-Sync; das Handy zeigt keinen Urlaub. Reservierungen
   zeigt und bearbeitet es, sofern „Reservierungen verwenden“ am Rechner an ist.
@@ -776,10 +782,37 @@ für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm
 - **Nach einem Widerruf meldet das Handy dasselbe**, nicht „widerrufen“: der Desktop löscht beim Widerruf die
   Box, und eine gelöschte Box antwortet nie. Der Hinweistext sagt, dass nur neu koppeln hilft, und der
   Widerruf-Dialog am Desktop kündigt es an.
-- **Grenzen:** höchstens 1 MiB je Nachricht (passt eine Antwort nicht hinein, meldet das Handy „Antwort zu
-  groß“ mit dem Hinweis, den Verlauf auf 90 Tage zurückzusetzen), höchstens 60 Nachrichten je Minute und
-  Verbindung, je Rolle eine Verbindung (zwei Tabs der Web-App verdrängen sich, die Meldung nennt es), ein
-  Handy je Kopplung.
+- **Grenzen:** Handy und Desktop senden höchstens 256 KiB je Nachricht (#538; der Relay nimmt noch bis 1 MiB an,
+  für Desktops bis 1.30.1), höchstens 60 Nachrichten je Minute und Verbindung, je Rolle eine Verbindung (zwei
+  Tabs der Web-App verdrängen sich, die Meldung nennt es), ein Handy je Kopplung.
+- **Datenmenge** (#538): jede Antwort trägt den ganzen geladenen Verlauf und muss in eine Nachricht passen. Der
+  Desktop kürzt deshalb den Verlauf, den das Handy sieht, bis die Antwort passt (die Wochenansicht sagt dann
+  „wegen der Datenmenge“), nie unter das Standardfenster von 90 Tagen. Gesendete Tage kommen in der Antwort
+  zurück, auch ältere: sind mehr Tage nicht übertragen, als in eine Anfrage oder ihre Antwort passen, schickt das
+  Handy sie in kleineren Päckchen. Gemessen mit einem gewünschten Verlauf von 365 Tagen:
+
+  | Nutzung | Verlauf über den Relay | im WLAN | 400 nicht übertragene Tage über den Relay |
+  |---|---|---|---|
+  | 1 Slot je Arbeitstag (Mo–Fr), ohne Notiz | 365 Tage | 365 Tage | 1 Anfrage |
+  | 3 Slots je Arbeitstag, Notiz mit rund 40 Zeichen | 365 Tage | 365 Tage | 1 Anfrage |
+  | 6 Slots an jedem Tag, Notiz mit 100 Zeichen | rund 144 Tage | 365 Tage | 8 bis 9 Anfragen, Päckchen zu 50 bis 100 Tagen |
+
+  Bei wenigen nicht übertragenen Tagen (etwa nach ein paar Tagen ohne Netz) bleibt es in allen drei Fällen bei
+  einer Anfrage. Nahe an der Grenze unten werden die Päckchen klein: bei 9 Slots an jedem Tag mit Notizen brauchen
+  150 nicht übertragene Tage der letzten Monate rund 20 Anfragen, 400 rund 110, und schon 60 ältere Tage rund 25.
+  Der Relay nimmt je Adresse höchstens 30 Verbindungen in der Minute an, und jede Anfrage der Web-App ist eine;
+  darüber endet der Abgleich mit „Relay nicht erreichbar“. Was bis dahin übertragen ist, bleibt übertragen, der
+  nächste Abgleich macht mit dem Rest weiter.
+
+  **Gar nicht mehr über den Relay** geht der Abgleich, wenn schon 90 Tage nicht in eine Nachricht passen: mit
+  einer Notiz von 100 Zeichen an jedem Slot ab 14 Slots je Arbeitstag oder ab 10 Slots an jedem Tag, ohne Notizen
+  ab 34 bzw. 24. Das Handy meldet dann, die Antwort sei für den Relay zu groß, und nennt als Ausweg den Abgleich im
+  WLAN (Android mit Chrome, neu gekoppelt), der keine solche Grenze kennt; gegen einen Desktop bis 1.30.1, der den
+  Verlauf nicht selbst kürzt, hilft auch das Zurücksetzen auf 90 Tage. **Das ist ein Rückschritt** gegenüber 1.30.1,
+  wo eine Nachricht 1 MiB groß sein durfte: mit auf 90 Tage zurückgesetztem Verlauf ging der Abgleich dort bis 39
+  Slots an jedem Tag mit Notizen, sonst bis zur Obergrenze von 50 Slots je Tag. Wer dazwischen liegt, gleicht über
+  den Relay nicht mehr ab. Der Preis ist bewusst gezahlt: jede Box belegt beim Relay Speicher bis zu ihrer
+  Nachrichtengröße, und dieser Speicher ist für alle Nutzer zusammen begrenzt (s. „Speicher für alle zusammen“).
 - **Kontingent:** der kostenlose Cloudflare-Plan erlaubt 100 000 Worker-Anfragen am Tag **für alle Nutzer
   zusammen** (wie beim Push); je Austausch fällt eine Verbindung an. Ist es aufgebraucht, antwortet der
   Relay nicht mehr, bis der Tag um ist. Zahlen des `Box`-Objekts im Dashboard (CPU je 1-MiB-`put`, GB-s im

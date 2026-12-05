@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
-  MAX_FRAME, MAX_PAYLOAD, PUTS_PER_MINUTE, RelayFrameError, SUBPROTOCOL, TYPE,
+  MAX_FRAME, MAX_PAYLOAD, MAX_RECEIVE_FRAME, MAX_RECEIVE_PAYLOAD, PUTS_PER_MINUTE, RelayFrameError, SUBPROTOCOL, TYPE,
   decodeMessage, decodeRequest, decodeResponse, encodePut, encodeRequest, envelopeNonce, envelopeSeq,
   isCurrentResponse,
 } from '../relay-frame.js';
@@ -26,12 +26,27 @@ test('constants match the fixture and the relay', () => {
   const c = fixture.constants;
   assert.equal(SUBPROTOCOL, c.subprotocol);
   assert.equal(MAX_FRAME, c.max_frame);
+  assert.equal(MAX_FRAME, 262_144);
   assert.equal(MAX_PAYLOAD, c.max_payload);
+  assert.equal(MAX_RECEIVE_FRAME, c.max_receive_frame);
+  assert.equal(MAX_RECEIVE_PAYLOAD, c.max_receive_payload);
   assert.equal(PUTS_PER_MINUTE, c.puts_per_minute);
   assert.deepEqual(TYPE, c.types);
   const source = readFileSync(new URL('../../relay/src/validate.js', import.meta.url), 'utf8');
-  assert.equal(Number(/maxFrame:\s*([\d_]+)/.exec(source)[1].replaceAll('_', '')), MAX_FRAME);
+  // Gesendet wird nie mehr, als der Relay annimmt, empfangen alles, was er zustellen kann (#538).
+  const relayFrame = Number(/maxFrame:\s*([\d_]+)/.exec(source)[1].replaceAll('_', ''));
+  assert.ok(MAX_FRAME <= relayFrame && relayFrame <= MAX_RECEIVE_FRAME);
   assert.equal(Number(/putsPerMinute:\s*(\d+)/.exec(source)[1]), PUTS_PER_MINUTE);
+});
+
+test('a response above the send limit is still read up to the receive limit', () => {
+  // Ein älterer Desktop darf bis zur alten Grenze antworten, solange der Relay es annimmt (#538).
+  const build = (c) => enc.encode(JSON.stringify({ v: 1, status: 200, seq: 7, n: N, body: { v: 2, seq: 7, n: N, c } }));
+  const fill = 'A'.repeat(MAX_RECEIVE_PAYLOAD - build('').length);
+  assert.equal(build(fill).length, MAX_RECEIVE_PAYLOAD);
+  assert.ok(MAX_RECEIVE_PAYLOAD > MAX_PAYLOAD);
+  assert.equal(decodeResponse(build(fill)).body.c, fill);
+  assert.throws(() => decodeResponse(build(`${fill}A`)), isTooLarge);
 });
 
 test('encodePut prefixes the type byte; empty payload is allowed; MAX_PAYLOAD is accepted and +1 throws too_large', () => {
@@ -163,7 +178,7 @@ test('encodeRequest then decodeRequest round-trips, counts UTF-8 bytes against M
   const euros = '€'.repeat(Math.floor(fill / 3) + 1);
   assert.ok(base + euros.length < MAX_PAYLOAD);
   assert.throws(() => encodeRequest(build(euros)), isTooLarge);
-  assert.throws(() => decodeRequest(new Uint8Array(MAX_PAYLOAD + 1)), RelayFrameError);
+  assert.throws(() => decodeRequest(new Uint8Array(MAX_RECEIVE_PAYLOAD + 1)), isTooLarge);
 });
 
 test('encodeRequest enforces the same rules as decodeRequest', () => {

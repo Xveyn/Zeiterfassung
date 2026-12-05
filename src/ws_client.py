@@ -16,7 +16,7 @@ import threading
 from typing import Any, Callable, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
-from src.mobile_relay_codec import BOX_SECRET_RE, MAX_FRAME, SUBPROTOCOL
+from src.mobile_relay_codec import BOX_SECRET_RE, MAX_RECEIVE_FRAME, SUBPROTOCOL
 from src.push_relay import RELAY_URL
 
 log = logging.getLogger(__name__)
@@ -179,7 +179,7 @@ def connect(secret: str, have: int, *, base_url: str = RELAY_URL,
             origin=None,
             compression=None,        # Nutzlast ist verschluesselt, Kompression bringt nichts
             ping_interval=None,      # der Heartbeat ist der Text `ping`
-            max_size=MAX_FRAME + 16,
+            max_size=MAX_RECEIVE_FRAME + 16,
             open_timeout=open_timeout,
             close_timeout=CLOSE_TIMEOUT_S,
             logger=_LIB_LOG,

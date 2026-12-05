@@ -1,8 +1,10 @@
 {
   "constants": {
     "subprotocol": "zeit.v1",
-    "max_frame": 1048576,
-    "max_payload": 1048575,
+    "max_frame": 262144,
+    "max_payload": 262143,
+    "max_receive_frame": 1048576,
+    "max_receive_payload": 1048575,
     "puts_per_minute": 60,
     "types": {
       "put": 1,

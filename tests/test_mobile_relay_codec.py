@@ -28,8 +28,10 @@ def _req(**over):
 def test_constants_match_the_fixture_and_the_relay():
     c = FX["constants"]
     assert codec.SUBPROTOCOL == c["subprotocol"] == "zeit.v1"
-    assert codec.MAX_FRAME == c["max_frame"]
+    assert codec.MAX_FRAME == c["max_frame"] == 262_144
     assert codec.MAX_PAYLOAD == c["max_payload"] == codec.MAX_FRAME - 1
+    assert codec.MAX_RECEIVE_FRAME == c["max_receive_frame"]
+    assert codec.MAX_RECEIVE_PAYLOAD == c["max_receive_payload"] == codec.MAX_RECEIVE_FRAME - 1
     assert codec.PUTS_PER_MINUTE == c["puts_per_minute"]
     assert (codec.TYPE_PUT, codec.TYPE_SLOT, codec.TYPE_OK) == (
         c["types"]["put"], c["types"]["slot"], c["types"]["ok"])
@@ -37,8 +39,21 @@ def test_constants_match_the_fixture_and_the_relay():
     frame = re.search(r"maxFrame:\s*([\d_]+)", src)
     puts = re.search(r"putsPerMinute:\s*([\d_]+)", src)
     assert frame and puts
-    assert int(frame.group(1).replace("_", "")) == codec.MAX_FRAME
+    # Gesendet wird nie mehr, als der Relay annimmt, empfangen alles, was er zustellen kann (#538): das gilt
+    # vor und nach dem Absenken von `maxFrame`.
+    assert codec.MAX_FRAME <= int(frame.group(1).replace("_", "")) <= codec.MAX_RECEIVE_FRAME
     assert int(puts.group(1).replace("_", "")) == codec.PUTS_PER_MINUTE
+
+
+def test_a_request_above_the_send_limit_is_still_read_up_to_the_receive_limit():
+    # Eine ältere PWA darf bis zur alten Grenze senden, solange der Relay es annimmt (#538).
+    base = len(_req(envelope={**ENV, "c": ""}))
+    fill = "A" * (codec.MAX_RECEIVE_PAYLOAD - base)
+    assert len(_req(envelope={**ENV, "c": fill})) == codec.MAX_RECEIVE_PAYLOAD > codec.MAX_PAYLOAD
+
+    assert codec.decode_request(_req(envelope={**ENV, "c": fill})).envelope["c"] == fill
+    with pytest.raises(FrameTooLarge):
+        codec.decode_request(_req(envelope={**ENV, "c": fill + "A"}))
 
 
 @pytest.mark.parametrize("row", FX["puts"], ids=lambda r: r["name"])
@@ -133,7 +148,7 @@ def test_hugely_nested_but_small_valid_json_is_not_a_crash():
 
 def test_decode_request_rejects_oversized_and_non_bytes():
     with pytest.raises(FrameTooLarge):
-        codec.decode_request(b" " * (codec.MAX_PAYLOAD + 1))
+        codec.decode_request(b" " * (codec.MAX_RECEIVE_PAYLOAD + 1))
     with pytest.raises(FrameError):
         codec.decode_request("text")  # type: ignore[arg-type]
 

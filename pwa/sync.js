@@ -28,6 +28,14 @@ export { SyncError, classifyHttpError, classifyNetworkError };
 export const SKEW_WARN_MS = 120000;
 const MAX_WINDOW_DAYS = 3650;
 const MAX_DAYS_PER_REQUEST = 400;         // Gegenstück zu `MAX_ENTRIES` in src/mobile_sync.py
+
+/** Anfrage oder Antwort war zu groß und wird mit weniger Tagen kleiner: die Anfrage für eine Nachricht der
+ *  Box (`request_too_large`, entsteht hier) oder für den Body im LAN (`413 payload_too_large`), die Antwort
+ *  des Desktops für eine Nachricht der Box (`413 response_too_large`; gesendete Tage kommen immer zurück).
+ *  Ein `413` im Klartext (LAN, Ersatzrahmen des Relay-Adapters) kann gefälscht sein; es kostet nur kleinere
+ *  Päckchen. */
+const TOO_LARGE_CODES = new Set(['request_too_large', 'payload_too_large', 'response_too_large']);
+const tooLarge = (error) => error instanceof SyncError && TOO_LARGE_CODES.has(error.code);
 const STAMP_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,256}$/;
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;                            // 32 Bytes, base64url ohne Padding
@@ -401,17 +409,32 @@ export class SyncClient {
   /** Alle nicht übertragenen Tage, in Päckchen zu höchstens `MAX_DAYS_PER_REQUEST` (der Desktop
    *  lehnt mehr mit 422 ohne Tag ab, sonst scheiterte der Abgleich bei jedem Versuch). Das erste
    *  Päckchen holt zugleich die Antwort; ein späteres Päckchen, das scheitert, lässt die
-   *  vorherigen angewendet und den Rest „nicht übertragen“. */
+   *  vorherigen angewendet und den Rest „nicht übertragen“.
+   *
+   *  Ist ein Päckchen zu groß (Anfrage oder Antwort, `tooLarge`, #538), geht die halbe Zahl der
+   *  anstehenden Tage noch einmal hinaus und der Rest des Laufs in dieser Größe; erst ein einzelner
+   *  Tag, der nicht passt, beendet den Lauf mit dem Fehler. Eine zu große Anfrage ist nicht angewendet,
+   *  bei einer zu großen Antwort hat der Desktop die Tage schon übernommen, aber `last_pull_at` und
+   *  Token behalten: das erneute Senden ist dort idempotent (`src/mobile_routes.py`, `_sync`). */
   async _run() {
     let total = { sent: 0, conflicts: 0, excluded: false };
     const done = new Set();         // schon gesendet: bei `excluded` bleiben sie „offen“, gingen sonst endlos hinaus
     let first = true;               // Reservierungen und Einstellungen gehen nur im ersten Päckchen hinaus
+    let limit = MAX_DAYS_PER_REQUEST;
     for (;;) {
-      const result = await this._runOnce(MAX_DAYS_PER_REQUEST, done, first);
+      let result;
+      try {
+        result = await this._runOnce(limit, done, first);
+      } catch (error) {
+        const pending = Object.keys(this._store.snapshotDirty(limit, done).entries).length;
+        if (!tooLarge(error) || pending <= 1) throw error;
+        limit = Math.floor(pending / 2);
+        continue;
+      }
       first = false;
       if (result.discarded) return result;
       total = { ...result, sent: total.sent + result.sent };
-      if (result.sent < MAX_DAYS_PER_REQUEST
+      if (result.sent < limit
         || Object.keys(this._store.snapshotDirty(1, done).entries).length === 0) return total;
     }
   }

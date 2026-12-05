@@ -41,6 +41,7 @@ from src.api_auth import SCOPE_MOBILE, Denied, Principal, TokenVerifier, require
 from src.api_entry_write import WriteError, load_json_body
 from src.api_routes import ApiRequest, ApiResponse, error_response
 from src.api_server import Surface
+from src.mobile_relay_codec import TOO_LARGE_CODE, TOO_LARGE_MESSAGE
 from src.mobile_sync import SyncError, grant_window, window_cap
 from src.reservations import reservations_active
 from src.pwa_constants import PWA_ORIGIN as _PWA_ORIGIN
@@ -68,6 +69,10 @@ def _no_change() -> None:
 # So lange wartet eine Abmeldung auf einen noch nicht geladenen Schlüsselbund-Schlüssel. Über den Relay
 # bekommt sie keine zweite Chance (der Cursor rückt vor dem Handler vor, das Handy ist gelöscht).
 KEY_WAIT_SECONDS = 5.0
+
+# Was `_sync` nach dem Zuschnitt des Fensters noch an die Antwort hängt (`token`, `expires_at`, rund
+# 90 Byte): so viel bleibt von der Kapazität eines begrenzten Transports frei (Relay, #538).
+_RENEWAL_RESERVE = 128
 
 
 def _no_unpaired(device_id: str, name: str) -> None:
@@ -324,7 +329,9 @@ def _sync(request: ApiRequest, ctx: MobileContext, principal: Principal) -> ApiR
     Umschlag öffnen, `perform_sync`, danach Token erneuern und `last_pull_at` speichern.
     Erneuert wird nur nach einem erfolgreichen Abgleich; scheitert er, bleiben Token und
     `last_pull_at` unverändert — der Zähler dagegen wird nach jedem **entschlüsselten**
-    Paket gespeichert (ein mitgeschnittenes Paket lässt sich nicht noch einmal einspielen)."""
+    Paket gespeichert (ein mitgeschnittenes Paket lässt sich nicht noch einmal einspielen).
+    Ebenso, wenn die fertige Antwort nicht in `request.response_capacity` passt (Relay, #538):
+    angewendet ist dann schon, die Antwort ist ein versiegeltes `413 response_too_large`."""
     _no_query(request)
     if not isinstance(principal, MobilePrincipal):
         raise _MobileError(403, "insufficient_scope", "Dem Token fehlt die Berechtigung.")
@@ -375,7 +382,9 @@ def _sync(request: ApiRequest, ctx: MobileContext, principal: Principal) -> ApiR
                 base=ctx.base, now=now, today=ctx.today(), data_lock=ctx.data_lock,
                 desktop=mobile_sync.desktop_info(ctx.desktop_name(), version_label(), platform.system()),
                 sync_guard=ctx.sync_guard, reservation_store=ctx.reservation_store, report=report,
-                sick_store=ctx.sick_store, vacation_store=ctx.vacation_store)
+                sick_store=ctx.sick_store, vacation_store=ctx.vacation_store,
+                capacity=(None if request.response_capacity is None
+                          else request.response_capacity - _RENEWAL_RESERVE))
         except (_MobileError, SyncError) as exc:
             ctx.devices.save(seen)                       # nur der Zähler: Token bleibt unverändert
             return _sealed(response_key, path="/v1/sync", device_id=record["id"], seq=seq,
@@ -388,20 +397,35 @@ def _sync(request: ApiRequest, ctx: MobileContext, principal: Principal) -> ApiR
             raise
         renewed, token = mobile_pairing.renew(seen, now, keep_previous=keep_previous)
         renewed["last_pull_at"] = response["last_pull_at"]
-        ctx.devices.save(renewed)
+        response["token"] = token
+        response["expires_at"] = renewed["expires_at"]
+        # Angewendet, aber nicht zustellbar (#538): Token und `last_pull_at` bleiben wie bei einer Ablehnung.
+        # Das Handy sendet dieselben Tage in kleineren Päckchen erneut; gegen dasselbe `last_pull_at` ist das
+        # idempotent (`perform_sync`), ein neues höbe die Stempel des Handys über inzwischen geänderte Stände.
+        too_large = _exceeds(response, request.response_capacity)
+        ctx.devices.save(seen if too_large else renewed)
         notify = True
-    response["token"] = token
-    response["expires_at"] = renewed["expires_at"]
     # Nur die ID und Zählwerte, nie Namen oder Inhalte (Xveyn#401).
-    _log.info("Handy-Abgleich ok (Gerät %s): %d Tage, %d Reservierungen, %d Einstellungen "
-              "empfangen in %.1f s", record["id"], len(parsed.entries),
-              len(parsed.reservations), len(parsed.settings), time.monotonic() - started)
+    _log.info("Handy-Abgleich %s (Gerät %s): %d Tage, %d Reservierungen, %d Einstellungen "
+              "empfangen in %.1f s", "angewendet, Antwort für den Relay zu groß" if too_large else "ok",
+              record["id"], len(parsed.entries), len(parsed.reservations), len(parsed.settings),
+              time.monotonic() - started)
     _file_relay_secret(ctx, record["id"], parsed.relay_secret)
     if notify:
         _notify(ctx)
         if report.reservations_changed:
             _notify_reservations(ctx)
+    if too_large:
+        return _sealed(response_key, path="/v1/sync", device_id=record["id"], seq=seq, status=413,
+                       payload={"error": {"code": TOO_LARGE_CODE, "message": TOO_LARGE_MESSAGE}})
     return _sealed(response_key, path="/v1/sync", device_id=record["id"], seq=seq, payload=response)
+
+
+def _exceeds(payload: Mapping[str, Any], capacity: int | None) -> bool:
+    """Ob `payload`, so serialisiert wie in `_sealed`, mehr als `capacity` Bytes hat (`None`: keine Grenze)."""
+    if capacity is None:
+        return False
+    return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > capacity
 
 
 def _unpair(request: ApiRequest, ctx: MobileContext, principal: Principal) -> ApiResponse:

@@ -197,7 +197,15 @@ Regeln, die nur in der PWA gelten:
 - Ein `422` blockiert nur den betroffenen Tag. Mehr als 400 nicht übertragene Tage gehen in
   Päckchen zu höchstens 400 (`MAX_DAYS_PER_REQUEST`, neueste zuerst) innerhalb **eines**
   Abgleichs hinaus; scheitert ein späteres Päckchen, bleiben die vorherigen angewendet und der
-  Rest „nicht übertragen“ bis zum nächsten Lauf.
+  Rest „nicht übertragen“ bis zum nächsten Lauf. **Zu groß** (#538: `request_too_large` über den Relay,
+  `413 payload_too_large` im LAN, `413 response_too_large` vom Desktop über den Relay) geht die halbe Zahl der
+  anstehenden Tage erneut hinaus, der Rest des Laufs in dieser Größe; erst ein einzelner Tag, der nicht passt,
+  endet im Fehler. Das `413` im LAN kommt, bevor der Desktop den Body liest; Chrome liest eine solche frühe
+  Antwort (im echten Chromium mit einer frühen `401` bei 0,9 bis 4 MB geprüft, 2026-12-05). Nach
+  `response_too_large` hat der Desktop die Tage schon übernommen, `last_pull_at` und Token aber behalten: das
+  erneute Senden ist dort idempotent. Ein Desktop bis 1.30.1 schickt den Ersatzrahmen im Klartext und hat
+  `last_pull_at` schon vorgerückt; wie nach einer verlorenen Antwort kann dann eine inzwischen am Desktop
+  geänderte Reservierung desselben Tages dem älteren Stand des Handys unterliegen.
 - Fehlende Tage werden nur im **inneren** Lesefenster lokal gelöscht (Randtage
   gehören dem Desktop).
 - **Ein gelöschter Tag sieht aus wie ein leerer Tag** (#353). Am Desktop gelöscht oder am Handy
@@ -1174,7 +1182,10 @@ Spec: `docs/superpowers/specs/2026-11-02-ios-relay-abgleich-design.md`.
 - **Fehlerarten** (`messages.js`): Relay nicht erreichbar (kein `ok`; `offline`, Code `relay_unreachable`, Text
   ohne „WLAN“), Desktop antwortet nicht (`ok` kam, kein `res`; `desktop_silent`), Box drosselt (`throttled`),
   Antwort bzw. Anfrage zu groß (`too_large`, Code `response_too_large` aus dem Ersatzrahmen des Desktops bzw.
-  `request_too_large`). Der Text für „offline“ in Browsern, die das LAN sperren, nennt zusätzlich „Über Relay
+  `request_too_large`; beide halbiert der Abgleich zuerst selbst, s. „Vertrag gegen Drift“, gemeldet wird erst ein
+  einzelner Tag, der nicht passt). Die Texte nennen deshalb das WLAN als Ausweg und kein erneutes Versuchen; das
+  Zurücksetzen des Verlaufs auf 90 Tage nur für einen Desktop bis 1.30.1, ein neuerer kürzt selbst. Gesendet wird höchstens `MAX_FRAME` (256 KiB), empfangen bis
+  `MAX_RECEIVE_FRAME` (1 MiB, `relay-frame.js`; Grund in `relay/CLAUDE.md`, „`maxFrame`“). Der Text für „offline“ in Browsern, die das LAN sperren, nennt zusätzlich „Über Relay
   koppeln“ als Ausweg. `ok` gilt **je Versuch**: ein `ok` des ersten und ein unerreichbarer zweiter Versuch ergibt
   „Relay nicht erreichbar“, nicht „Desktop antwortet nicht“. Wirft der WebSocket-Konstruktor oder `send`
   (CSP, `SecurityError`, ungültige URL), steht im Log nur der **Name** des Fehlers: Chromes Meldungstext kann das
@@ -1320,6 +1331,12 @@ ins Budget** (Extremfall gemessen: 400 gesendete Tage × 50 Slots ≈ 5,4 MB; da
 höchstens 400 Tage je Anfrage). Die Antwort nennt das tatsächliche Fenster;
 liegt es unter dem Wunsch und unter der Obergrenze, sagt die Wochenansicht „wegen
 der Datenmenge“. `tests/test_mobile_volume.py` hält das mit denselben Fällen fest.
+**Über den Relay** ist das Budget kleiner (#538): die ganze Antwort muss in eine Nachricht von 256 KiB passen, der
+Desktop zieht die übrigen Teile der Antwort vom Klartext ab, der hineinpasst (`RESPONSE_CAPACITY`, rund 192 KiB),
+und kürzt das Fenster entsprechend. Gesendete Tage zählen dort mit; passt selbst das Standardfenster mit ihnen
+nicht, schickt das Handy weniger Tage (s. „Vertrag gegen Drift“). Was das je Nutzung heißt (Verlauf, Anfragen,
+ab wann der Relay gar nicht mehr geht), steht gemessen in `docs/known-limitations.md`, „Abgleich über den
+Relay“, „Datenmenge“; `tests/test_mobile_volume.py` hält die Zahlen dort fest.
 Fenster über 365 Tage brauchen Delta-Antworten (die PWA deutet „Tag fehlt in der
 Antwort“ heute als Löschen); dafür gibt es kein offenes Issue (#250 ist abgeschlossen).
 

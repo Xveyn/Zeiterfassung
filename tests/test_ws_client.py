@@ -12,7 +12,7 @@ pytest.importorskip("websockets")
 from websockets.sync.server import serve  # noqa: E402
 
 from src import ws_client  # noqa: E402
-from src.mobile_relay_codec import MAX_FRAME, SUBPROTOCOL  # noqa: E402
+from src.mobile_relay_codec import MAX_FRAME, MAX_RECEIVE_FRAME, SUBPROTOCOL  # noqa: E402
 
 SECRET = "S" * 43
 HTTP_403 = b"HTTP/1.1 403 Forbidden" + bytes([13, 10]) + b"Content-Length: 0" + bytes([13, 10, 13, 10])
@@ -23,7 +23,7 @@ class Harness:
         self.seen = {}
         self.behavior = behavior
         self.server = serve(self._handler, "127.0.0.1", 0, subprotocols=[SUBPROTOCOL],
-                            compression=None, max_size=MAX_FRAME + 64)
+                            compression=None, max_size=MAX_RECEIVE_FRAME + 64)
         self.port = self.server.socket.getsockname()[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -98,6 +98,19 @@ def test_recv_and_send_roundtrip(harness):
     try:
         sock.send(b"\x01abc")
         assert sock.recv(2.0) == b"\x01abc"
+    finally:
+        sock.close()
+
+
+def test_a_message_up_to_the_receive_limit_arrives(harness):
+    # Eine große Anfrage einer älteren PWA in der Box darf die Verbindung nicht bei jedem Neuverbinden
+    # schließen (#538): empfangen wird bis zur alten Grenze, gesendet nur bis zur neuen.
+    big = b"\x02" + b"x" * (MAX_RECEIVE_FRAME - 1)
+    assert len(big) > MAX_FRAME
+    h = harness(lambda conn: (conn.send(big), _hold(conn)))
+    sock = ws_client.connect(SECRET, 0, base_url=h.url)
+    try:
+        assert sock.recv(5.0) == big
     finally:
         sock.close()
 
