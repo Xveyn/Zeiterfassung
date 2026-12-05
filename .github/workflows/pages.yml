@@ -16,8 +16,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # Ein Deploy nach dem anderen; ein laufender wird nicht abgebrochen (halb veröffentlicht
 # wäre schlimmer als verzögert).
@@ -25,12 +23,12 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+# Zwei Jobs, wie es deploy-pages empfiehlt (#592): im selben Job fand deploy-pages das eben
+# hochgeladene Artefakt zeitweise nicht (actions/deploy-pages#458), und „Re-run failed jobs“
+# lud ein zweites hoch. Getrennt wiederholt ein Re-run nur den Deploy-Job.
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,5 +50,17 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    # Nur dieser Job darf veröffentlichen; er führt keinen Code aus dem Repo aus.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v5

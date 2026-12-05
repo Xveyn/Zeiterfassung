@@ -38,10 +38,34 @@ def test_the_workflow_triggers_on_pwa_changes_and_manually_and_pushes_nothing():
     assert "git push" not in WORKFLOW
 
 
+def _job(name):
+    """Der Text eines Jobs unter `jobs:`, bis zum nächsten Job. Ohne YAML-Parser: PyYAML steht nicht in
+    requirements-test.txt."""
+    jobs = WORKFLOW.split("\njobs:\n", 1)[1]
+    match = re.search(rf"^  {name}:\n(.*?)(?=^  [\w-]+:\n|\Z)", jobs, re.M | re.S)
+    assert match, f"Job {name} fehlt"
+    return match.group(1)
+
+
+def test_the_deploy_runs_in_its_own_job_after_the_build():
+    # Im selben Job findet deploy-pages das eben hochgeladene Artefakt zeitweise nicht (actions/deploy-pages#458),
+    # und ein Wiederholungslauf des einen Jobs lüde ein zweites hoch (#592).
+    build, deploy = _job("build"), _job("deploy")
+    assert "actions/upload-pages-artifact@" in build and "actions/deploy-pages@" not in build
+    assert "actions/deploy-pages@" in deploy and "actions/upload-pages-artifact@" not in deploy
+    assert re.search(r"^    needs: build$", deploy, re.M)
+    assert "name: github-pages" in deploy and "environment:" not in build
+    assert "url: ${{ steps.deployment.outputs.page_url }}" in deploy
+    assert "actions/checkout@" not in deploy, "mit den Rechten zum Veröffentlichen läuft kein Code aus dem Repo"
+
+
 def test_the_permissions_are_minimal():
-    top = WORKFLOW.split("jobs:")[0]
-    for line in ("contents: read", "pages: write", "id-token: write"):
-        assert line in top, line
+    top = WORKFLOW.split("\njobs:\n")[0]
+    assert "contents: read" in top
+    for line in ("pages: write", "id-token: write"):
+        assert line not in top, f"{line} gehört nur in den Deploy-Job"
+        assert line not in _job("build"), f"{line} gehört nur in den Deploy-Job"
+        assert line in _job("deploy"), line
     assert "contents: write" not in WORKFLOW
 
 

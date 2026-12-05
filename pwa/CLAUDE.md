@@ -1460,6 +1460,15 @@ der Workflow-Datei selbst, oder von Hand) kopiert die Laufzeitdateien nach `_sit
 Deploy mit demselben Cache, und Updates kämen nie an) und veröffentlicht per
 `deploy-pages`.
 
+**Zwei Jobs (#592).** Der Job `build` stellt `_site/` zusammen und lädt es mit `upload-pages-artifact` hoch, der Job
+`deploy` (`needs: build`) veröffentlicht es; so empfiehlt es das README von `deploy-pages`. In einem Job fand
+`deploy-pages` das eben hochgeladene Artefakt zeitweise nicht („No artifacts named "github-pages"“, GitHub-Fehler
+actions/deploy-pages#458), auf dem neuen Runner des zweiten Jobs ist es sichtbar. Nur `deploy` hat `pages: write` und
+`id-token: write` und führt keinen Code aus dem Repo aus; `build` läuft mit `contents: read`.
+**Scheitert der Deploy trotzdem:** „Re-run failed jobs“ (`gh run rerun <id> --failed`) wiederholt nur `deploy` und nimmt
+das vorhandene Artefakt. **Nicht** „Re-run all jobs“: `build` lüde ein zweites Artefakt hoch, und `deploy-pages` bricht
+mit „Multiple artifacts named "github-pages"“ ab. Ein frischer Lauf (`gh workflow run pages.yml --ref master`) geht immer.
+
 **Warum auch `sw.js` die Kennung trägt:** Bleibt `sw.js` byte-gleich und ändern sich
 nur importierte Module, startet Chrome den neuen Worker nicht: Die Update-Suche endet
 mit „ServiceWorker cannot be started“, es erscheint kein wartender Worker, und die Seite
