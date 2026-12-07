@@ -314,8 +314,10 @@ def main():
     conflicts_store = ConflictsStore(os.path.join(base, "conflicts.json"),
                                      lock=data_lock)
 
+    # Der Abgleich-Stand bestimmt den Stempel reparierter Tage (#622).
     reservation_store = ReservationStore(os.path.join(base, "reservations.json"),
-                                         lock=data_lock)
+                                         lock=data_lock,
+                                         calendar_watermark=settings.get("last_calendar_sync_at"))
 
     # Urlaubsperioden. Am geteilten data_lock, weil reconcile_vacations
     # Snapshot → Apply unter demselben Lock klammert (Audit H1/H2) — anders

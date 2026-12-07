@@ -456,9 +456,12 @@ def test_curl_example_uses_the_port_and_never_a_real_token():
 @pytest.mark.parametrize("api_on", [True, False])
 @pytest.mark.parametrize("token_known", [True, False])
 @pytest.mark.parametrize("busy", [True, False])
-def test_token_buttons_need_the_api_on_a_known_token_and_no_rotation(api_on, token_known, busy):
-    expected = api_on and token_known and not busy
-    assert tr.token_buttons_enabled(api_on=api_on, token_known=token_known, busy=busy) is expected
+def test_token_buttons_need_the_api_on_and_no_rotation_copy_also_a_token(api_on, token_known, busy):
+    """„Neu erzeugen“ ist der Ausweg, wenn die Datei fehlt (#607): ohne lesbares Token lehnt
+    die laufende API jede Anfrage ab."""
+    buttons = tr.token_buttons(api_on=api_on, token_known=token_known, busy=busy)
+    assert buttons.copy is (api_on and token_known and not busy)
+    assert buttons.rotate is (api_on and not busy)
 
 
 def test_token_label_shows_the_mask_or_the_hint_without_a_notice():
@@ -489,6 +492,7 @@ def test_the_missing_token_text_does_not_promise_a_first_time_creation():
     # Die Maske steht auch, wenn die API läuft und die Datei extern gelöscht wurde.
     assert "ersten" not in tr.TOKEN_MISSING
     assert "lesbar" in tr.TOKEN_MISSING and "Einschalten" in tr.TOKEN_MISSING
+    assert "Neu erzeugen" in tr.TOKEN_MISSING
 
 
 # --- Mobil-Tab (#221, PR 5) -----------------------------------------------------------------

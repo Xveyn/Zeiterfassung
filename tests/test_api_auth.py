@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -15,7 +16,8 @@ from src import api_auth, secure_file
 from src.api_auth import (
     ALLOWED_METHODS, ANONYMOUS, SCOPE_LOCAL, SCOPE_MOBILE, TOKEN_FILENAME, AuthResult,
     Denied, Policy, Principal, authorize, authorize_public, check_host_origin, generate_token,
-    load_or_create_token, read_token, require_scope, rotate_token, single_token_verifier,
+    file_token_verifier, load_or_create_token, read_token, require_scope, rotate_token,
+    single_token_verifier,
 )
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -858,3 +860,263 @@ def test_check_host_origin_requires_an_origin_only_on_request():
                              require_origin=False).code == "bad_origin"
     assert check_host_origin({"host": "evil.example"}, policy,
                              require_origin=True).code == "bad_host"   # Host zuerst
+
+
+# --- Prüfer über die Datei (#607) --------------------------------------------
+
+TOKEN_A = "A" * 43
+TOKEN_B = "B" * 43
+OLD_NS = 1_600_000_000 * 10**9                       # 2020: weit außerhalb der Nachlese-Frist
+
+
+def write_token_file(tmp_path, content, *, old=True):
+    path = tmp_path / TOKEN_FILENAME
+    path.write_bytes(content if isinstance(content, bytes) else content.encode("ascii"))
+    path.chmod(0o600)                                # wie die App sie ablegt
+    if old:
+        os.utime(path, ns=(OLD_NS, OLD_NS))
+    return path
+
+
+def test_the_file_verifier_accepts_the_token_in_the_file(tmp_path):
+    write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+
+    assert verify(TOKEN_A) == Principal("local", frozenset({SCOPE_LOCAL}))
+    assert verify(TOKEN_B) is None
+    assert verify("") is None
+
+
+def test_an_externally_changed_token_takes_effect_without_a_restart(tmp_path):
+    path = write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+    assert verify(TOKEN_A) is not None
+
+    tmp = tmp_path / "neu"
+    tmp.write_text(TOKEN_B, encoding="ascii")
+    os.replace(tmp, path)                            # wie ein Skript, das das Token rotiert
+
+    assert verify(TOKEN_A) is None
+    assert verify(TOKEN_B) is not None
+
+
+def test_a_deleted_token_file_refuses_every_token_and_creates_nothing(tmp_path):
+    """Fail-closed: wer die Datei löscht, will den Zugang sperren. Neu angelegt wird erst beim
+    Einschalten der API (`load_or_create_token`), nie im Server-Thread."""
+    path = write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+    assert verify(TOKEN_A) is not None
+
+    path.unlink()
+
+    assert verify(TOKEN_A) is None
+    assert not path.exists()
+    write_token_file(tmp_path, TOKEN_A)
+    assert verify(TOKEN_A) is not None
+
+
+@pytest.mark.parametrize("content", [b"", b"kurz", b"A" * 42, "Ä".encode("utf-16"), b"A" * 2000])
+def test_an_invalid_token_file_refuses_every_token_and_stays_as_it_is(tmp_path, content):
+    path = write_token_file(tmp_path, content)
+    verify = file_token_verifier(str(tmp_path))
+
+    assert verify(TOKEN_A) is None
+    assert verify(content.decode("ascii", errors="replace").strip()) is None
+    assert path.read_bytes() == content
+
+
+@pytest.mark.parametrize("content", [TOKEN_A + "\n", TOKEN_A + "\r\n", "\ufeff" + TOKEN_A])
+def test_the_file_verifier_tolerates_a_newline_and_a_bom_like_read_token(tmp_path, content):
+    write_token_file(tmp_path, content.encode("utf-8"))
+
+    assert file_token_verifier(str(tmp_path))(TOKEN_A) is not None
+    assert read_token(str(tmp_path)) == TOKEN_A
+
+
+def test_an_unchanged_file_is_read_only_once(tmp_path, monkeypatch):
+    write_token_file(tmp_path, TOKEN_A)
+    reads = []
+    real = api_auth._read_token_bytes
+    monkeypatch.setattr(api_auth, "_read_token_bytes", lambda path: reads.append(path) or real(path))
+    verify = file_token_verifier(str(tmp_path))
+
+    for _ in range(3):
+        assert verify(TOKEN_A) is not None
+
+    assert len(reads) == 1
+
+
+def test_a_read_error_is_not_remembered(tmp_path, monkeypatch):
+    """Unter Windows hält ein Virenscanner oder das `os.replace` einer Rotation die Datei kurz
+    fest. Merkte sich der Prüfer dabei die neue Signatur, bliebe es bei 401, obwohl die Datei
+    längst lesbar ist."""
+    path = write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+    assert verify(TOKEN_A) is not None
+    write_token_file(tmp_path, TOKEN_B)
+    os.utime(path, ns=(OLD_NS + 10**9, OLD_NS + 10**9))
+    real = api_auth._read_token_bytes
+
+    def locked(p):
+        raise PermissionError(13, "gesperrt")
+
+    monkeypatch.setattr(api_auth, "_read_token_bytes", locked)
+    assert verify(TOKEN_B) is None
+    assert verify(TOKEN_A) is None                   # fail-closed, auch nicht das alte
+    monkeypatch.setattr(api_auth, "_read_token_bytes", real)
+
+    assert verify(TOKEN_B) is not None
+
+
+def test_a_rewrite_in_place_within_the_same_clock_tick_is_still_seen(tmp_path, monkeypatch):
+    """Gleiche Größe, gleicher Inode, gleiche Änderungs- und Zustandsänderungszeit (grobe
+    Zeitauflösung des Dateisystems, nachgestellt ohne ctime): eine gerade erst geschriebene Datei
+    wird bei der nächsten Anfrage erneut gelesen."""
+    monkeypatch.setattr(api_auth, "_signature",
+                        lambda st: (st.st_ino, st.st_size, st.st_mtime_ns, 0))
+    path = write_token_file(tmp_path, TOKEN_A, old=False)
+    mtime = path.stat().st_mtime_ns
+    verify = file_token_verifier(str(tmp_path))
+    assert verify(TOKEN_A) is not None
+
+    with open(path, "r+b") as f:                    # an Ort und Stelle: Inode bleibt
+        f.write(TOKEN_B.encode("ascii"))
+    os.utime(path, ns=(mtime, mtime))
+
+    assert verify(TOKEN_B) is not None
+    assert verify(TOKEN_A) is None
+
+
+def test_the_file_verifier_logs_a_missing_token_once_per_change(tmp_path, caplog):
+    path = write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+    verify(TOKEN_A)
+    path.unlink()
+
+    with caplog.at_level(logging.INFO, logger="src.api_auth"):
+        for _ in range(3):
+            verify(TOKEN_A)
+        write_token_file(tmp_path, TOKEN_A)
+        verify(TOKEN_A)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert len([m for m in messages if "fehlt" in m]) == 1
+    assert len([m for m in messages if "wieder" in m]) == 1
+    assert not any(TOKEN_A in m for m in messages)
+
+
+def test_a_failing_stat_refuses_and_is_not_remembered(tmp_path, monkeypatch):
+    path = write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+    real_stat = os.stat
+
+    def stat(p, *args, **kwargs):
+        if os.fspath(p) == str(path):
+            raise PermissionError(13, "gesperrt")
+        return real_stat(p, *args, **kwargs)
+
+    monkeypatch.setattr(api_auth.os, "stat", stat)
+    assert verify(TOKEN_A) is None
+    monkeypatch.setattr(api_auth.os, "stat", real_stat)
+
+    assert verify(TOKEN_A) is not None
+
+
+def test_a_file_changing_during_the_read_is_read_again(tmp_path, monkeypatch):
+    """Ein Schreiber kürzt die Datei, während der Prüfer liest, und schreibt sie danach an Ort
+    und Stelle mit gleicher Größe und Änderungszeit zurück: der halbe Stand darf nicht unter der
+    Signatur vor dem Lesen gemerkt werden, sonst bliebe es dauerhaft bei 401. Nachgestellt wie
+    unter Windows, wo `st_ctime_ns` die Erstellzeit ist und sich dabei nicht ändert."""
+    monkeypatch.setattr(api_auth, "_signature",
+                        lambda st: (st.st_ino, st.st_size, st.st_mtime_ns, 0))
+    path = write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+    real = api_auth._read_token_bytes
+
+    def torn(p):
+        os.truncate(path, 0)
+        return b""
+
+    monkeypatch.setattr(api_auth, "_read_token_bytes", torn)
+    assert verify(TOKEN_A) is None
+    monkeypatch.setattr(api_auth, "_read_token_bytes", real)
+    with open(path, "r+b") as f:                    # gleicher Inode, gleiche Größe
+        f.write(TOKEN_A.encode("ascii"))
+    os.utime(path, ns=(OLD_NS, OLD_NS))              # gleiche Änderungszeit wie vorher
+
+    assert verify(TOKEN_A) is not None
+
+
+def test_an_in_place_rewrite_keeping_an_old_mtime_is_still_seen(tmp_path):
+    """`rsync --inplace -t`, `touch -r`, Wiederherstellen: gleicher Inode, gleiche Größe, die
+    alte Änderungszeit. Die Zustandsänderungszeit (ctime) lässt sich nicht zurückstellen."""
+    path = write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+    assert verify(TOKEN_A) is not None
+    time.sleep(0.01)                                 # ctime muss sich messbar ändern
+
+    with open(path, "r+b") as f:
+        f.write(TOKEN_B.encode("ascii"))
+    os.utime(path, ns=(OLD_NS, OLD_NS))
+
+    assert verify(TOKEN_B) is not None
+    assert verify(TOKEN_A) is None
+
+
+def test_the_file_verifier_never_runs_the_slow_hardening(tmp_path, monkeypatch):
+    """Er läuft in den Verbindungs-Threads: kein `icacls` (bis 15 s) und kein Weg über
+    `_harden_existing`."""
+    write_token_file(tmp_path, TOKEN_A)
+    calls = []
+    monkeypatch.setattr(api_auth, "harden_windows_acl", lambda path: calls.append("acl"))
+    monkeypatch.setattr(api_auth, "_harden_existing", lambda path: calls.append("harden"))
+    verify = file_token_verifier(str(tmp_path))
+
+    assert verify(TOKEN_A) is not None
+    assert calls == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX-Rechte")
+def test_a_token_file_readable_by_others_is_tightened(tmp_path, caplog):
+    """Ein Skript mit umask 022 legt die Datei mit 0644 ab; der Loopback-Port steht jedem
+    lokalen Nutzer offen. Unter POSIX ist `chmod` billig, also gleich beim Lesen."""
+    path = write_token_file(tmp_path, TOKEN_A)
+    path.chmod(0o644)
+    verify = file_token_verifier(str(tmp_path))
+
+    with caplog.at_level(logging.INFO, logger="src.api_auth"):
+        assert verify(TOKEN_A) is not None
+        assert verify(TOKEN_A) is not None
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert len([r for r in caplog.records if "andere" in r.getMessage()]) == 1
+
+
+def test_a_file_deleted_between_stat_and_read_counts_as_missing(tmp_path, monkeypatch, caplog):
+    write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+
+    def gone(p):
+        raise FileNotFoundError(2, "weg")
+
+    monkeypatch.setattr(api_auth, "_read_token_bytes", gone)
+    with caplog.at_level(logging.WARNING, logger="src.api_auth"):
+        assert verify(TOKEN_A) is None
+
+    assert any("fehlt" in r.getMessage() for r in caplog.records)
+
+
+def test_an_unreadable_token_names_the_kind_of_error_but_no_path(tmp_path, monkeypatch, caplog):
+    write_token_file(tmp_path, TOKEN_A)
+    verify = file_token_verifier(str(tmp_path))
+
+    def locked(p):
+        raise PermissionError(13, "gesperrt", p)
+
+    monkeypatch.setattr(api_auth, "_read_token_bytes", locked)
+    with caplog.at_level(logging.WARNING, logger="src.api_auth"):
+        verify(TOKEN_A)
+
+    text = caplog.text
+    assert "PermissionError" in text and "13" in text
+    assert str(tmp_path) not in text

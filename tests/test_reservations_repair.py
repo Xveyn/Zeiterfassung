@@ -223,6 +223,113 @@ def test_a_missing_modified_at_becomes_the_time_of_the_repair(tmp_path):
     assert is_utc_stamp(stamp) and stamp >= before
 
 
+WATERMARK = "2029-12-05T08:00:00Z"                              # letzter Kalender-Abgleich
+
+
+def test_with_a_calendar_watermark_the_stamp_lies_just_above_it(tmp_path):
+    """#622: knapp über dem letzten Kalender-Abgleich statt der Reparaturzeit. Der Tag
+    überlebt Fall 4 und verliert gegen jede seither gemachte Änderung vom Handy."""
+    path = write(tmp_path, {DAY: day(modified_at="kaputt")})
+
+    store = ReservationStore(path, calendar_watermark=WATERMARK)
+
+    assert store.get_all_raw()[DAY]["modified_at"] == "2029-12-05T08:00:01Z"
+
+
+def test_a_day_repaired_above_the_watermark_survives_the_calendar_reconcile(tmp_path):
+    path = write(tmp_path, {DAY: day(modified_at="kaputt")})
+
+    raw = ReservationStore(path, calendar_watermark=WATERMARK).get_all_raw()
+    result = reservations_sync.merge_reservations(raw, [], WATERMARK)
+
+    assert result["merged"][DAY]["slots"][0]["start"] == "09:00"
+    assert [c["slot_index"] for c in result["plan"]["create"]] == [0]
+
+
+PAST_WATERMARK = "2020-06-01T08:00:00Z"                         # Abgleich vor der Reparatur
+
+
+def test_a_phone_change_since_the_last_reconcile_beats_the_repaired_day(tmp_path):
+    """Die Handy-Änderung liegt nach dem letzten Abgleich, aber vor der Reparatur: mit der
+    Reparaturzeit als Stempel verlöre sie (#622)."""
+    path = write(tmp_path, {DAY: day(modified_at="kaputt")})
+    store = ReservationStore(path, calendar_watermark=PAST_WATERMARK)
+
+    changed = store.merge_phone({DAY: {"slots": [slot(start="14:00", end="16:00")],
+                                       "modified_at": "2021-01-01T09:30:00Z", "deleted": False}})
+
+    assert changed is True
+    assert store.get(DAY)["slots"][0]["start"] == "14:00"
+
+
+def test_a_phone_change_before_the_last_reconcile_loses_against_the_repaired_day(tmp_path):
+    path = write(tmp_path, {DAY: day(modified_at="kaputt")})
+    store = ReservationStore(path, calendar_watermark=PAST_WATERMARK)
+
+    changed = store.merge_phone({DAY: {"slots": [slot(start="14:00", end="16:00")],
+                                       "modified_at": "2020-05-01T09:30:00Z", "deleted": False}})
+
+    assert changed is False
+    assert store.get(DAY)["slots"][0]["start"] == "09:00"
+
+
+def test_without_any_reconcile_the_stamp_is_the_unknown_one(tmp_path):
+    """Watermark `""` (nie abgeglichen, oder `settings.json` zurückgesetzt): jeder Stempel
+    liegt darüber, der älteste verliert gegen jede Änderung vom Handy."""
+    path = write(tmp_path, {DAY: day(modified_at="kaputt")})
+
+    raw = ReservationStore(path, calendar_watermark="").get_all_raw()
+    result = reservations_sync.merge_reservations(raw, [], "")
+
+    assert raw[DAY]["modified_at"] == "1970-01-01T00:00:00Z"
+    assert DAY in result["merged"]
+
+
+@pytest.mark.parametrize("watermark", [5, "abc", "2029-13-45T08:00:00Z", "2029-12-5T08:00:00Z",
+                                       "9999-12-31T23:59:59Z"])
+def test_an_unusable_watermark_falls_back_to_the_time_of_the_repair(tmp_path, watermark):
+    """Der Watermark kommt aus `settings.json` (Fremddaten). Ein Wurf hier bräche den Start
+    vor dem ersten Fenster ab."""
+    path = write(tmp_path, {DAY: day(modified_at="kaputt")})
+    before = utc_now_iso()
+
+    stamp = ReservationStore(path, calendar_watermark=watermark).get_all_raw()[DAY]["modified_at"]
+
+    assert is_utc_stamp(stamp) and stamp >= before
+
+
+def test_a_valid_stamp_stays_untouched_with_a_watermark(tmp_path):
+    path = write(tmp_path, {DAY: day()})
+
+    store = ReservationStore(path, calendar_watermark=WATERMARK)
+
+    assert store.get_all_raw()[DAY]["modified_at"] == STAMP
+    assert store.repair_notice is None
+
+
+def test_a_day_with_an_event_counts_as_oldest_with_a_watermark_too(tmp_path):
+    entry = day(slots=[slot(gcal_event_id="evA")], modified_at="kaputt")
+    path = write(tmp_path, {DAY: entry})
+
+    raw = ReservationStore(path, calendar_watermark=WATERMARK).get_all_raw()
+
+    assert raw[DAY]["modified_at"] == "1970-01-01T00:00:00Z"
+
+
+def test_main_passes_the_calendar_watermark_to_the_store():
+    """Nur `main.py` baut den Store mit dem Abgleich-Stand; Dev-Server, Demo-Daten und Tests
+    bleiben bei der Reparaturzeit."""
+    import ast
+    import pathlib
+    main_py = pathlib.Path(__file__).resolve().parents[1] / "src" / "main.py"
+    tree = ast.parse(main_py.read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", None) == "ReservationStore"]
+    assert len(calls) == 1
+    keywords = {k.arg: ast.unparse(k.value) for k in calls[0].keywords}
+    assert keywords.get("calendar_watermark") == "settings.get('last_calendar_sync_at')"
+
+
 @pytest.mark.parametrize("bad", [None, "", "MISSING"])
 def test_an_unusable_modified_at_with_an_event_counts_as_oldest(tmp_path, bad):
     """Der Termin im Kalender trägt den Stand: ein Tag unbekannten Alters darf eine neuere

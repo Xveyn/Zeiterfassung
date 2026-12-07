@@ -140,3 +140,34 @@ def test_skipped_entries_are_counted_in_the_log_without_naming_them(tmp_path, ca
         MobileRelayStore(str(path))
     assert "2 unbrauchbare Einträge" in caplog.text
     assert "kurz" not in caplog.text.replace("unbrauchbare", "") and "phone-0003" not in caplog.text
+
+
+def test_all_secrets_lists_every_device_and_reads_without_the_lock(tmp_path):
+    """Für das Abräumen am Relay (#606): Deinstaller und „Zeiterfassung entfernen“."""
+    import threading
+    s = store(tmp_path)
+    s.set("phone-0001", A)
+    s.set("phone-0002", B)
+    held, release = threading.Event(), threading.Event()
+
+    def writer():                                   # ein Schreiber hält die Sperre
+        with s._lock:
+            held.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    held.wait(5)
+    result = []
+    reader = threading.Thread(target=lambda: result.append(s.all_secrets()))
+    reader.start()
+    reader.join(2)
+    release.set()
+    thread.join(5)
+
+    assert not reader.is_alive(), "all_secrets wartet auf die Sperre"
+    assert sorted(result[0]) == [A, B]
+
+
+def test_all_secrets_of_a_missing_file_is_empty(tmp_path):
+    assert store(tmp_path).all_secrets() == []

@@ -30,6 +30,7 @@ import threading
 from typing import Any
 
 from src.json_store import LoadRepair, RepairNotice, atomic_write_json, same_json, scrub_surrogates
+from src.slot_notes import bump_stamp
 from src.time_utils import is_app_day, is_utc_stamp, parse_time, utc_now_iso
 
 # JSON-getragene Records (Audit N8): ein Slot {start, end, kategorie,
@@ -126,15 +127,27 @@ def _repaired_slot(slot: Slot) -> Slot | None:
     return out
 
 
-def _repaired_day(entry: Reservation, now: str) -> tuple[Reservation | None, int]:
+def _repair_stamp(watermark: object, now: str) -> str:
+    """Stempel eines reparierten Tags ohne Kalendertermin (#622): knapp über dem letzten
+    Kalender-Abgleich. So überlebt er Fall 4 (`_merge_one_date`: ein Tag ohne Event, dessen
+    Stempel nicht über dem Watermark liegt, wird verworfen) und verliert gegen jede seither
+    gemachte Änderung vom Handy. `""` (nie abgeglichen): `UNKNOWN_STAMP`, jeder Stempel liegt
+    darüber. `None` (Aufrufer ohne Abgleich-Stand) und ein unbrauchbarer Watermark — er kommt
+    aus `settings.json` — ergeben `now`."""
+    if watermark == "":
+        return UNKNOWN_STAMP
+    bumped = bump_stamp(watermark) if is_utc_stamp(watermark) else None
+    return bumped if bumped is not None else now
+
+
+def _repaired_day(entry: Reservation, stamp: str) -> tuple[Reservation | None, int]:
     """(Tag, an dem kein Leser mehr scheitert, oder `None`; Zahl der verworfenen Slots).
 
     Ein lebender Tag, dem die Reparatur alle Slots nimmt, entfällt: markiert, aber nicht
     löschbar, und der Kalender-Abgleich löschte seine Termine (ohne ihn übernimmt er sie).
     `deleted` behält seine Bedeutung (ein wahrer Wert löschte schon vorher). `modified_at`
     ohne gültigen Stempel: mit Kalendertermin `UNKNOWN_STAMP` (der Termin trägt den Stand),
-    sonst `now` — nicht `""`, der Abgleich verwürfe einen Tag ohne Event, dessen Stempel
-    nicht über seinem Watermark liegt (`_merge_one_date`, Fall 4)."""
+    sonst `stamp` (`_repair_stamp`) — nicht `""`, der Abgleich verwürfe den Tag (Fall 4)."""
     out = scrub_surrogates(entry)
     slots = out.get("slots")
     if isinstance(slots, list):
@@ -148,7 +161,7 @@ def _repaired_day(entry: Reservation, now: str) -> tuple[Reservation | None, int
         return None, lost
     if not is_utc_stamp(out.get("modified_at")):
         has_event = any(isinstance(s.get("gcal_event_id"), str) and s["gcal_event_id"] for s in kept)
-        out["modified_at"] = UNKNOWN_STAMP if has_event else now
+        out["modified_at"] = UNKNOWN_STAMP if has_event else stamp
     return out, lost
 
 
@@ -170,20 +183,23 @@ def _normalize_slot(slot: Slot) -> Slot:
 
 class ReservationStore:
     def __init__(self, filepath: str = "reservations.json",
-                 lock: threading.RLock | None = None) -> None:
+                 lock: threading.RLock | None = None, *,
+                 calendar_watermark: object = None) -> None:
+        """`calendar_watermark`: `last_calendar_sync_at` aus den Einstellungen, nur für den
+        Stempel reparierter Tage beim Laden (`_repair_stamp`)."""
         self.filepath = filepath
         # Geteilter Daten-Lock (Audit H1/H2) — siehe storage.py.
         self._lock = lock if lock is not None else threading.RLock()
         self._data: dict[str, Reservation] = {}
         self._repair = LoadRepair(filepath)
-        self._load()
+        self._load(calendar_watermark)
 
     @property
     def repair_notice(self) -> RepairNotice | None:
         """Gesetzt, wenn `_load` etwas repariert hat; die App zeigt das einmal an."""
         return self._repair.notice
 
-    def _load(self) -> None:
+    def _load(self, calendar_watermark: object = None) -> None:
         """Lädt und repariert (#486): eine unbrauchbare Datei kommt in Quarantäne
         (`LoadRepair.load_object`); Tage ohne Objektform oder Datum der Jahre 2000–2100
         entfallen, die übrigen werden repariert (`_repaired_day`). Danach sichern und
@@ -195,10 +211,10 @@ class ReservationStore:
         self._data = {d: e for d, e in data.items() if is_app_day(d) and isinstance(e, dict)}
         dropped_days = len(data) - len(self._data)
         self._migrate_legacy_reservations()
-        now = utc_now_iso()
+        stamp = _repair_stamp(calendar_watermark, utc_now_iso())
         repaired = dropped_slots = 0
         for date, entry in list(self._data.items()):
-            clean, lost = _repaired_day(entry, now)
+            clean, lost = _repaired_day(entry, stamp)
             dropped_slots += lost
             if clean is None:
                 del self._data[date]

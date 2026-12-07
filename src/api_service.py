@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from src.api_auth import (
-    load_or_create_token, rotate_token, single_token_verifier,
+    file_token_verifier, load_or_create_token, rotate_token,
 )
 from src.api_auth import read_token as read_token_file
 from src.api_routes import ApiContext
@@ -218,7 +218,9 @@ class ApiService:
             return self._status
         if self._closed:                         # Beenden/Entfernen kam dazwischen
             return self._status
-        server = ApiServer(self._context, single_token_verifier(token), port=port)
+        # Der Prüfer liest die Datei selbst und folgt jeder Änderung (#607); `token` sagt nur,
+        # dass es eines gibt.
+        server = ApiServer(self._context, file_token_verifier(self._base_path), port=port)
         try:
             server.start()
         except OSError as exc:
@@ -274,7 +276,8 @@ class ApiService:
                 self._stop_if_closed()
                 return RotateResult(False, REASON_ROTATE_FAILED)
             if self._server is not None:
-                self._server.set_verifier(single_token_verifier(token))
+                # Frischer Prüfer ohne gemerkten Stand: das neue Token gilt ab sofort.
+                self._server.set_verifier(file_token_verifier(self._base_path))
             elif self._status.reason == REASON_TOKEN_UNAVAILABLE:
                 # Das Token war der Grund, warum die API nicht lief: jetzt gibt es
                 # eines, also starten (sonst stünde der Fehler bis zum nächsten apply()).

@@ -15,7 +15,7 @@ import datetime
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from src.changelog import release_notes_for_display
 from src.updater import cached_changelog, read_update_cache, resolve_check_result
@@ -577,15 +577,23 @@ API_AUTH_HINT = (
 
 
 TOKEN_MASK = "•" * 24
-TOKEN_MISSING = "Kein lesbares Token — wird beim Einschalten der API erzeugt."
+TOKEN_MISSING = ("Kein lesbares Token — „Neu erzeugen“ oder das Einschalten der API "
+                 "legt eines an.")
 
 
-def token_buttons_enabled(*, api_on: bool, token_known: bool, busy: bool) -> bool:
-    """Ob „Token kopieren“ und „Neu erzeugen“ bedienbar sind: nur bei
-    eingeschalteter API (Häkchen im Formular), vorhandenem Token und ohne
-    laufende Rotation. Eine Stelle für beide Knöpfe — `set_secondary_button_
-    enabled` dämpft nur die Optik, der Callback bleibt gebunden."""
-    return api_on and token_known and not busy
+class TokenButtons(NamedTuple):
+    copy: bool
+    rotate: bool
+
+
+def token_buttons(*, api_on: bool, token_known: bool, busy: bool) -> TokenButtons:
+    """Ob „Token kopieren“ und „Neu erzeugen“ bedienbar sind: nur bei eingeschalteter API
+    (Häkchen im Formular) und ohne laufende Rotation; Kopieren braucht dazu ein lesbares
+    Token. „Neu erzeugen“ ist der Ausweg, wenn die Datei fehlt oder ungültig ist: die
+    laufende API lehnt dann jede Anfrage ab (#607). Eine Stelle für beide Knöpfe —
+    `set_secondary_button_enabled` dämpft nur die Optik, der Callback bleibt gebunden."""
+    usable = api_on and not busy
+    return TokenButtons(copy=usable and token_known, rotate=usable)
 
 
 def token_label_view(*, token_known: bool, notice: str | None) -> tuple[str, str]:

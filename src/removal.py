@@ -31,7 +31,7 @@ import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
-from src import box_relay, desktop_entry, oauth_utils, secret_migration, self_update
+from src import box_relay, desktop_entry, oauth_utils, push_relay, secret_migration, self_update
 from src.autostart import disable_autostart, macos_plist_path
 
 log = logging.getLogger(__name__)
@@ -76,7 +76,7 @@ KEYRING_HINT = (
     "Der Schlüsselbund wird nicht nachgeprüft: Bleibt dort ein Eintrag "
     "„Zeiterfassung“ stehen, entferne ihn von Hand.")
 KEYRING_STEP = "Schlüsselbund-Einträge"
-BOX_STEP = "Relay-Boxen"
+RELAY_STEP = "Relay-Boxen und Push-Geräte"
 GOOGLE_PERMISSIONS_URL = "https://myaccount.google.com/permissions"
 TRANSLOCATION_MARKER = "/AppTranslocation/"
 TRANSLOCATION_HINT = (
@@ -124,15 +124,30 @@ def _remove_all(paths: Iterable[str]) -> None:
         raise OSError("; ".join(failures))
 
 
-def _forget_boxes(base_path: str) -> str | None:
-    """Löscht die Boxen am Relay (Netz — nur über `run_removal` im Worker, nie beim Planen).
-    Ein Hinweis, wenn Boxen nicht erreicht wurden: sie verfallen am Relay von selbst."""
-    missed = secret_migration.forget_boxes(os.path.join(base_path, "mobile_box.json"))
-    if not missed:
-        return None
-    noun = "Box" if missed == 1 else "Boxen"
-    return (f"{missed} {noun} am Relay nicht erreicht — "
-            f"{'sie verfällt' if missed == 1 else 'sie verfallen'} nach {box_relay.BOX_IDLE_DAYS} Tagen von selbst")
+PHONE_PUSH_HINT = (
+    "am Handy die Benachrichtigungen ausschalten oder die Web-App trennen, sonst meldet "
+    "sie sich beim nächsten Speichern am Relay neu an")
+
+
+def _forget_relay(base_path: str) -> str | None:
+    """Löscht Boxen und Push-Geräte am Relay (Netz — nur über `run_removal` im Worker, nie beim
+    Planen). Ein Hinweis nennt nicht gelöschte (sie verfallen am Relay von selbst) und, sobald es
+    Push-Geräte gab, was am Handy zu tun ist: die Web-App meldet sich sonst neu an (#606)."""
+    result = secret_migration.forget_relay(base_path)
+    notes = []
+    if result.missed_boxes:
+        noun = "Box" if result.missed_boxes == 1 else "Boxen"
+        verb = "sie verfällt" if result.missed_boxes == 1 else "sie verfallen"
+        notes.append(f"{result.missed_boxes} {noun} am Relay nicht gelöscht — "
+                     f"{verb} nach {box_relay.BOX_IDLE_DAYS} Tagen ohne Nutzung von selbst")
+    if result.missed_devices:
+        noun = "Push-Gerät" if result.missed_devices == 1 else "Push-Geräte"
+        verb = "es verfällt" if result.missed_devices == 1 else "sie verfallen"
+        notes.append(f"{result.missed_devices} {noun} am Relay nicht gelöscht — "
+                     f"{verb} nach {push_relay.PUSH_IDLE_DAYS} Tagen ohne Aktualisierung von selbst")
+    if result.devices:
+        notes.append(PHONE_PUSH_HINT)
+    return "; ".join(notes) or None
 
 
 def _glob(base_path: str, pattern: str) -> list[str]:
@@ -236,9 +251,10 @@ def plan_removal(base_path: str, with_data: bool, system: str,
     if system not in ("Darwin", "Linux"):
         return []
     steps: list[Step] = [
-        (KEYRING_STEP, lambda: secret_migration.forget_all(base_path, boxes=False)),
-        # Vor dem Löschen der Zugangsdaten: `mobile_box.json` trägt die Geheimnisse.
-        (BOX_STEP, lambda: _forget_boxes(base_path)),
+        (KEYRING_STEP, lambda: secret_migration.forget_all(base_path, relay=False)),
+        # Vor dem Löschen der Zugangsdaten: `mobile_box.json` und `mobile_relay.json` tragen
+        # die Geheimnisse.
+        (RELAY_STEP, lambda: _forget_relay(base_path)),
         ("Autostart",
          _remove_macos_autostart if system == "Darwin"
          else lambda: disable_autostart(system)),

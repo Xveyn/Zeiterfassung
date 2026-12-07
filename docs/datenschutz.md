@@ -56,14 +56,14 @@ der Handy-Erfassung nennt den Relay. Derselbe Hinweis steht in `known-limitation
     oder der Koppel-Dialog schließt, ohne dass ein Handy gekoppelt hat (die dafür angelegte Box),
   - wenn sich ein Handy **selbst trennt** (Web-App: Einstellungen → Verbindung → „Trennen und lokale Daten
     löschen“), sobald der Desktop die Abmeldung erhält (über den Relay liegt sie bis dahin in der Box),
-  - bei **„Zeiterfassung entfernen“** (macOS/Linux) im Schritt „Relay-Boxen“, vor dem Löschen der
+  - bei **„Zeiterfassung entfernen“** (macOS/Linux) im Schritt „Relay-Boxen und Push-Geräte“, vor dem Löschen der
     Zugangsdaten,
   - bei der **Deinstallation unter Windows** über `--forget-secrets`, ebenfalls bevor die Dateien gelöscht
     werden.
 - Alles davon ist best effort: ist der Relay nicht erreichbar, wird lokal trotzdem aufgeräumt, und eine nicht
-  erreichte Box verfällt nach 14 Tagen Leerlauf von selbst. Der Schritt „Relay-Boxen“ nennt die Zahl der
-  nicht erreichten Boxen. Nach dem ersten Ausfall versucht er die übrigen nicht mehr einzeln (sonst dauerte
-  das Entfernen bei totem Netz je Box eine volle Wartezeit) und zählt sie mit.
+  gelöschte Box verfällt nach 14 Tagen Leerlauf von selbst. Der Schritt „Relay-Boxen und Push-Geräte“ nennt die Zahl
+  der nicht gelöschten Boxen und Push-Geräte. Löscht der Relay eines davon nicht, versucht er die übrigen nicht mehr
+  einzeln (sonst dauerte das Entfernen bei totem Netz je Eintrag eine volle Wartezeit) und zählt sie mit.
 - Die Oberfläche sagt es: der Widerruf-Dialog nennt die Box am Relay (mit der Frist von 14 Tagen, falls der
   Relay nicht erreichbar ist) und was das Handy danach zeigt; der Koppel-Dialog warnt vor dem fotografierten QR-Code.
 
@@ -71,8 +71,10 @@ der Handy-Erfassung nennt den Relay. Derselbe Hinweis steht in `known-limitation
 Einträge, je mit verschlüsseltem Text. Ein neuer Zeitplan ersetzt den alten, Vergangenes fällt heraus. Ein
 Push-Objekt räumt sich selbst auf, wenn es 90 Tage ohne Aktualisierung bleibt (`idleDays`), und sofort, wenn der
 Push-Dienst das Abo als erloschen meldet. Gelöscht wird es außerdem (`DELETE /v1/device`, best effort), wenn das
-Handy die Benachrichtigungen ausschaltet oder sich trennt und wenn der Desktop das Gerät widerruft.
-„Zeiterfassung entfernen“ löscht nur das Relay-Geheimnis am Rechner; das Objekt verfällt dann am Relay.
+Handy die Benachrichtigungen ausschaltet oder sich trennt, wenn der Desktop das Gerät widerruft und wenn
+„Zeiterfassung entfernen“ läuft oder die App unter Windows deinstalliert wird. Sendet das Handy danach noch
+einen Zeitplan, legt es sein Push-Objekt neu an; der Schritt „Relay-Boxen und Push-Geräte“ sagt deshalb, am
+Handy die Benachrichtigungen auszuschalten oder die Web-App zu trennen.
 
 ## 3. Plattform-Logs
 

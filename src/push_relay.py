@@ -2,9 +2,10 @@
 """Das Relay-Objekt eines Handys abräumen (#331), Tk-frei, stdlib-only.
 
 Der Push-Relay (`relay/`, ein Cloudflare Worker) hält je Handy ein Objekt mit Abo und Zeitplan. Es
-räumt sich nach 90 Tagen selbst auf; beim **Widerruf** eines Geräts löscht der Desktop es sofort
-(`DELETE /v1/device`, das Geheimnis des Handys als Bearer). Best effort: ist der Relay nicht
-erreichbar, bleibt der Widerruf gültig und das Objekt verfällt von selbst. `delete_device` wirft
+räumt sich nach 90 Tagen ohne Aktualisierung selbst auf; beim **Widerruf** eines Geräts, beim
+Entfernen der App und bei der Deinstallation löscht der Desktop es sofort (`DELETE /v1/device`, das
+Geheimnis des Handys als Bearer). Best effort: ist der Relay nicht erreichbar, bleibt der Widerruf
+gültig und das Objekt verfällt von selbst. `delete_device` wirft
 deshalb nie und loggt weder das Geheimnis noch den Text einer Ausnahme (er könnte es enthalten).
 Blockiert (Netz): nur im Worker aufrufen.
 """
@@ -22,6 +23,9 @@ log = logging.getLogger(__name__)
 # Muss mit `RELAY_URL` in `pwa/relay-client.js` übereinstimmen (ein Test hält beide zusammen).
 RELAY_URL = "https://zeiterfassung-push.svenbirkendahl.workers.dev"
 TIMEOUT_S = 10.0
+# So lange nach der letzten Aktualisierung räumt sich ein Push-Gerät am Relay selbst auf
+# (`idleDays` in `relay/src/validate.js`, ein Test hält beide zusammen).
+PUSH_IDLE_DAYS = 90
 USER_AGENT = "Zeiterfassung (Push-Relay)"
 
 

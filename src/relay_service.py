@@ -265,8 +265,8 @@ class RelayService:
         Ein Gerät, das inzwischen (wieder) gekoppelt und nicht widerrufen ist, bleibt.
 
         **`None` heißt „alle widerrufenen oder unbekannten“, nicht „alle“.** Ein bedingungsloses
-        Abräumen („Zeiterfassung entfernen“, `--forget-secrets`) nutzt `MobileBoxStore` und
-        `box_relay.delete_box` direkt."""
+        Abräumen („Zeiterfassung entfernen“, `--forget-secrets`) läuft über
+        `secret_migration.forget_relay`."""
         dropped: list[str] = []
         with self._pair_lock:
             known = set(self._boxes.known_ids()) | set(self._unbound)

@@ -389,9 +389,10 @@ Eintrag der 30-Sekunden-Watchdog, und die Zeiten summieren sich (Token, jeder
 Webhook, jedes SMTP-Konto und jeder Geräteschlüssel eines Handys
 `mobile:<id>` im Schlüsselbund) — die Deinstallation steht dann
 entsprechend lange ohne sichtbaren Fortschritt. Dazu löscht `--forget-secrets`
-die Relay-Boxen der Handys; ist der Relay nicht erreichbar, wartet es dafür
-einmal bis zu 10 Sekunden und versucht die übrigen Boxen nicht mehr (sie
-verfallen am Relay von selbst).
+die Relay-Boxen und die Push-Geräte der Handys (#606); ist der Relay nicht
+erreichbar, wartet es dafür einmal bis zu 10 Sekunden und versucht die übrigen
+nicht mehr (sie verfallen am Relay von selbst). Ein Handy, das danach noch einen
+Zeitplan sendet, legt sein Push-Objekt neu an.
 Sie läuft danach normal weiter, die betroffenen Einträge bleiben stehen.
 
 ### macOS/Linux haben keinen Uninstaller
@@ -430,11 +431,16 @@ Grenzen:
 - Die Programmdatei löscht die App nicht (Linux: `$APPIMAGE`, macOS: `.app`).
   Unter Linux ist der Ablauf geprüft (2026-11-26, abgeschottet neben einer
   echten Installation, #50), unter macOS nicht auf einem Mac.
-- Push-Objekte am Relay (Erinnerungen) löscht der Schritt nicht: das lokale
-  Relay-Geheimnis geht mit den Zugangsdaten, das Objekt verfällt am Relay
-  nach 90 Tagen ohne Aktualisierung. Wer es sofort los sein will, schaltet
-  vorher am Handy die Benachrichtigungen aus oder widerruft das Gerät in
-  Einstellungen → Mobil.
+- Push-Objekte am Relay (Erinnerungen) sind nur weg, wenn der Relay das
+  Löschen bestätigt (#606, ebenso die Deinstallation unter Windows); antwortet
+  er nicht oder mit einem Fehler, versucht der Schritt die übrigen nicht mehr,
+  nennt ihre Zahl, und sie verfallen am Relay nach 90 Tagen ohne
+  Aktualisierung. Bis dahin kann das Handy weiter Erinnerungen bekommen. Ein
+  Handy, das danach noch einen Zeitplan sendet (Web-App geöffnet, Eintrag
+  gespeichert), legt sein Objekt neu an; dauerhaft weg ist es erst, wenn am
+  Handy die Benachrichtigungen aus sind oder die Web-App getrennt ist. Der
+  Schritt sagt das, sobald es Push-Geräte gab. Die Deinstallation unter
+  Windows sagt es nicht (sie zeigt keine Zusammenfassung).
 
 ## macOS: kein Selbst-Update
 
@@ -485,15 +491,25 @@ Augenhöhe mit den anderen beiden Plattformen.
   App nicht exklusiv: auch dort kann ein anderer Nutzer desselben Rechners den Port vor
   der App belegen (`port_in_use`), oder ein fremder Prozess antwortet unter dem Port.
   Clients verbinden mit `127.0.0.1`, nicht mit `localhost` (gebunden ist nur IPv4).
-- **Das Token wird beim Start der API gelesen.** Ein extern gelöschtes, geändertes oder
-  rotiertes `api-token` wirkt erst nach einem Neustart der App oder nach Aus- und
-  Wiedereinschalten der API; „Neu erzeugen“ im Tab schreibt dagegen die Datei und tauscht
-  den Prüfer des laufenden Servers. Der Tab liest die Datei und kann deshalb vom laufenden
-  Server abweichen. Die Datei muss ASCII sein (ein UTF-8-BOM und ein Zeilenumbruch werden
+- **Ein gelöschtes oder ungültiges Token sperrt die API, legt aber nicht von selbst ein neues an.**
+  Ein extern geändertes oder rotiertes `api-token` gilt ab der nächsten Anfrage (#607). Fehlt
+  die Datei oder ist sie ungültig, lehnt die laufende API jede Anfrage ab (401), der Status
+  zeigt aber weiter „läuft“; ein neues Token entsteht mit „Neu erzeugen“ im Tab, beim Aus- und
+  Wiedereinschalten der API oder beim nächsten Start der App. Ist die Datei nur kurz nicht
+  lesbar (Virenscanner), scheitert nur die Anfrage in diesem Moment.
+  Die Datei muss ASCII sein (ein UTF-8-BOM und ein Zeilenumbruch werden
   toleriert); UTF-16, wie ihn Windows PowerShell 5.1 mit `>` schreibt, gilt als ungültig und
-  wird durch ein neues Token ersetzt. Ein BOM bleibt in der Datei stehen: ein Skript, das
+  wird erst mit „Neu erzeugen“ oder beim nächsten Einschalten durch ein neues Token ersetzt.
+  Ein BOM bleibt in der Datei stehen: ein Skript, das
   sie roh einliest (`cat`), schickt es mit und bekommt 401 — BOM-fähig lesen oder im Tab
   „Neu erzeugen“ (das schreibt die Datei sauber).
+- **Wer das Token per Skript schreibt, schreibt es mit eingeschränkten Rechten.** Unter Linux
+  und macOS zieht die App eine für andere lesbare Datei beim nächsten Lesen auf 0600; unter
+  Windows erbt die Datei die Rechte des Datenordners, die eigene ACL setzt die App erst beim
+  nächsten Einschalten der API. Ersetzt ein Skript die Datei unter Windows genau in dem
+  Moment, in dem die App sie liest, scheitert das Ersetzen (Datei in Benutzung): das Skript
+  sollte es wiederholen. Nach jeder Änderung liest die App die Datei zwei Sekunden lang bei
+  jeder Anfrage neu, danach nur noch nach einer Änderung.
 - **Last.** Höchstens 32 gleichzeitige Verbindungen, jede mit 15 s Gesamtfrist;
   weitere werden sofort geschlossen. Ein lokaler Prozess kann damit die **API**
   zeitweise blockieren (angenommen wird vor der Auth), nicht aber die App. Eine
@@ -726,9 +742,10 @@ läuft.
   bisher (Desktop-Toasts, Erfassung, Abgleich).
 - **Keine Konten:** das Geheimnis erzeugt das Handy. Es gibt kein Passwort, das man verlieren könnte, aber
   auch keinen Weg, ein verlorenes Gerät vom Relay aus zu sperren; der Desktop löscht beim Widerruf eines
-  Geräts dessen Relay-Objekt (best effort), sonst räumt es sich nach 90 Tagen selbst auf. Das gilt nicht für
-  Geräte, die der Desktop nach 30 Tagen über den Ablauf hinaus vergisst: ihr Geheimnis wird lokal entfernt,
-  das Objekt verfällt am Relay nach 90 Tagen.
+  Geräts dessen Relay-Objekt (best effort), ebenso beim Entfernen der App und bei der Deinstallation
+  (#606); sonst räumt es sich nach 90 Tagen selbst auf. Das gilt nicht für Geräte, die der Desktop nach
+  30 Tagen über den Ablauf hinaus vergisst: ihr Geheimnis wird lokal entfernt, das Objekt verfällt am Relay
+  nach 90 Tagen.
 - **Missbrauch ist begrenzt, nicht verhindert:** jede Absender-Adresse darf höchstens 30 Anfragen pro
   Minute stellen (Rate-Limit-Binding, zählt je Cloudflare-Standort und großzügig). Das hält Einzelne vom
   Massenanlegen von Geräten ab. Viele verteilte Adressen können das Tageslimit von 100.000 Anfragen trotzdem
@@ -980,7 +997,7 @@ Die drei Stores reparieren eine beschädigte Datei beim Laden nach demselben Mus
 
 - **Eine verworfene Urlaubsperiode verschwindet auch aus dem Google Kalender.** Eine Periode ohne gültigen Zeitraum (Datum fehlt, liegt außerhalb der Jahre 2000–2100 oder `from` nach `to`) entfällt. Ist der Urlaubs-Push an, löscht der nächste Abgleich ihren Termin, weil er jeden App-Termin ohne lebende Periode löscht. Der Zeitraum steht noch in der Kopie; neu eintragen muss man ihn von Hand.
 - **Ein verworfener Reservierungs-Slot kommt nur zurück, wenn sein ganzer Tag entfällt.** Ein Slot ohne lesbare Uhrzeit (fehlt oder ist kein `HH:MM`) wird verworfen. Bleibt dem Tag damit kein Slot, entfällt der ganze Tag, und der nächste Abgleich übernimmt seine Termine wieder aus dem Google Kalender. Behält der Tag andere Slots, gilt er als aktueller Stand, und der Abgleich löscht den Termin des verworfenen Slots. Ohne Kalendertermin steht der Slot nur noch in der Kopie.
-- **Ein reparierter Reservierungstag mit unbrauchbarem Zeitstempel gilt als gerade geändert.** Ohne Kalendertermin bekommt er die Zeit der Reparatur und gewinnt damit gegen eine ältere Änderung desselben Tags vom Handy, die noch nicht abgeglichen war. Mit Termin gilt er als ältester Stand, und der Kalender entscheidet.
+- **Ein reparierter Reservierungstag mit unbrauchbarem Zeitstempel gilt als zuletzt beim Kalender-Abgleich geändert.** Ohne Kalendertermin bekommt er einen Stempel eine Sekunde nach dem letzten Abgleich (#622); eine seither gemachte Änderung desselben Tags vom Handy gewinnt, eine noch ältere, nicht abgeglichene verliert. Ohne je einen Abgleich gilt er als ältester Stand, ebenso mit Kalendertermin (dann entscheidet der Kalender). Ist der gespeicherte Zeitpunkt des Abgleichs selbst unbrauchbar, bekommt der Tag die Zeit der Reparatur.
 - **Falsche, aber lesbare Werte bleiben stehen.** Die Reparatur macht die Datei für die App wieder lesbar, Fachregeln prüft sie nicht:
   - Ein Reservierungs-Slot, dessen Ende nicht nach dem Beginn liegt (17:00–09:00), übersteht die Reparatur. Den Termin dazu lehnt Google voraussichtlich ab (nicht geprüft); dann scheitert der Kalender-Abgleich, bis der Slot korrigiert oder gelöscht ist.
   - Bei Urlaub wird `days` nicht gegen den Zeitraum geprüft: ein Tag außerhalb von `from`–`to` zählt in den Summen mit, ein fehlender zählt 0, und eine lebende Periode mit leerem `days` ist im Kalender unsichtbar, blockiert aber Überschneidungen beim Anlegen. Abhilfe: die Periode in „Urlaub verwalten“ löschen und neu anlegen.

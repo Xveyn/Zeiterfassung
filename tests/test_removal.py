@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from src import box_relay, removal
+from src import box_relay, push_relay, removal
 from src.removal import StepResult
 
 
@@ -60,7 +60,7 @@ def test_plan_linux_with_data_in_order(tmp_path):
     steps = removal.plan_removal(str(tmp_path), True, "Linux",
                                  pending_update_path="/x/.u")
     assert _names(steps) == [
-        "Schlüsselbund-Einträge", "Relay-Boxen", "Autostart", "Menüeintrag",
+        "Schlüsselbund-Einträge", "Relay-Boxen und Push-Geräte", "Autostart", "Menüeintrag",
         "Vorbereitetes Update", "Zugangsdaten",
         "Zeiten, Einstellungen und Protokoll", "Datenordner",
     ]
@@ -68,7 +68,8 @@ def test_plan_linux_with_data_in_order(tmp_path):
 
 def test_plan_macos_has_no_menu_entry_step(tmp_path):
     steps = removal.plan_removal(str(tmp_path), False, "Darwin")
-    assert _names(steps) == ["Schlüsselbund-Einträge", "Relay-Boxen", "Autostart", "Zugangsdaten"]
+    assert _names(steps) == ["Schlüsselbund-Einträge", "Relay-Boxen und Push-Geräte", "Autostart",
+                             "Zugangsdaten"]
 
 
 def test_plan_without_data_skips_data_and_folder(tmp_path):
@@ -880,7 +881,7 @@ def test_removal_deletes_all_boxes_before_credentials(tmp_path, quiet, monkeypat
     assert seen == [(pending, True), (device, True)]
     assert all(r.ok for r in results), results
     assert not (tmp_path / "mobile_box.json").exists()
-    assert [r.name for r in results].index(removal.BOX_STEP) < [r.name for r in results].index("Zugangsdaten")
+    assert [r.name for r in results].index(removal.RELAY_STEP) < [r.name for r in results].index("Zugangsdaten")
 
 
 def test_removal_continues_when_relay_unreachable(tmp_path, quiet, monkeypatch):
@@ -893,7 +894,7 @@ def test_removal_continues_when_relay_unreachable(tmp_path, quiet, monkeypatch):
 
     assert all(r.ok for r in results), results
     assert not (tmp_path / "token.json").exists()
-    box = next(r for r in results if r.name == removal.BOX_STEP)
+    box = next(r for r in results if r.name == removal.RELAY_STEP)
     assert "2" in box.note and "14 Tagen" in box.note
     text = removal.format_summary(results, None, False)
     assert "14 Tagen" in text
@@ -912,24 +913,122 @@ def test_removal_with_unreadable_box_file_does_not_overwrite_it(tmp_path, quiet,
 
     monkeypatch.setattr("src.mobile_box_store.load_json_or_quarantine", boom)
     steps = dict(removal.plan_removal(str(tmp_path), False, "Linux"))
-    steps[removal.BOX_STEP]()                    # wirft nicht, Datei bleibt unberührt
+    steps[removal.RELAY_STEP]()                    # wirft nicht, Datei bleibt unberührt
     assert calls == []
     assert (tmp_path / "mobile_box.json").read_bytes() == before
 
 
+def _recorder(calls):
+    """Schreibt mit statt zu werfen: einen `AssertionError` finge der Catch-all des Abräumens
+    als „nicht gelöscht“ ab, der Test bemerkte den Aufruf nie."""
+    return lambda s: calls.append(s) or True
+
+
 def test_removal_without_box_file_makes_no_network_call(tmp_path, quiet, monkeypatch):
-    monkeypatch.setattr(box_relay, "delete_box",
-                        lambda s: (_ for _ in ()).throw(AssertionError("Netz")))
+    calls = []
+    monkeypatch.setattr(box_relay, "delete_box", _recorder(calls))
+    monkeypatch.setattr(push_relay, "delete_device", _recorder(calls))
     results = removal.execute_removal(str(tmp_path), False, "Linux")
-    assert all(r.ok and not r.note for r in results if r.name == removal.BOX_STEP)
+    assert all(r.ok and not r.note for r in results if r.name == removal.RELAY_STEP)
+    assert calls == []
 
 
 def test_plan_removal_makes_no_network_call(tmp_path, quiet, monkeypatch):
     pending, device = _box_secrets()
     _write_boxes(tmp_path, pending, device)
-    monkeypatch.setattr(box_relay, "delete_box",
-                        lambda s: (_ for _ in ()).throw(AssertionError("Netz beim Planen")))
+    _write_push(tmp_path, PUSH_SECRET)
+    calls = []
+    monkeypatch.setattr(box_relay, "delete_box", _recorder(calls))
+    monkeypatch.setattr(push_relay, "delete_device", _recorder(calls))
     removal.plan_removal(str(tmp_path), False, "Linux")
+    assert calls == []
+
+
+# --- Push-Geräte am Relay (#606) --------------------------------------------
+
+PUSH_SECRET = "P" * 43
+
+
+def _write_push(base, *secrets):
+    from src.mobile_relay_store import MobileRelayStore
+    relay = MobileRelayStore(str(base / "mobile_relay.json"))
+    for index, secret in enumerate(secrets, start=1):
+        relay.set(f"phone-{index:04d}", secret)
+
+
+def test_removal_deletes_the_push_devices_before_credentials(tmp_path, quiet, monkeypatch):
+    _populate(tmp_path)
+    _write_push(tmp_path, PUSH_SECRET)
+    seen = []
+    monkeypatch.setattr(push_relay, "delete_device",
+                        lambda s: seen.append((s, (tmp_path / "mobile_relay.json").exists())) or True)
+
+    results = removal.execute_removal(str(tmp_path), False, "Linux")
+
+    assert seen == [(PUSH_SECRET, True)]
+    assert all(r.ok for r in results), results
+    assert not (tmp_path / "mobile_relay.json").exists()
+
+
+def test_after_deleting_push_devices_the_summary_names_what_to_do_on_the_phone(
+        tmp_path, quiet, monkeypatch):
+    """Die Web-App legt ihr Push-Objekt beim nächsten Zeitplan neu an: ein ✓ allein ließe
+    glauben, die Erinnerungen hörten auf."""
+    _write_push(tmp_path, PUSH_SECRET)
+    monkeypatch.setattr(push_relay, "delete_device", lambda s: True)
+
+    results = removal.execute_removal(str(tmp_path), False, "Linux")
+
+    step = next(r for r in results if r.name == removal.RELAY_STEP)
+    assert step.ok and "Handy" in step.note and "Benachrichtigungen" in step.note
+    assert "nicht gelöscht" not in step.note
+
+
+def test_unreached_push_devices_are_named_with_their_period(tmp_path, quiet, monkeypatch, caplog):
+    import logging
+    _populate(tmp_path)
+    _write_push(tmp_path, PUSH_SECRET, "Q" * 43)
+    monkeypatch.setattr(push_relay, "delete_device", lambda s: False)
+
+    with caplog.at_level(logging.DEBUG):
+        results = removal.execute_removal(str(tmp_path), False, "Linux")
+
+    step = next(r for r in results if r.name == removal.RELAY_STEP)
+    assert step.ok and "2 Push-Geräte am Relay nicht gelöscht" in step.note
+    assert "90 Tagen ohne Aktualisierung" in step.note
+    assert "Box" not in step.note
+    blob = repr(results) + caplog.text + removal.format_summary(results, None, False)
+    assert PUSH_SECRET not in blob
+
+
+def test_an_unreachable_relay_names_boxes_and_push_devices_without_waiting_twice(
+        tmp_path, quiet, monkeypatch):
+    pending, device = _box_secrets()
+    _populate(tmp_path)
+    _write_boxes(tmp_path, pending, device)
+    _write_push(tmp_path, PUSH_SECRET)
+    monkeypatch.setattr(box_relay, "delete_box", lambda s: False)
+    pushed = []
+    monkeypatch.setattr(push_relay, "delete_device", _recorder(pushed))
+
+    results = removal.execute_removal(str(tmp_path), False, "Linux")
+
+    assert pushed == []                              # keine zweite Wartezeit
+    step = next(r for r in results if r.name == removal.RELAY_STEP)
+    assert "2 Boxen" in step.note and "14 Tagen" in step.note
+    assert "1 Push-Gerät " in step.note and "90 Tagen" in step.note
+
+
+def test_the_keyring_step_leaves_the_relay_to_its_own_step(tmp_path, monkeypatch):
+    """Sonst liefe der Relay zweimal, und der Hinweis des eigenen Schritts fehlte."""
+    calls = []
+    monkeypatch.setattr(removal.secret_migration, "forget_all",
+                        lambda base, **kwargs: calls.append(kwargs))
+    steps = dict(removal.plan_removal(str(tmp_path), False, "Linux"))
+
+    steps[removal.KEYRING_STEP]()
+
+    assert calls == [{"relay": False}]
 
 
 def test_removal_never_shows_or_logs_box_secrets(tmp_path, quiet, monkeypatch, caplog):
