@@ -36,8 +36,8 @@ from src.pwa_constants import PWA_URL
 
 SUBPROTOCOL: Final[str] = "zeit.v1"
 # Es gilt `MAX_FRAME` ≤ `maxFrame` des Relays ≤ `MAX_RECEIVE_FRAME` (#538): keine eigene Nachricht wird
-# abgelehnt, und keine, die der Relay zustellt, schließt hier die Verbindung (ein Handy oder Desktop bis 1.30.1
-# sendet bis 1 MiB). Warum die Grenzen auseinanderliegen: relay/CLAUDE.md, „maxFrame“.
+# abgelehnt, und keine, die der Relay zustellt, schließt hier die Verbindung. Warum die Empfangsgrenze über der des
+# Relays liegt: relay/CLAUDE.md, „maxFrame“.
 MAX_FRAME: Final[int] = 262_144            # ganze gesendete Nachricht samt Typ-Byte
 MAX_PAYLOAD: Final[int] = MAX_FRAME - 1    # Nutzbytes eines `put`
 MAX_RECEIVE_FRAME: Final[int] = 1_048_576

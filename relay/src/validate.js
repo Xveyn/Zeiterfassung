@@ -14,7 +14,7 @@ export const LIMITS = {
   // (Begründung in relay/CLAUDE.md, „Selbstreinigung“).
   boxIdleDays: 14,
   testCooldownSeconds: 10, // so lange nach einem gelungenen Test sperrt die Testroute dieses Gerät
-  maxFrame: 1_048_576,     // Bytes einer WebSocket-Nachricht der Box
+  maxFrame: 262_144,       // Bytes einer WebSocket-Nachricht der Box (256 KiB, #538)
   // `put` je Socket und Minute (Token-Eimer, Stoß bis zu diesem Wert). Ein Socket mit gültigem Geheimnis
   // könnte sonst das gemeinsame Schreibkontingent des Free-Plans (100 000 Zeilen/Tag) leeren und das
   // Objekt dauerhaft wach halten. Darüber schließt die Box mit 1008.

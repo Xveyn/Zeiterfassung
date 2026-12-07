@@ -5,8 +5,8 @@
 // `test/fixtures/relay-frames.json`. Die Box selbst: `relay/src/frames.js`.
 export const SUBPROTOCOL = 'zeit.v1';
 // Es gilt `MAX_FRAME` ≤ `LIMITS.maxFrame` des Relays ≤ `MAX_RECEIVE_FRAME` (#538): keine eigene Nachricht wird
-// abgelehnt, und keine, die der Relay zustellt, ist hier zu groß (ein Desktop bis 1.30.1 sendet bis 1 MiB).
-// Warum die Grenzen auseinanderliegen: relay/CLAUDE.md, „maxFrame“.
+// abgelehnt, und keine, die der Relay zustellt, ist hier zu groß. Warum die Empfangsgrenze über der des Relays
+// liegt: relay/CLAUDE.md, „maxFrame“.
 export const MAX_FRAME = 262_144;            // ganze gesendete Nachricht samt Typ-Byte
 export const MAX_PAYLOAD = MAX_FRAME - 1;    // Nutzbytes eines `put`
 export const MAX_RECEIVE_FRAME = 1_048_576;

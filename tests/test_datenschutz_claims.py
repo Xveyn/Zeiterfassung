@@ -48,9 +48,14 @@ def test_every_box_retention_in_the_doc_matches_the_relay():
 
 def test_message_size_matches_the_relay():
     in_code = _js_limit("maxFrame")
-    in_doc = _doc_number(r"höchstens 1 MiB \((\d+) Bytes\)", "die Größe je Nachricht")
-    assert in_doc == in_code, f"datenschutz.md sagt {in_doc} Bytes, validate.js maxFrame ist {in_code}."
-    assert in_code == 1024 * 1024, "maxFrame ist nicht mehr 1 MiB: der Text `1 MiB` im Dokument stimmt nicht mehr."
+    pattern = r"Größe je Nachricht: höchstens (\d+) KiB \((\d+) Bytes\)"
+    match = re.search(pattern, DOC)
+    assert match, (
+        "Parser gescheitert: docs/datenschutz.md nennt die Größe je Nachricht nicht mehr in der erwarteten "
+        f"Form (Muster: {pattern!r}).")
+    kib, in_bytes = int(match.group(1)), int(match.group(2))
+    assert in_bytes == in_code, f"datenschutz.md sagt {in_bytes} Bytes, validate.js maxFrame ist {in_code}."
+    assert kib * 1024 == in_code, f"datenschutz.md sagt {kib} KiB, validate.js maxFrame ist {in_code} Bytes."
 
 
 def test_the_doc_keeps_its_disclaimer():

@@ -1184,7 +1184,7 @@ Spec: `docs/superpowers/specs/2026-11-02-ios-relay-abgleich-design.md`.
   Antwort bzw. Anfrage zu groß (`too_large`, Code `response_too_large` aus dem Ersatzrahmen des Desktops bzw.
   `request_too_large`; beide halbiert der Abgleich zuerst selbst, s. „Vertrag gegen Drift“, gemeldet wird erst ein
   einzelner Tag, der nicht passt). Die Texte nennen deshalb das WLAN als Ausweg und kein erneutes Versuchen; das
-  Zurücksetzen des Verlaufs auf 90 Tage nur für einen Desktop bis 1.30.1, ein neuerer kürzt selbst. Gesendet wird höchstens `MAX_FRAME` (256 KiB), empfangen bis
+  Zurücksetzen des Verlaufs auf 90 Tage nur für einen Desktop bis 1.30.1, ein neuerer kürzt selbst auf die Nachrichtengröße des Relays. Gesendet wird höchstens `MAX_FRAME` (256 KiB), empfangen bis
   `MAX_RECEIVE_FRAME` (1 MiB, `relay-frame.js`; Grund in `relay/CLAUDE.md`, „`maxFrame`“). Der Text für „offline“ in Browsern, die das LAN sperren, nennt zusätzlich „Über Relay
   koppeln“ als Ausweg. `ok` gilt **je Versuch**: ein `ok` des ersten und ein unerreichbarer zweiter Versuch ergibt
   „Relay nicht erreichbar“, nicht „Desktop antwortet nicht“. Wirft der WebSocket-Konstruktor oder `send`

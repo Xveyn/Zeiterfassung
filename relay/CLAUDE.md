@@ -40,7 +40,7 @@ von `POST /v1/test`. Reihenfolge im Worker: Route, `OPTIONS`, Methode, Rate-Limi
 | `idleDays` | 90 | so lange nach der letzten Aktualisierung räumt sich ein Gerät selbst auf |
 | `boxIdleDays` | 14 | so lange nach dem letzten `put` räumt sich eine Box spätestens selbst auf (wegen der Tagesdrossel frühestens nach 13; s. „Selbstreinigung“ unter „Box“) |
 | `testCooldownSeconds` | 10 | Sperre von `POST /v1/test` nach einem gelungenen Test |
-| `maxFrame` | 1 048 576 | Bytes einer WebSocket-Nachricht der Box, **ganz** (Typ-Byte inklusive; Nutzbytes also höchstens `maxFrame − 1`) |
+| `maxFrame` | 262 144 | Bytes einer WebSocket-Nachricht der Box (256 KiB), **ganz** (Typ-Byte inklusive; Nutzbytes also höchstens `maxFrame − 1`) |
 | `putsPerMinute` | 60 | `put` je Socket und Minute (Token-Eimer, Stoß bis 60); darüber schließt die Box mit 1008 |
 
 Wiederholung nach einem Fehlschlag (`BACKOFF_SECONDS` in `src/schedule.js`): nach 30 s, 2 min und
@@ -82,13 +82,19 @@ Relay ersetzt den Slot der Absender-Rolle, zählt `ver` hoch, stellt dem Gegenü
 `0x02 slot` (Relay → Gegenüber: `ver` als 4 Byte big-endian + Nutzbytes), `0x03 ok` (Relay → Absender: `ver`
 4 Byte big-endian). Unbekannte Typen werden still übergangen, Text schließt mit 1003.
 
-- **`maxFrame`** (`LIMITS.maxFrame`, 1 048 576) gilt für die **ganze** Nachricht samt Typ-Byte; die Nutzbytes
-  eines `put` sind also höchstens `maxFrame − 1`. Größer schließt mit 1009 (die Laufzeit kann schon früher
-  mit 1009 schließen). **Die Clients senden weniger, als der Relay annimmt** (#538): höchstens `MAX_FRAME`
-  (262 144, `pwa/relay-frame.js`, `src/mobile_relay_codec.py`) und empfangen bis `MAX_RECEIVE_FRAME`
-  (1 048 576). Es gilt `MAX_FRAME ≤ maxFrame ≤ MAX_RECEIVE_FRAME`; `frames-contract.test.js` hält das fest. So
-  lässt sich `maxFrame` später auf 256 KiB senken: ein Desktop bis 1.30.1 sendet Antworten bis 1 MiB, ein Absenken
-  schließt dessen große Antworten mit 1009.
+- **`maxFrame`** (`LIMITS.maxFrame`, 262 144 = 256 KiB, #538) gilt für die **ganze** Nachricht samt Typ-Byte; die
+  Nutzbytes eines `put` sind also höchstens `maxFrame − 1`. Größer schließt mit 1009 (die Laufzeit kann schon früher
+  mit 1009 schließen). Grund für die Grenze: jede Box belegt Speicher bis zu ihrer Nachrichtengröße, und der Speicher
+  ist für alle zusammen begrenzt (s. „Selbstreinigung“). Die Clients senden höchstens `MAX_FRAME` (262 144,
+  `pwa/relay-frame.js`, `src/mobile_relay_codec.py`) und empfangen bis `MAX_RECEIVE_FRAME` (1 048 576). Es gilt
+  `MAX_FRAME ≤ maxFrame ≤ MAX_RECEIVE_FRAME`; `frames-contract.test.js` hält das fest. **`MAX_RECEIVE_FRAME` bleibt
+  bei 1 MiB:** bis zu #538 nahm der Relay Nachrichten bis 1 MiB an, und ein so großer Slot kann in einer Box noch
+  liegen. Beim Verbinden stellt die Box den Slot der Gegenseite ohne Größenprüfung zu (`slot.ver > have`); ein Client
+  mit kleinerer Empfangsgrenze schlösse die Verbindung, `have` rückte nicht vor, und jeder neue Versuch bekäme
+  denselben Slot. Zugleich bricht so eine spätere Anhebung bis 1 MiB keinen Client; eine Anhebung über `MAX_FRAME`
+  hinaus hilft erst, wenn auch die Clients mehr senden. **Ein Desktop bis 1.30.1** sendet Antworten bis 1 MiB: eine
+  über `maxFrame` schließt der Relay mit 1009, beim Handy kommt sie nie an (Folgen in `docs/known-limitations.md`,
+  „Abgleich über den Relay“).
 - **Put-Drossel** (`LIMITS.putsPerMinute`, 60): je Socket ein Token-Eimer im Speicher, der sich laufend
   auffüllt (Stoß bis 60). Ein `put` darüber wird weder geschrieben noch zugestellt, die Box schließt mit
   `1008 too many`. Grund: ein Socket mit gültigem Geheimnis könnte sonst das gemeinsame Schreibkontingent
@@ -115,11 +121,11 @@ Relay ersetzt den Slot der Absender-Rolle, zählt `ver` hoch, stellt dem Gegenü
   eine eigene, kürzere Frist als `idleDays` der Push-Geräte (#526):
   - *Grund:* jeder kann sich ein Geheimnis ausdenken, also Boxen anlegen; jede Verbindung belegt einen Slot bis
     `maxFrame`. Das Rate-Limit lässt rund 30 Boxen je Minute und Adresse zu, die 5 GB Speicher des Free-Plans
-    (für das ganze Konto) wären so in rund 3 h voll, und danach scheitert jeder Schreibvorgang für alle. Die Frist
+    (für das ganze Konto) wären so in rund 11 h voll, und danach scheitert jeder Schreibvorgang für alle. Die Frist
     begrenzt, wie lange solcher Müll **nach dem Ende eines Angriffs** liegen bleibt (die Erholungszeit). Während
     eines Angriffs hilft sie nicht: jeder `put` verschiebt sie, wer alle 13 Tage ein Byte sendet, hält seine Boxen.
-    Die Push-Geräte teilen denselben Speicher mit 90 Tagen Frist (rund 235 KB je Gerät, zwei Anfragen; rund
-    neunmal langsamer zu füllen als über die Box; #540).
+    Die Push-Geräte teilen denselben Speicher mit 90 Tagen Frist (rund 235 KB je Gerät, zwei Anfragen; knapp
+    halb so schnell zu füllen wie über die Box; #540).
   - *Keine Frist nur für halb gebundene Boxen* (nur eine Rolle gesehen): wer das Geheimnis erfindet, spielt beide
     Rollen; zwei Verbindungen ergeben zwei Slots, ob als eine Box mit zwei Rollen oder als zwei halbe. Der Relay
     sieht nur opake Bytes und kann eine echte Kopplung nicht erkennen.
@@ -242,4 +248,4 @@ Am 2026-11-02 gegen den deployten Relay (Node-Client, `wss://`, 25 min untätig,
 - **Smoke-Test** (`scripts/box-smoke.mjs`, deployt): alle Prüfungen bestanden, 1-MiB-Nachricht, EU-Jurisdiktion ohne Fehler.
 - **Dashboard (Worker, Version d41abbe8, ca. 34 min nach dem Deploy, Smoke-Test + 2 Heartbeat-Läufe):** 28 Aufrufe, 24 Subrequests, 0 Fehler (kein `exceededCpu`, kein `exceededMemory`). **CPU-Zeit** P50 1,67 ms, P90 3,2 ms, P99/P999 5,74 ms (Grenze 10 ms); **Speicher** P50 1,66 MB, P90/P99 1,9 MB; **Anfragedauer** P50 0, P90 2,53 ms, P99 65,19 ms; **Wall-Time** P50 10 s, P90/P99 ca. 2 000 s (offene WebSocket-Verbindungen zählen als Wall-Time des Aufrufs; auf Free nicht begrenzt).
 - **Heartbeats zählen nicht als Aufrufe:** die drei Läufe schickten über 170 `ping` je Lauf, im Dashboard stehen insgesamt nur 28 Aufrufe — Auto-Response-Nachrichten und `put`/`slot` über eine bestehende Verbindung erscheinen nicht als Worker-Aufrufe (nur der Verbindungsaufbau).
-- **Nicht gemessen:** das Worker-Dashboard zeigt **nicht** das Durable Object. CPU-Zeit je 1-MiB-`put`, Dauer (GB-s) im Leerlauf und DO-Anfragen/Zeilen stehen unter Workers → Durable Objects → `Box` (Metrics) und sind noch nicht abgelesen; ebenso ob Auto-Responses das 20:1-Kontingent der DO-Anfragen berühren.
+- **Nicht gemessen:** das Worker-Dashboard zeigt **nicht** das Durable Object. CPU-Zeit je `put` voller Größe, Dauer (GB-s) im Leerlauf und DO-Anfragen/Zeilen stehen unter Workers → Durable Objects → `Box` (Metrics) und sind noch nicht abgelesen; ebenso ob Auto-Responses das 20:1-Kontingent der DO-Anfragen berühren.

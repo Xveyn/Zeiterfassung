@@ -782,9 +782,8 @@ für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm
 - **Nach einem Widerruf meldet das Handy dasselbe**, nicht „widerrufen“: der Desktop löscht beim Widerruf die
   Box, und eine gelöschte Box antwortet nie. Der Hinweistext sagt, dass nur neu koppeln hilft, und der
   Widerruf-Dialog am Desktop kündigt es an.
-- **Grenzen:** Handy und Desktop senden höchstens 256 KiB je Nachricht (#538; der Relay nimmt noch bis 1 MiB an,
-  für Desktops bis 1.30.1), höchstens 60 Nachrichten je Minute und Verbindung, je Rolle eine Verbindung (zwei
-  Tabs der Web-App verdrängen sich, die Meldung nennt es), ein Handy je Kopplung.
+- **Grenzen:** höchstens 256 KiB je Nachricht (#538), höchstens 60 Nachrichten je Minute und Verbindung, je Rolle
+  eine Verbindung (zwei Tabs der Web-App verdrängen sich, die Meldung nennt es), ein Handy je Kopplung.
 - **Datenmenge** (#538): jede Antwort trägt den ganzen geladenen Verlauf und muss in eine Nachricht passen. Der
   Desktop kürzt deshalb den Verlauf, den das Handy sieht, bis die Antwort passt (die Wochenansicht sagt dann
   „wegen der Datenmenge“), nie unter das Standardfenster von 90 Tagen. Gesendete Tage kommen in der Antwort
@@ -807,27 +806,46 @@ für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm
   **Gar nicht mehr über den Relay** geht der Abgleich, wenn schon 90 Tage nicht in eine Nachricht passen: mit
   einer Notiz von 100 Zeichen an jedem Slot ab 14 Slots je Arbeitstag oder ab 10 Slots an jedem Tag, ohne Notizen
   ab 34 bzw. 24. Das Handy meldet dann, die Antwort sei für den Relay zu groß, und nennt als Ausweg den Abgleich im
-  WLAN (Android mit Chrome, neu gekoppelt), der keine solche Grenze kennt; gegen einen Desktop bis 1.30.1, der den
-  Verlauf nicht selbst kürzt, hilft auch das Zurücksetzen auf 90 Tage. **Das ist ein Rückschritt** gegenüber 1.30.1,
-  wo eine Nachricht 1 MiB groß sein durfte: mit auf 90 Tage zurückgesetztem Verlauf ging der Abgleich dort bis 39
-  Slots an jedem Tag mit Notizen, sonst bis zur Obergrenze von 50 Slots je Tag. Wer dazwischen liegt, gleicht über
-  den Relay nicht mehr ab. Der Preis ist bewusst gezahlt: jede Box belegt beim Relay Speicher bis zu ihrer
-  Nachrichtengröße, und dieser Speicher ist für alle Nutzer zusammen begrenzt (s. „Speicher für alle zusammen“).
+  WLAN (Android mit Chrome, neu gekoppelt), der keine solche Grenze kennt; was mit einem Desktop bis 1.30.1 gilt,
+  steht im nächsten Punkt. **Das ist ein Rückschritt** gegenüber 1.30.1, wo eine Nachricht 1 MiB groß sein durfte:
+  mit auf 90 Tage zurückgesetztem Verlauf ging der Abgleich dort bis 39 Slots an jedem Tag mit Notizen, sonst bis
+  zur Obergrenze von 50 Slots je Tag. Wer dazwischen liegt, gleicht über den Relay nicht mehr ab. Der Preis ist
+  bewusst gezahlt: jede Box belegt beim Relay Speicher bis zu ihrer Nachrichtengröße, und dieser Speicher ist für
+  alle Nutzer zusammen begrenzt (s. „Speicher für alle zusammen“).
+- **Desktop bis 1.30.1** (#538): er kürzt den Verlauf nur auf sein eigenes Budget und sendet Antworten bis 1 MiB,
+  der Relay nimmt aber höchstens 256 KiB je Nachricht an. Ist eine Antwort größer, schließt der Relay die Verbindung
+  des Desktops (sein Protokoll sagt „Relay-Box … nicht verbunden (geschlossen, Code 1009)“), und beim Handy kommt
+  nichts an: es meldet nach 15 Sekunden, der Desktop habe nicht geantwortet, und jeder weitere Abgleich endet
+  genauso. Eine Antwort über 1 MiB ersetzt ein solcher Desktop durch den kleinen Hinweis „zu groß“; das Handy
+  halbiert dann die Zahl der Tage, bis die Antwort darunter liegt, und liegt sie noch über 256 KiB, endet es wie
+  eben. Die gesendeten Tage hat der Desktop jedes Mal übernommen; das Handy schickt sie trotzdem erneut, mit
+  demselben Risiko für Reservierungen wie nach einer verlorenen Antwort. Hält das sieben Tage an, gilt das Token
+  des Handys nicht mehr, und es muss neu gekoppelt werden. Abhilfe: den Desktop aktualisieren (ab 1.31.0 kürzt er
+  den Verlauf, bis die Antwort in eine Nachricht passt). Den Verlauf am Handy auf 90 Tage zurückzusetzen hilft nur,
+  wenn 90 Tage samt den nicht übertragenen Tagen in eine Nachricht passen: bleibt die Antwort aus, schickt das
+  Handy nicht von selbst weniger Tage. Betroffen ist, wo ein neuerer Desktop über den Relay den Verlauf kürzen oder
+  die Tage auf mehrere Anfragen verteilen würde (in der Tabelle unter „Datenmenge“ die dritte Zeile, nicht die
+  ersten beiden).
+- **Web-App mit einem Stand vor dem Abend des 5.12.2026** (#538): sie schickt Anfragen bis 1 MiB. Eine über
+  256 KiB lehnt der Relay ab, und sie meldet, die App-Versionen von Handy und Desktop passten nicht zusammen. Nach
+  dem Update („Neue Version verfügbar“ → „Jetzt neu laden“, oder die Web-App ganz schließen und neu öffnen)
+  halbiert sie die Zahl der Tage selbst.
 - **Kontingent:** der kostenlose Cloudflare-Plan erlaubt 100 000 Worker-Anfragen am Tag **für alle Nutzer
   zusammen** (wie beim Push); je Austausch fällt eine Verbindung an. Ist es aufgebraucht, antwortet der
-  Relay nicht mehr, bis der Tag um ist. Zahlen des `Box`-Objekts im Dashboard (CPU je 1-MiB-`put`, GB-s im
-  Leerlauf) sind **nicht gemessen**.
+  Relay nicht mehr, bis der Tag um ist. Zahlen des `Box`-Objekts im Dashboard (CPU je `put` voller Größe, GB-s
+  im Leerlauf) sind **nicht gemessen**.
 - **Speicher für alle zusammen** (#526): der kostenlose Plan hat 5 GB für alle Boxen und Push-Geräte. Jeder
-  kann sich ein Geheimnis ausdenken, also Boxen anlegen und mit Nachrichten bis 1 MiB füllen; ist der Speicher
+  kann sich ein Geheimnis ausdenken, also Boxen anlegen und mit Nachrichten bis 256 KiB füllen; ist der Speicher
   voll, scheitert jeder Abgleich über den Relay, für alle. Verhindern lässt sich das auf dem kostenlosen Plan
   nicht, nur begrenzen: eine Box räumt sich spätestens **14 Tage** nach ihrer letzten Nachricht selbst auf.
   Das begrenzt, wie lange Müll **nach dem Ende eines Angriffs** liegen bleibt; wer weiter sendet, hält seine
   Boxen beliebig lange. Push-Geräte teilen denselben Speicher und räumen sich erst nach 90 Tagen auf; über
-  sie füllt er sich rund neunmal langsamer, dafür bleibt der Müll länger (#540). Eine kürzere Frist nur für Boxen, an
+  sie füllt er sich knapp halb so schnell, dafür bleibt der Müll länger (#540). Eine kürzere Frist nur für Boxen, an
   denen erst eine Seite angemeldet war, hülfe nicht: wer das Geheimnis erfindet, kann beide Seiten spielen.
-  Eine kleinere Höchstgröße je Nachricht ist #538. **Übergang:** eine Box, deren letzte Nachricht vor dem
-  Ausrollen der 14-Tage-Regel (26.11.2026) lag, behält ihre damals gesetzte 90-Tage-Frist, bis wieder eine
-  Nachricht kommt (dann gilt die neue); spätestens Ende Februar 2027 ist auch der letzte solche Rest geräumt.
+  Die Höchstgröße von 256 KiB je Nachricht (#538) begrenzt, wie schnell er sich füllt. **Übergang:** eine Box,
+  deren letzte Nachricht vor dem Ausrollen der 14-Tage-Regel (26.11.2026) lag, behält ihre damals gesetzte
+  90-Tage-Frist, bis wieder eine Nachricht kommt (dann gilt die neue); spätestens Ende Februar 2027 ist auch der
+  letzte solche Rest geräumt.
 - **iOS-Eigenheit:** Safari-Tab und installierte Web-App haben getrennten Speicher, und iOS löscht den Speicher
   im Tab nach sieben Tagen ohne Nutzung. Auf einem aktuellen iPhone hat das Koppeln mit der Kamera-App
   funktioniert; je nach iOS-Version öffnet sie den QR-Link aber im Browser statt in der installierten Web-App.
