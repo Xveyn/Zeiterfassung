@@ -1045,7 +1045,8 @@ Wert.
   `Principal.scopes` sind die Nahtstellen für die LAN-Freigabe (#221). `read_token` liest das Token
   rein lesend (kein Anlegen, kein Härten) — für „Token kopieren“. Den Server der lokalen API prüft
   `file_token_verifier` (#607) gegen die Datei selbst: vor jeder Prüfung ein `stat`, bei geänderter
-  Signatur (Inode, Größe, Änderungs- und Zustandsänderungszeit) liest er neu, ohne Anlegen und ohne
+  Signatur (Inode, Größe, Änderungs- und Zustandsänderungszeit; unter Windows ist letztere die
+  Erstellzeit) liest er neu, ohne Anlegen und ohne
   `icacls` (er läuft in den Verbindungs-Threads); unter POSIX zieht er eine für andere lesbare Datei per
   `chmod` auf 0600. Eine extern geänderte, gelöschte oder rotierte Datei wirkt so bei der
   nächsten Anfrage; fehlt sie oder ist sie ungültig, wird jede Anfrage abgelehnt (401), der Server läuft

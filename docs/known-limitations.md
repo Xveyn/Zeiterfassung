@@ -509,7 +509,10 @@ Augenhöhe mit den anderen beiden Plattformen.
   nächsten Einschalten der API. Ersetzt ein Skript die Datei unter Windows genau in dem
   Moment, in dem die App sie liest, scheitert das Ersetzen (Datei in Benutzung): das Skript
   sollte es wiederholen. Nach jeder Änderung liest die App die Datei zwei Sekunden lang bei
-  jeder Anfrage neu, danach nur noch nach einer Änderung.
+  jeder Anfrage neu, danach nur noch nach einer Änderung. Unter Windows bemerkt sie eine Datei,
+  die an Ort und Stelle mit gleicher Länge neu geschrieben und deren Änderungszeit danach
+  zurückgesetzt wurde, erst bei der nächsten Änderung (die Zustandsänderungszeit ist dort die
+  Erstellzeit); ein Skript, das die Datei ersetzt statt überschreibt, ist davon nicht betroffen.
 - **Last.** Höchstens 32 gleichzeitige Verbindungen, jede mit 15 s Gesamtfrist;
   weitere werden sofort geschlossen. Ein lokaler Prozess kann damit die **API**
   zeitweise blockieren (angenommen wird vor der Auth), nicht aber die App. Eine

@@ -1047,6 +1047,7 @@ def test_a_file_changing_during_the_read_is_read_again(tmp_path, monkeypatch):
     assert verify(TOKEN_A) is not None
 
 
+@pytest.mark.skipif(os.name == "nt", reason="st_ctime_ns ist unter Windows die Erstellzeit")
 def test_an_in_place_rewrite_keeping_an_old_mtime_is_still_seen(tmp_path):
     """`rsync --inplace -t`, `touch -r`, Wiederherstellen: gleicher Inode, gleiche Größe, die
     alte Änderungszeit. Die Zustandsänderungszeit (ctime) lässt sich nicht zurückstellen."""

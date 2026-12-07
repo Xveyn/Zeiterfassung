@@ -215,8 +215,8 @@ _TOKEN_STATE_TEXT = {"missing": "fehlt", "invalid": "ist ungültig", "unreadable
 
 
 def _signature(st: os.stat_result) -> tuple[int, int, int, int]:
-    # ctime, weil sich die Änderungszeit zurückstellen lässt (`touch -r`, `rsync -t`); unter
-    # Windows ist es die Erstellzeit und schadet nicht.
+    # ctime, weil sich die Änderungszeit zurückstellen lässt (`touch -r`, `rsync -t`). Unter
+    # Windows ist es die Erstellzeit: dort fällt ein solches Zurückstellen nicht auf.
     return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
