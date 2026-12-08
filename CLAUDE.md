@@ -1566,13 +1566,13 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
 - `src/mobile_relay_store.py` — Relay-Geheimnisse der gekoppelten Handys (`mobile_relay.json`, #331): gehärtet über `secure_file.write_secret_json`, nur bei einer Änderung geschrieben (nie je Abgleich), eigener Lock; Datei in `removal.CREDENTIAL_FILES`, `installer.iss` und `.gitignore`
 - `src/mobile_box_store.py` — Box-Geheimnisse der Handy-Erfassung über den Relay (`mobile_box.json`, #358): ein offenes Geheimnis beim Koppeln (`open_pending`/`bind`) und je Gerät eines, gehärtet über `secure_file.write_secret_json`, nur bei einer Änderung geschrieben, eigener Lock, reist nicht per Drive-Sync, getrennt vom Push-Speicher `mobile_relay.json`; Datei in `removal.CREDENTIAL_FILES`, `installer.iss` und `.gitignore`
 - `src/pwa_constants.py` — `PWA_ORIGIN`/`PWA_URL` der gehosteten Handy-PWA an einer Stelle, ohne Importe aus `src` (Routenebene und Relay-Codec teilen sie)
-- `src/box_relay.py` — `delete_box(secret)`: löscht die Box eines Handys am Relay (`DELETE /v1/box`), best effort, wirft nie, Tk-frei und stdlib-only; Aufrufer: `relay_service`, `removal`, `secret_migration.forget_all`
+- `src/box_relay.py` — `delete_box(secret)`: löscht die Box eines Handys am Relay (`DELETE /v1/box`), best effort, wirft nie, Tk-frei und stdlib-only; Aufrufer: `relay_service` und `secret_migration.forget_relay` (Entfernen, Deinstallation)
 - `src/relay_adapter.py` — `RelayAdapter.handle`: beantwortet die Nutzlast einer Relay-Anfrage über `mobile_routes.dispatch` (jede Antwort trägt `n`, `seq <= last_seq` und `409 replay` bleiben ohne Antwort, die Kopplungsantwort wird kurz zwischengespeichert); Tk-frei, ohne I/O, von `relay_service` verdrahtet (Details in `src/CLAUDE.md`)
 - `src/ws_client.py` — WebSocket-Adapter zum Relay (#358): die einzige Stelle der Bibliothek `websockets` (gepinnt, sync-Client), `connect(secret, have)` → `Socket`; übersetzt jede Bibliotheksausnahme mit festem Text (das Box-Geheimnis steht nie in Log oder Meldung), eigener Logger auf WARNING, harter Abbruch hängender Verbindungen
 - `src/relay_link.py` — Verbindungsschicht zum Relay (#358): je Box ein Leser-Thread, ein gemeinsamer Arbeits-Thread (nacheinander, „neuester gewinnt“), Heartbeat, Backoff, Schließcodes `replaced`/`wiped`/1008; Tk-frei, kennt keine App. Thread-Regeln in `src/CLAUDE.md`, „Threading-Modell“
 - `src/relay_service.py` — Regeln und Lebenszyklus über dem Link (`apply`/`shutdown`/`reopen` wie `MobileService`): welche Boxen verbunden sind, Binden des offenen Geheimnisses, Abräumen, Löschen ersetzter Boxen; von `ui.App` an denselben drei Stellen wie die Handy-Instanz beendet. Oberfläche: „Über Relay koppeln“ im Reiter „Mobil“ (`tab_mobile`) und der Koppel-Dialog im Modus „relay“ (`mobile_pair_dialog`)
 - `src/mobile_box_cursor.py` — `have` je Box, dauerhaft in `mobile_box_cursor.json` (nur Hashes, kein Geheimnis; Datei in `removal.py`, `installer.iss` und `.gitignore`)
-- `src/push_relay.py` — spricht den Push-Relay an: räumt beim Widerruf eines Geräts dessen Objekt ab (`delete_device`, `DELETE /v1/device`) und schickt die Testbenachrichtigung aus Einstellungen → Mobil (`send_test`, `POST /v1/test`, liefert genau eine Art wie `ok`/`gone`/`too_soon`/`unknown_route`; die Texte dazu stehen in `tab_rules.test_push_text`). Beides best effort, wirft nie, loggt das Geheimnis nie; `RELAY_URL` muss zu `pwa/relay-client.js` passen (ein Test hält beide zusammen)
+- `src/push_relay.py` — spricht den Push-Relay an: räumt beim Widerruf eines Geräts, beim Entfernen der App und bei der Deinstallation dessen Objekt ab (`delete_device`, `DELETE /v1/device`; `PUSH_IDLE_DAYS` ist die Frist, nach der es am Relay von selbst verfällt) und schickt die Testbenachrichtigung aus Einstellungen → Mobil (`send_test`, `POST /v1/test`, liefert genau eine Art wie `ok`/`gone`/`too_soon`/`unknown_route`; die Texte dazu stehen in `tab_rules.test_push_text`). Beides best effort, wirft nie, loggt das Geheimnis nie; `RELAY_URL` muss zu `pwa/relay-client.js` passen (ein Test hält beide zusammen)
 - `src/keyring_store.py` — Passwörter im OS-Schlüsselbund, mit Datei-Fallback
   wenn keiner verfügbar ist. `import keyring` lazy in den Funktionen (CI),
   und **jeder Zugriff hinter einem 30-s-Watchdog**: `keyring` ruft auf Linux
@@ -1614,16 +1614,21 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   Datei gültig, der nächste Start holt nach. Trägt `token.json` schon einen
   `refresh_token_key` (Datei-Fallback), nimmt der Umzug denselben Schlüssel
   statt eines neuen; `forget_all` räumt jeden Schlüssel ab, den die Datei
-  trägt, unabhängig von `refresh_token_location`. `forget_boxes(path)` löscht die Boxen
-  der Handy-Erfassung am Relay (`box_relay.delete_box`), `forget_all(boxes=…)` ruft es
-  mit. Einmaliger Hinweis danach
+  trägt, unabhängig von `refresh_token_location`. `forget_relay(base_path)` löscht am Relay
+  die Boxen der Handy-Erfassung (`box_relay.delete_box`) und danach die Push-Geräte
+  (`push_relay.delete_device`, #606; bei nicht erreichbarem Relay ohne zweite Wartezeit) und
+  liefert die Zahl der nicht gelöschten und der Push-Geräte überhaupt (`RelayCleanup`);
+  `forget_all(relay=…)` ruft es mit.
+  Einmaliger Hinweis danach
   (`ui.App._on_secrets_migrated`, Dialog/Toast/Log je nach Fenstersichtbarkeit)
 - `src/removal.py` — „Zeiterfassung entfernen" (macOS/Linux, #50): Dateilisten
   (Spiegel von `installer.iss`, `tests/test_removal.py` hält sie zusammen),
   `plan_removal`/`run_removal`/`execute_removal` (**wirft nie** — `on_done` des
   Runners feuert bei einer Exception nie) und die Hinweise für den Abschluss.
-  Reihenfolge: Schlüsselbund → Relay-Boxen (`BOX_STEP`, `delete_box` je Box, best effort; nicht
-  erreichte Boxen verfallen nach 14 Tagen, der Schritt nennt ihre Zahl) → Autostart/Menüeintrag → Zugangsdaten →
+  Reihenfolge: Schlüsselbund → Relay-Boxen und Push-Geräte (`RELAY_STEP`, `secret_migration.forget_relay`,
+  best effort; nicht gelöschte Boxen verfallen nach 14 Tagen, Push-Geräte nach 90 ohne Aktualisierung, der
+  Schritt nennt ihre Zahl und, sobald es Push-Geräte gab, was am Handy zu tun ist: die Web-App meldet sich
+  sonst beim nächsten Zeitplan neu an) → Autostart/Menüeintrag → Zugangsdaten →
   (nur mit Häkchen) Nutzerdaten, `settings.json` zuletzt → Datenordner nur
   wenn leer. Die App löscht ihre Programmdatei nicht, sie nennt sie
   — außer unter macOS App Translocation (`is_translocated`): der Pfad dort ist
@@ -1736,7 +1741,8 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   Token bleibt die API aus) und `authorize` als Stelle der Auth-Tore
   (Methode → Host → Origin → `Sec-Fetch-Site` → Bearer → Content-Type); für die
   Handy-Instanz (#221) kommen `authorize_public` (dieselben Tore ohne Token, für
-  `/v1/pair`) und `Denied` (`token_expired`/`token_revoked`) dazu. Tk-frei.
+  `/v1/pair`) und `Denied` (`token_expired`/`token_revoked`) dazu. Der Server der lokalen API prüft
+  über `file_token_verifier` gegen die Datei und folgt jeder Änderung ohne Neustart (#607). Tk-frei.
 - `src/mobile_routes.py` — die Routen der Handy-Instanz (#221, `POST /v1/pair` öffentlich, `GET /v1/ping`, `POST /v1/sync`, `POST /v1/unpair` seit #499; `/v1/categories` entfiel mit #249), Kopplung und Abgleich als verschlüsselte Umschläge (Klartext ist `400 invalid_protocol`; Fehler nach dem Entschlüsseln gehen verschlüsselt zurück), der Prüfer über die gekoppelten Geräte (`make_verifier` → `MobilePrincipal`/`Denied`) und `surface(ctx)` für den `ApiServer`. Tk-frei; Koppeln und Abgleich samt Tokenerneuerung laufen unter `devices_lock` (s. `src/CLAUDE.md`)
 - `src/mobile_service.py` — Lebenszyklus der Handy-Instanz (Muster `ApiService`): bindet nur die gewählte LAN-Adresse, Statusgründe (`address_gone`, `no_address`, `port_in_use` …), Geräteverwaltung und Koppel-Link. Von `ui.App` gebaut (nur mit `mobile_store`), an denselben Stellen wie die lokale API gestartet und gestoppt
 - `src/repair_notice.py` — der eine Hinweis nach einer Lade-Reparatur (#242, #486), Tk-frei: `collect_repairs` sammelt die `RepairNotice` der vier Stores, `repair_notice_text`/`repair_toast_text`/`repair_log_text` liefern Dialog, Tray-Toast und Logzeile (nur Anzahlen und Sicherungspfade, nie Inhalte); verdrahtet in `App._notify_repairs`

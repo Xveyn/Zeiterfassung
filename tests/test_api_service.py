@@ -3,6 +3,7 @@ import errno
 import http.client
 import json
 import logging
+import os
 import socket
 import threading
 import time
@@ -445,6 +446,46 @@ def test_rotate_switches_the_token_of_the_running_server_without_a_restart(tmp_p
         assert service._server is server
         assert get_status_code(port, old) == 401
         assert get_status_code(port, new) == 200
+    finally:
+        service.shutdown()
+
+
+def test_an_externally_rotated_token_takes_effect_without_a_restart(tmp_path):
+    """Ein extern rotiertes Token gilt ab der nächsten Anfrage, ohne Neustart (#607)."""
+    port = free_port()
+    service = make_service(tmp_path, {"api_enabled": True, "api_port": port})
+    service.apply()
+    try:
+        old, new = token_of(tmp_path), "N" * 43
+        (tmp_path / "api-token.neu").write_text(new, encoding="ascii")
+        os.replace(tmp_path / "api-token.neu", tmp_path / "api-token")
+
+        assert get_status_code(port, old) == 401
+        assert get_status_code(port, new) == 200
+    finally:
+        service.shutdown()
+
+
+def test_an_externally_deleted_token_refuses_requests_until_the_api_is_switched_off_and_on(tmp_path):
+    """Die API läuft weiter, jede Anfrage bekommt 401; angelegt wird beim Einschalten."""
+    port = free_port()
+    settings = {"api_enabled": True, "api_port": port}
+    service = make_service(tmp_path, settings)
+    service.apply()
+    try:
+        old = token_of(tmp_path)
+        (tmp_path / "api-token").unlink()
+
+        assert get_status_code(port, old) == 401
+        assert service.status == ApiStatus(STATE_RUNNING, port)
+        assert not (tmp_path / "api-token").exists()
+
+        settings["api_enabled"] = False
+        service.apply()
+        settings["api_enabled"] = True
+        service.apply()
+
+        assert get_status_code(port, token_of(tmp_path)) == 200
     finally:
         service.shutdown()
 

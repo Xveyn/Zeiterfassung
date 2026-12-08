@@ -174,3 +174,11 @@ def test_the_desktop_does_not_know_the_test_payload():
     relay = (ROOT / "relay" / "src" / "push.js").read_text(encoding="utf-8")
     payload = re.search(r"export const TEST_PAYLOAD = '([^']+)'", relay).group(1)
     assert payload not in source
+
+
+def test_push_idle_days_matches_the_relay():
+    """Die Frist, die der Entfernen-Schritt für nicht gelöschte Push-Geräte nennt (#606)."""
+    validate = (ROOT / "relay" / "src" / "validate.js").read_text(encoding="utf-8")
+    match = re.search(r"\bidleDays:\s*([0-9_]+)", validate)
+    assert match, "Parser gescheitert: `idleDays` steht nicht mehr als Zahl in relay/src/validate.js."
+    assert push_relay.PUSH_IDLE_DAYS == int(match.group(1).replace("_", ""))

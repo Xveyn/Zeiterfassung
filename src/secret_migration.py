@@ -20,14 +20,15 @@ import json
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
-from src import box_relay, keyring_store, webhook_secrets
+from src import box_relay, keyring_store, push_relay, webhook_secrets
 from src.oauth_utils import (
     REFRESH_TOKEN_KEY, REFRESH_TOKEN_LOCATION, new_token_keyring_key,
     read_token_meta, token_in_keyring, write_token_json,
 )
 from src.mobile_box_store import MobileBoxStore
+from src.mobile_relay_store import MobileRelayStore
 from src.smtp_store import SmtpStore
 from src.token_store import TOKEN_LOCK
 from src.webhook_store import WebhookStore, WebhookStoreReadOnly
@@ -205,49 +206,81 @@ def _forget_mobile_keys(path: str) -> None:
             keyring_store.remove(f"mobile:{device_id}")
 
 
-def forget_boxes(path: str) -> int:
-    """Die Boxen der Handy-Erfassung (#358) am Relay löschen: je Geheimnis aus `mobile_box.json`
-    (offenes eingeschlossen) ein `box_relay.delete_box`, nacheinander, nach der ersten nicht
-    erreichten keine weitere (höchstens einmal `TIMEOUT_S`). Liefert die Zahl der **nicht**
-    erreichten Boxen (sie verfallen am Relay nach `box_relay.BOX_IDLE_DAYS` Tagen von selbst).
-    Wirft nie und liest die Datei nur — der Store schreibt hier nichts; eine nicht lesbare Datei
-    bleibt unberührt. Blockiert (Netz): nur im Worker bzw. im Deinstaller. Loggt nie ein Geheimnis."""
+@dataclass(frozen=True)
+class RelayCleanup:
+    """Ergebnis von `forget_relay`: nicht gelöschte Boxen (verfallen nach
+    `box_relay.BOX_IDLE_DAYS` Tagen) und Push-Geräte (nach `push_relay.PUSH_IDLE_DAYS` ohne
+    Aktualisierung), dazu die Zahl der Push-Geräte überhaupt."""
+    missed_boxes: int
+    missed_devices: int
+    devices: int
+
+
+def _read_secrets(path: str, read: Callable[[str], list[str]]) -> list[str]:
+    """Die Geheimnisse einer Datei, leer, wenn sie fehlt oder nicht lesbar ist. Eine kaputte
+    Datei legt der Store beiseite wie beim Start (`.corrupt-…`); sonst wird nichts geschrieben."""
     if not os.path.exists(path):
-        return 0
+        return []
     try:
-        secrets = MobileBoxStore(path).all_secrets()
+        return read(path)
     except Exception:
         # Bewusst alles: kaputte/fremde Datei — die übrigen Quellen trotzdem.
-        log.warning("mobile_box.json beim Abräumen nicht lesbar", exc_info=True)
-        return 0
-    missed = 0
+        log.warning("%s beim Abräumen nicht lesbar", os.path.basename(path), exc_info=True)
+        return []
+
+
+def _delete_each(secrets: list[str], delete: Callable[[str], bool], what: str) -> tuple[int, bool]:
+    """Löscht nacheinander; liefert die Zahl der nicht gelöschten und ob abgebrochen wurde. Nach
+    der ersten Antwort ohne Erfolg (kein 2xx oder gar keine) keine weitere: bei totem Netz
+    kostete jede eine volle Frist (`TIMEOUT_S`), die übrigen zählen gleich als nicht gelöscht."""
+    missed, aborted = 0, False
     for index, secret in enumerate(secrets):
         try:
-            ok = box_relay.delete_box(secret)
+            ok = delete(secret)
         except Exception as exc:
-            # Bewusst alles: eine Box darf scheitern, die übrigen laufen weiter. Nur der Typ,
-            # der Text einer Ausnahme könnte das Geheimnis tragen.
-            log.warning("Box am Relay löschen: %s", type(exc).__name__)
+            # Bewusst alles: eines darf scheitern, die übrigen laufen weiter. Nur der Typ, der
+            # Text einer Ausnahme könnte das Geheimnis tragen.
+            log.warning("%s am Relay löschen: %s", what, type(exc).__name__)
             missed += 1
             continue
         if not ok:
-            # Relay nicht erreicht: bei totem Netz kostete jede weitere Box eine volle Frist
-            # (Deinstaller, Entfernen-Schritt). Die übrigen zählen gleich als nicht erreicht.
             missed += len(secrets) - index
+            aborted = True
             break
     if missed:
-        log.info("%d von %d Boxen am Relay nicht erreicht", missed, len(secrets))
-    return missed
+        log.info("%s: %d von %d am Relay nicht gelöscht", what, missed, len(secrets))
+    return missed, aborted
 
 
-def forget_all(base_path: str, boxes: bool = True) -> None:
+def forget_relay(base_path: str) -> RelayCleanup:
+    """Löscht am Relay die Boxen der Handy-Erfassung (#358, aus `mobile_box.json`, offenes
+    eingeschlossen) und danach die Push-Geräte der Erinnerungen (#606, aus `mobile_relay.json`).
+    Beide liegen auf demselben Relay: bricht das Löschen der Boxen ab, wird für die Push-Geräte
+    nicht erneut gewartet, sie zählen gleich als nicht gelöscht. Best effort: ein gelöschtes
+    Push-Gerät legt das Handy beim nächsten Zeitplan neu an (`pwa/relay-client.js`). Wirft nie.
+    Blockiert (Netz): nur im Worker bzw. im Deinstaller. Loggt nie ein Geheimnis."""
+    boxes = _read_secrets(os.path.join(base_path, "mobile_box.json"),
+                          lambda path: MobileBoxStore(path).all_secrets())
+    devices = _read_secrets(os.path.join(base_path, "mobile_relay.json"),
+                            lambda path: MobileRelayStore(path).all_secrets())
+    missed_boxes, aborted = _delete_each(boxes, box_relay.delete_box, "Boxen")
+    if aborted:
+        if devices:
+            log.info("Push-Geräte: %d übersprungen, der Relay hat die Boxen nicht gelöscht",
+                     len(devices))
+        return RelayCleanup(missed_boxes, len(devices), len(devices))
+    missed_devices, _ = _delete_each(devices, push_relay.delete_device, "Push-Geräte")
+    return RelayCleanup(missed_boxes, missed_devices, len(devices))
+
+
+def forget_all(base_path: str, relay: bool = True) -> None:
     """Deinstallation (#101): alle Schlüsselbund-Einträge dieses
     Datenverzeichnisses abräumen — Refresh-Token, Webhook- und SMTP-Secrets.
 
     Gerufen vom Uninstaller (`Zeiterfassung.exe --forget-secrets`) BEVOR er
     die Dateien löscht: aus ihnen stammen die Schlüssel. Wirft nie — jede
-    Quelle einzeln, ein Fehler in einer hält die übrigen nicht auf. Löscht auch die
-    Relay-Boxen der Handys (`forget_boxes`); `boxes=False` lässt sie aus, wo der Aufrufer
+    Quelle einzeln, ein Fehler in einer hält die übrigen nicht auf. Löscht auch Boxen und
+    Push-Geräte am Relay (`forget_relay`); `relay=False` lässt sie aus, wo der Aufrufer
     sie selbst abräumt und das Ergebnis braucht („Zeiterfassung entfernen“).
     """
     meta = read_token_meta(os.path.join(base_path, "token.json"))
@@ -276,5 +309,5 @@ def forget_all(base_path: str, boxes: bool = True) -> None:
         if account.get("password_location") == "keyring":
             keyring_store.delete_secret(account["id"])
     _forget_mobile_keys(os.path.join(base_path, "mobile_keys.json"))
-    if boxes:
-        forget_boxes(os.path.join(base_path, "mobile_box.json"))
+    if relay:
+        forget_relay(base_path)

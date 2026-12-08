@@ -12,7 +12,7 @@ Das Token wird nie angezeigt, nur in die Zwischenablage kopiert.
 Die Knöpfe stehen bewusst **außerhalb** der `depends_on`-Gruppe: für
 Label-Buttons verbietet `Form` beide Wege zugleich (Gruppe und eigenes
 `set_secondary_button_enabled`). Ihren Zustand berechnet `_sync_buttons` an einer
-Stelle aus `tab_rules.token_buttons_enabled`; die Token-Zeile rendert
+Stelle aus `tab_rules.token_buttons`; die Token-Zeile rendert
 `tab_rules.token_label_view` — beide Tk-frei und getestet.
 """
 
@@ -21,7 +21,7 @@ import tkinter as tk
 from src.dialogs.settings_dialog.fields import FieldSet
 from src.dialogs.settings_dialog.form_model import SaveOutcome
 from src.dialogs.settings_dialog.tab_rules import (
-    API_AUTH_HINT, API_ROUTES, api_updates, curl_example, port_hint, status_view, token_buttons_enabled,
+    API_AUTH_HINT, API_ROUTES, api_updates, curl_example, port_hint, status_view, token_buttons,
     token_label_view, validate_api,
 )
 from src.theme import (
@@ -187,10 +187,9 @@ class ApiTab:
         self._token_label.config(text=text, fg=_TOKEN_COLORS[kind])
 
     def _sync_buttons(self):
-        on = token_buttons_enabled(api_on=bool(self._enabled_var.get()),
-                                   token_known=self._token_known, busy=self._busy)
-        set_secondary_button_enabled(self._copy_btn, on)
-        set_secondary_button_enabled(self._rotate_btn, on)
+        buttons = self._buttons()
+        set_secondary_button_enabled(self._copy_btn, buttons.copy)
+        set_secondary_button_enabled(self._rotate_btn, buttons.rotate)
 
     def _refresh_token(self):
         self._runner.run(self._service.read_token, self._show_token)
@@ -226,12 +225,12 @@ class ApiTab:
 
     # --- Aktionen -------------------------------------------------------------
 
-    def _actions_allowed(self):
-        return token_buttons_enabled(api_on=bool(self._enabled_var.get()),
-                                     token_known=self._token_known, busy=self._busy)
+    def _buttons(self):
+        return token_buttons(api_on=bool(self._enabled_var.get()),
+                             token_known=self._token_known, busy=self._busy)
 
     def _copy_token(self):
-        if not self._actions_allowed():
+        if not self._buttons().copy:
             return
         self._runner.run(self._service.read_token, self._copy_to_clipboard)
 
@@ -251,7 +250,7 @@ class ApiTab:
             self._alive = False
 
     def _rotate(self):
-        if not self._actions_allowed():
+        if not self._buttons().rotate:
             return
         if not themed_askyesno(
                 self._dialog, "Token neu erzeugen",

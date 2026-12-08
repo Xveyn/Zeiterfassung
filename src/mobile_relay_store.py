@@ -3,7 +3,8 @@
 
 Das Geheimnis ist Identität und Bearer des Handys beim Push-Relay (`relay/`): wer es kennt, kann dessen
 Relay-Objekt löschen oder ersetzen — mehr nicht, der Relay gibt nichts heraus. Der Desktop braucht es
-nur, um das Objekt beim Widerruf eines Geräts abzuräumen. Deshalb eine eigene Datei
+nur, um das Objekt beim Widerruf eines Geräts, beim Entfernen der App und bei der Deinstallation
+abzuräumen. Deshalb eine eigene Datei
 `mobile_relay.json` (`{"schema_version": 1, "secrets": {device_id: secret}}`), geschrieben über
 `secure_file.write_secret_json` (0600 / ACL) und **nur bei einer Änderung**: die Datei
 `mobile_devices.json` wird bei jedem Abgleich geschrieben und dürfte keinen `icacls`-Aufruf je
@@ -106,6 +107,12 @@ class MobileRelayStore:
     def known_ids(self) -> set[str]:
         """Die Geräte mit Geheimnis im Stand des letzten gelungenen Schreibens, ohne Sperre."""
         return set(self._view)
+
+    def all_secrets(self) -> list[str]:
+        """Alle Geheimnisse (Geräte nach ID) im Stand des letzten gelungenen Schreibens, ohne
+        Sperre; zum Abräumen am Relay (#606)."""
+        view = self._view
+        return [view[device_id] for device_id in sorted(view)]
 
     def set(self, device_id: str, secret: str) -> bool:
         """Legt das Geheimnis ab; `True`, wenn sich etwas geändert hat (nur dann wird geschrieben).

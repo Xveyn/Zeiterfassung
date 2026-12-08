@@ -643,8 +643,9 @@ Datenordners laufen, denn die Schlüssel stehen in den Dateien dort):
    - macOS: `/Applications/Zeiterfassung.app/Contents/MacOS/Zeiterfassung --forget-secrets`
    - Linux: `./Zeiterfassung-*.AppImage --forget-secrets`
 
-   Der Aufruf öffnet kein Fenster und beendet sich sofort. Er entfernt
-   Refresh-Token, Webhook-Secrets, SMTP-Passwörter und die Geräteschlüssel der gekoppelten Handys.
+   Der Aufruf öffnet kein Fenster; ist der Relay nicht erreichbar, wartet er bis zu 10 Sekunden.
+   Er entfernt Refresh-Token, Webhook-Secrets, SMTP-Passwörter und die Geräteschlüssel der
+   gekoppelten Handys und löscht am Relay deren Boxen und Push-Geräte.
 3. **App löschen:** macOS `/Applications/Zeiterfassung.app` in den Papierkorb,
    Linux die AppImage-Datei.
 4. **Datenordner löschen** (enthält Zeiten samt Sicherungskopien, Einstellungen, `token.json`,

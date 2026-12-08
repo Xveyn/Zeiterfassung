@@ -22,6 +22,7 @@ import re
 import secrets
 import stat
 import threading
+import time
 from dataclasses import dataclass
 from typing import Callable, Mapping
 
@@ -51,7 +52,8 @@ def _valid_token(data: bytes) -> str | None:
     """Das Token aus einem Dateiinhalt, oder `None`, wenn es keines ist (zu
     groß, falsches Format). Ein Zeilenumbruch am Ende und ein UTF-8-BOM am Anfang
     werden toleriert; UTF-16 (Windows PowerShell 5.1 `>`) nicht — die Datei gilt
-    dann als ungültig und wird durch ein frisches Token ersetzt."""
+    dann als ungültig (jede Anfrage 401) und wird beim nächsten Einschalten der API
+    durch ein frisches Token ersetzt."""
     if len(data) > _MAX_FILE_BYTES:
         return None
     if data.startswith(_UTF8_BOM):          # Windows-Editor, PowerShell 7 `>`
@@ -122,13 +124,18 @@ def _load_or_create_locked(base_path: str) -> str | None:
     return token
 
 
+def _read_token_bytes(path: str) -> bytes:
+    """Der Inhalt der Token-Datei, höchstens ein Byte über der Grenze (`_valid_token`)."""
+    with open(path, "rb") as f:
+        return f.read(_MAX_FILE_BYTES + 1)
+
+
 def read_token(base_path: str) -> str | None:
     """Liest das Token, **ohne etwas anzulegen, zu ändern oder zu härten** —
     für „Token kopieren" im Settings-Tab. `None`, wenn die Datei fehlt, nicht
     lesbar oder ungültig ist."""
     try:
-        with open(os.path.join(base_path, TOKEN_FILENAME), "rb") as f:
-            data = f.read(_MAX_FILE_BYTES + 1)
+        data = _read_token_bytes(os.path.join(base_path, TOKEN_FILENAME))
     except OSError:
         _log.debug("API-Token nicht lesbar", exc_info=True)
         return None
@@ -178,20 +185,124 @@ TokenVerifier = Callable[[str], "Principal | Denied | None"]
 ANONYMOUS = Principal("anonymous", frozenset())
 
 
+_LOCAL = Principal("local", frozenset({SCOPE_LOCAL}))
+
+
+def _matches(candidate: str, token: str) -> bool:
+    # errors="replace": Zeichen außerhalb von UTF-8 (lone surrogates) dürfen
+    # hier nicht werfen; das Token-Alphabet enthält kein "?".
+    return hmac.compare_digest(candidate.encode("utf-8", errors="replace"), token.encode("utf-8"))
+
+
 def single_token_verifier(token: str) -> TokenVerifier:
-    """Prüfer für das eine Stufe-1-Token. #221 liefert einen Prüfer über
-    gespeicherte Geräte-Token-Hashes — `authorize` merkt den Unterschied nicht."""
+    """Prüfer für ein festes Token. Der Server der lokalen API nimmt
+    `file_token_verifier`; #221 liefert einen Prüfer über gespeicherte
+    Geräte-Token-Hashes — `authorize` merkt den Unterschied nicht."""
     if not token:
         raise ValueError("leeres Token: der Prüfer würde jeden leeren Wert zulassen")
-    expected = token.encode("utf-8")
-    principal = Principal("local", frozenset({SCOPE_LOCAL}))
 
     def verify(candidate: str) -> Principal | None:
-        # errors="replace": Zeichen außerhalb von UTF-8 (lone surrogates) dürfen
-        # hier nicht werfen; das Token-Alphabet enthält kein "?".
-        if hmac.compare_digest(candidate.encode("utf-8", errors="replace"), expected):
-            return principal
-        return None
+        return _LOCAL if _matches(candidate, token) else None
+
+    return verify
+
+
+# Eine Datei, deren Änderungszeit jünger ist, wird bei der nächsten Anfrage erneut gelesen: ein
+# Dateisystem mit grober Zeitauflösung zeigt zwei Schreibvorgänge gleicher Größe an Ort und Stelle
+# sonst mit derselben Signatur.
+_RECHECK_NS = 2_000_000_000
+_TOKEN_STATE_TEXT = {"missing": "fehlt", "invalid": "ist ungültig", "unreadable": "ist nicht lesbar"}
+
+
+def _signature(st: os.stat_result) -> tuple[int, int, int, int]:
+    # ctime, weil sich die Änderungszeit zurückstellen lässt (`touch -r`, `rsync -t`). Unter
+    # Windows ist es die Erstellzeit: dort fällt ein solches Zurückstellen nicht auf.
+    return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+class _TokenFile:
+    """Das Token der Datei `api-token`, neu gelesen, sobald sich ihre Signatur ändert (#607).
+    Läuft in den Verbindungs-Threads des Servers: kein Anlegen, kein `icacls`; unter POSIX nur
+    ein `chmod` auf 0600, wenn die Datei für andere lesbar ist (ein Skript mit umask 022).
+    Fehlt die Datei, ist sie ungültig oder nicht lesbar, gibt es kein Token (fail-closed).
+    Gemerkt wird ein Stand nur, wenn die Signatur vor und nach dem Lesen gleich ist; ein
+    Lesefehler nie (Virenscanner, `os.replace` einer Rotation unter Windows). Thread-sicher."""
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+        self._lock = threading.Lock()
+        self._signature: tuple[int, int, int, int] | None = None
+        self._token: str | None = None
+        self._recheck = False
+        self._state: str | None = None
+
+    def current(self) -> str | None:
+        with self._lock:
+            try:
+                before = os.stat(self._path)
+            except OSError as exc:
+                return self._forget(exc)
+            signature = _signature(before)
+            if signature == self._signature and not self._recheck:
+                return self._token
+            try:
+                data = _read_token_bytes(self._path)
+                after = os.stat(self._path)
+            except OSError as exc:
+                return self._forget(exc)
+            token = _valid_token(data)
+            if _signature(after) == signature:
+                self._signature, self._token = signature, token
+                self._recheck = time.time_ns() - before.st_mtime_ns < _RECHECK_NS
+            else:
+                self._signature = None
+            self._note("ok" if token is not None else "invalid")
+            if token is not None:
+                self._tighten(before)
+            return token
+
+    def _tighten(self, st: os.stat_result) -> None:
+        """Zieht eine für andere lesbare Datei auf 0600 (POSIX; unter Windows erbt die Datei die
+        ACL des Datenordners, das Härten folgt beim nächsten Einschalten). Das ändert die ctime:
+        die nächste Anfrage liest die Datei einmal neu."""
+        if os.name == "nt" or not st.st_mode & 0o077:
+            return
+        try:
+            os.chmod(self._path, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:
+            _log.debug("chmod 0600 auf das API-Token fehlgeschlagen", exc_info=True)
+            return
+        _log.info("Lokale API: das Token war für andere lesbar — Rechte auf 0600 gesetzt")
+
+    def _forget(self, exc: OSError) -> None:
+        self._signature = self._token = None
+        self._note("missing" if isinstance(exc, FileNotFoundError) else "unreadable", exc)
+
+    def _note(self, state: str, exc: OSError | None = None) -> None:
+        """Loggt nur Zustandswechsel: ein Client mit totem Token schriebe sonst je Anfrage
+        eine Zeile. Nie das Token, nie der Pfad (auch nicht über den Text der Ausnahme)."""
+        previous, self._state = self._state, state
+        if state == previous:
+            return
+        if state == "ok":
+            if previous is not None:
+                _log.info("Lokale API: das Token ist wieder lesbar")
+            return
+        cause = f" ({type(exc).__name__}, errno {exc.errno})" if exc is not None else ""
+        _log.warning("Lokale API: das Token %s%s — jede Anfrage wird abgelehnt",
+                     _TOKEN_STATE_TEXT[state], cause)
+
+
+def file_token_verifier(base_path: str) -> TokenVerifier:
+    """Prüfer der lokalen API gegen die Datei `<base_path>/api-token` (#607): eine extern
+    geänderte, gelöschte oder rotierte Datei wirkt bei der nächsten Anfrage, ohne Neustart.
+    Fehlt die Datei oder ist sie ungültig, wird jede Anfrage abgelehnt; neu angelegt wird sie
+    nur beim Einschalten der API (`load_or_create_token`, im Worker)."""
+    source = _TokenFile(os.path.join(base_path, TOKEN_FILENAME))
+
+    def verify(candidate: str) -> Principal | None:
+        token = source.current()
+        return _LOCAL if token is not None and _matches(candidate, token) else None
 
     return verify
 

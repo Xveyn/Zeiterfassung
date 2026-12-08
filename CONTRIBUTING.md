@@ -177,7 +177,7 @@ Zeiterfassung/
 │   ├── ws_client.py       # … WebSocket-Adapter (einzige Stelle der Bibliothek websockets)
 │   ├── unpair_notice.py   # … Hinweis, wenn sich ein Handy selbst getrennt hat
 │   ├── pwa_constants.py   # … Adresse der gehosteten Handy-PWA (PWA_ORIGIN/PWA_URL)
-│   ├── push_relay.py      # Spricht den Push-Relay an (Abräumen beim Widerruf, Testbenachrichtigung)
+│   ├── push_relay.py      # Spricht den Push-Relay an (Abräumen bei Widerruf, Entfernen und Deinstallation, Testbenachrichtigung)
 │   ├── box_relay.py       # Löscht die Box eines Handys am Relay (DELETE /v1/box)
 │   ├── netinfo.py         # LAN-Adressen (nur RFC 1918) für die Handy-Erfassung
 │   ├── qr.py              # QR-Code-Matrix für den Koppel-Dialog (segno)
