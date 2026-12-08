@@ -22,13 +22,16 @@ from typing import TypeVar
 
 from src.mobile_box_cursor import MobileBoxCursor
 from src.mobile_relay_codec import FrameError, FrameTooLarge, decode_message, encode_put
+from src.time_utils import format_minutes_hm
 from src.ws_client import ConnectFailed, Connect, Socket, SocketClosed, SocketTimeout
 
 log = logging.getLogger(__name__)
 
 HEARTBEAT_TEXT = "ping"
 CLOSE_NORMAL = 1000
+CLOSE_UNSUPPORTED = 1003
 CLOSE_POLICY = 1008
+CLOSE_TOO_BIG = 1009
 REASON_REPLACED = "replaced"
 REASON_WIPED = "wiped"
 
@@ -55,6 +58,8 @@ class LinkTiming:
     throttled_wait_s: float = 60.0
     idle_tick_s: float = 5.0
     join_s: float = 2.0
+    # Warnung erst nach so langer Trennung am Stück (`src/CLAUDE.md`, „Regeln der Relay-Verbindung“)
+    warn_after_s: float = 30.0
 
 
 DEFAULT_TIMING = LinkTiming()     # unveränderlich, als Vorgabe von `RelayLink(timing=…)` teilbar
@@ -62,6 +67,13 @@ DEFAULT_TIMING = LinkTiming()     # unveränderlich, als Vorgabe von `RelayLink(
 def short_mark(secret: str) -> str:
     """Kurzmarke einer Box für Logs: die ersten 6 Zeichen von sha256(Geheimnis)."""
     return hashlib.sha256(str(secret).encode("utf-8", "replace")).hexdigest()[:6]
+
+
+def _duration_text(seconds: float) -> str:
+    """Dauer eines Ausfalls fürs Log: unter zwei Minuten in Sekunden (mindestens 1), sonst H/min."""
+    if seconds < 120:
+        return f"{max(1, round(seconds))} s"
+    return format_minutes_hm(int(seconds // 60))
 
 
 def _close_async(sock: Socket) -> threading.Thread:
@@ -95,8 +107,8 @@ class _PongMissing(Exception):
 
 
 class _Box:
-    """Zustand einer Box. Felder außer `reported` nur unter `RelayLink._cond` ändern;
-    `reported` gehört allein dem Leser-Thread der Box."""
+    """Zustand einer Box. Felder außer denen des Logs nur unter `RelayLink._cond` ändern;
+    die Felder des Ausfalls (`down_since` … `heard`) gehören allein dem Leser-Thread der Box."""
 
     def __init__(self, secret: str, predecessors: frozenset[_Box] = frozenset()) -> None:
         self.secret = secret
@@ -109,7 +121,12 @@ class _Box:
         self.sock: Socket | None = None
         self.state = STATE_CONNECTING
         self.pending: tuple[int, bytes] | None = None
-        self.reported: str | None = None
+        self.down_since: float | None = None      # Beginn des laufenden Ausfalls (monotonic)
+        self.down_kind = ""                       # Grund seines ersten Fehlschlags
+        self.warned = False                       # in diesem Ausfall schon gewarnt
+        self.ever_connected = False
+        self.connected_at: float | None = None    # Beginn der laufenden Verbindung (monotonic)
+        self.heard = False                        # die laufende Verbindung hat etwas empfangen
 
 
 class RelayLink:
@@ -224,18 +241,44 @@ class RelayLink:
             if not self._closed and not box.stop.is_set():
                 box.state = state
 
-    def _report_failure(self, box: _Box, kind: str) -> None:
-        if box.reported != "failing":
-            box.reported = "failing"
+    def _report_failure(self, box: _Box, kind: str, *, urgent: bool = False) -> None:
+        """Höchstens eine Warnung je Ausfall: sofort bei `urgent`, sonst erst nach `warn_after_s`
+        am Stück; jeder andere Fehlschlag nur auf DEBUG."""
+        now = time.monotonic()
+        if box.down_since is None:
+            box.down_since, box.down_kind = now, kind
+        elapsed = now - box.down_since
+        if not box.warned and urgent:
+            box.warned = True
             log.warning("Relay-Box %s nicht verbunden (%s), neuer Versuch nach Wartezeit",
                         box.mark, kind)
+        elif not box.warned and elapsed >= self._timing.warn_after_s:
+            box.warned = True
+            log.warning("Relay-Box %s seit %s nicht verbunden (%s), neuer Versuch nach Wartezeit",
+                        box.mark, _duration_text(elapsed), kind)
         else:
             log.debug("Relay-Box %s: Versuch gescheitert (%s)", box.mark, kind)
 
     def _report_ok(self, box: _Box) -> None:
-        if box.reported != "ok":
-            box.reported = "ok"
+        now = time.monotonic()
+        if box.down_since is not None:
+            log.info("Relay-Box %s verbunden nach %s (zuvor: %s)", box.mark,
+                     _duration_text(now - box.down_since), box.down_kind)
+        elif not box.ever_connected:
             log.info("Relay-Box %s verbunden", box.mark)
+        box.ever_connected = True
+        box.connected_at, box.heard = now, False
+
+    def _end_session(self, box: _Box, *, pong_missing: bool = False) -> None:
+        """Beendet den Ausfall erst, wenn sich die Verbindung bewährt hat: sie hat etwas empfangen
+        oder `warn_after_s` gehalten, ohne am Heartbeat zu scheitern. Sonst läuft er weiter — eine
+        Verbindung, die gleich wieder stirbt oder nie antwortet, warnt so trotzdem."""
+        if box.connected_at is None:
+            return
+        held = time.monotonic() - box.connected_at
+        if box.heard or (held >= self._timing.warn_after_s and not pong_missing):
+            box.down_since, box.down_kind, box.warned = None, "", False
+        box.connected_at = None
 
     def _read(self, box: _Box) -> None:
         try:
@@ -310,14 +353,18 @@ class RelayLink:
             self._read_loop(box, sock)
             outcome = _OUT_STOPPED
         except SocketClosed as exc:
+            self._end_session(box)
             outcome = _OUT_STOPPED if box.stop.is_set() else self._closed_outcome(box, exc)
         except _PongMissing:
+            self._end_session(box, pong_missing=True)
             self._report_failure(box, "keine Antwort auf ping")
             outcome = _OUT_ERROR
         except OSError as exc:
+            self._end_session(box)
             self._report_failure(box, type(exc).__name__)
             outcome = _OUT_ERROR
         finally:
+            self._end_session(box)      # nach einer Ausnahme, die `_guarded` fängt; sonst schon geschehen
             with self._cond:
                 if box.sock is sock:
                     box.sock = None
@@ -335,9 +382,11 @@ class RelayLink:
             log.info("Relay-Box %s wurde geleert, Cursor zurückgesetzt", box.mark)
             return _OUT_WIPED
         if exc.code == CLOSE_POLICY:
-            self._report_failure(box, "gedrosselt, Code 1008")
+            self._report_failure(box, "gedrosselt, Code 1008", urgent=True)
             return _OUT_THROTTLED
-        self._report_failure(box, f"geschlossen, Code {exc.code}")
+        # Ein endgültiges Nein des Relays (Rahmen zu groß, falscher Typ) ist kein Netzwackler.
+        self._report_failure(box, f"geschlossen, Code {exc.code}",
+                             urgent=exc.code in (CLOSE_UNSUPPORTED, CLOSE_TOO_BIG))
         return _OUT_ERROR
 
     def _read_loop(self, box: _Box, sock: Socket) -> None:
@@ -354,6 +403,7 @@ class RelayLink:
                 awaiting_pong = True
                 continue
             awaiting_pong = False
+            box.heard = True
             message = decode_message(data)
             if message is not None and message.kind == "slot":
                 self._offer(box, message.ver, message.data)
