@@ -6,6 +6,7 @@ Ereignisse und Bedingungen mit Obergrenze; die wenigen festen Pausen sind negati
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import struct
 import threading
@@ -15,7 +16,7 @@ import pytest
 
 from src.mobile_box_cursor import MobileBoxCursor
 from src.mobile_relay_codec import MAX_PAYLOAD, TYPE_OK, TYPE_SLOT, encode_put
-from src.relay_link import LinkTiming, RelayLink, short_mark
+from src.relay_link import LinkTiming, RelayLink, _duration_text, short_mark
 from tests.fakes_relay import LIMIT_S, FakeConnect, FakeSocket, wait_until
 
 SECRET = "S" * 20 + "ecret_" + "x" * 17          # 43 Zeichen, Form eines Box-Geheimnisses
@@ -347,7 +348,7 @@ def test_secret_never_logged(make_link, caplog):
                  OSError(f"wieder {SECRET}"))
     handler = Recorder()
     handler.raise_on = {b"boom"}
-    link = make_link(connect, handler)
+    link = make_link(connect, handler, timing=dataclasses.replace(FAST, warn_after_s=0.0))
     link.set_boxes([SECRET])
     sock = connect.socket(0)
     sock.feed(slot(1, b"boom"))
@@ -372,7 +373,7 @@ def test_a_failed_connect_logs_its_kind(make_link, caplog):
     caplog.set_level(logging.DEBUG, logger="src.relay_link")
     connect = FakeConnect()
     connect.always_fail = ConnectFailed("gaierror")
-    link = make_link(connect, timing=LinkTiming(backoff=(0.001,), join_s=1.0))
+    link = make_link(connect, timing=LinkTiming(backoff=(0.001,), join_s=1.0, warn_after_s=0.0))
     link.set_boxes([SECRET])
     assert connect.wait_calls(2)
     warnings = [r.getMessage() for r in caplog.records
@@ -380,27 +381,231 @@ def test_a_failed_connect_logs_its_kind(make_link, caplog):
     assert warnings and "gaierror" in warnings[0]
 
 
-def test_offline_logs_once_per_state_change(make_link, caplog):
+def warnings_of(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.name == "src.relay_link" and r.levelno >= logging.WARNING]
+
+
+def infos_of(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.name == "src.relay_link" and r.levelno == logging.INFO]
+
+
+def reconnect_lines(caplog) -> list[str]:
+    return [m for m in infos_of(caplog) if " verbunden nach " in m]
+
+
+PATIENT = LinkTiming(heartbeat_s=5.0, backoff=(0.01,), join_s=1.0, warn_after_s=60.0)
+
+
+def test_duration_text():
+    assert _duration_text(0.3) == "1 s"
+    assert _duration_text(31.4) == "31 s"
+    assert _duration_text(245) == "4 min"
+    assert _duration_text(7500) == "2 h 5 min"
+
+
+def test_first_connect_logs_plain_line(make_link, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    link = make_link(FakeConnect(), timing=PATIENT)
+    link.set_boxes([SECRET])
+    assert wait_until(lambda: any("verbunden" in m for m in infos_of(caplog)))
+    assert [m for m in infos_of(caplog) if "verbunden" in m] == [
+        f"Relay-Box {short_mark(SECRET)} verbunden"]
+
+
+def test_short_drop_logs_info_not_warning(make_link, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    link = make_link(connect, timing=PATIENT)
+    link.set_boxes([SECRET])
+    assert connected(link)
+    connect.socket(0).close_from_server(1006, "")
+    assert wait_until(lambda: reconnect_lines(caplog))
+    assert not warnings_of(caplog)
+    [line] = reconnect_lines(caplog)
+    assert line.startswith(f"Relay-Box {short_mark(SECRET)} verbunden nach ")
+    assert line.endswith("(zuvor: geschlossen, Code 1006)")
+
+
+def test_failed_first_connect_then_success(make_link, caplog):
+    from src.ws_client import ConnectFailed
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    connect.plan(ConnectFailed("gaierror"))
+    link = make_link(connect, timing=PATIENT)
+    link.set_boxes([SECRET])
+    assert wait_until(lambda: reconnect_lines(caplog))
+    assert not warnings_of(caplog)
+    assert reconnect_lines(caplog)[0].endswith("(zuvor: gaierror)")
+
+
+def test_outage_below_limit_does_not_warn(make_link, caplog):
     caplog.set_level(logging.DEBUG, logger="src.relay_link")
     connect = FakeConnect()
     connect.always_fail = OSError("offline")
-    timing = LinkTiming(backoff=(0.001,), join_s=1.0)
-    link = make_link(connect, timing=timing)
+    link = make_link(connect, timing=dataclasses.replace(PATIENT, backoff=(0.001,)))
+    link.set_boxes([SECRET])
+    assert connect.wait_calls(20)
+    assert not warnings_of(caplog)
+
+
+def test_outage_warns_once_after_limit(make_link, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    connect.always_fail = OSError("offline")
+    link = make_link(connect, timing=dataclasses.replace(PATIENT, warn_after_s=0.2))
+    link.set_boxes([SECRET])
+    assert wait_until(lambda: warnings_of(caplog))
+    count = len(connect.calls)
+    assert connect.wait_calls(count + 10)
+    [warning] = warnings_of(caplog)
+    assert warning.startswith(f"Relay-Box {short_mark(SECRET)} seit ")
+    assert warning.endswith(" nicht verbunden (OSError), neuer Versuch nach Wartezeit")
+
+
+def test_recovery_rearms_warning(make_link, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    connect.always_fail = OSError("offline")
+    link = make_link(connect, timing=LinkTiming(backoff=(0.001,), join_s=1.0, warn_after_s=0.0))
     link.set_boxes([SECRET])
     assert connect.wait_calls(10)
-    warnings = [r for r in caplog.records
-                if r.name == "src.relay_link" and r.levelno >= logging.WARNING]
-    assert len(warnings) == 1
-    # wieder online, dann wieder offline: genau eine weitere Warnung
+    assert len(warnings_of(caplog)) == 1
+    # wieder online: eine Info-Zeile mit dem Grund des Ausfalls
     connect.always_fail = None
-    assert connected(link)
+    assert wait_until(lambda: reconnect_lines(caplog))
+    assert reconnect_lines(caplog)[0].endswith("(zuvor: OSError)")
+    # wieder offline: genau eine weitere Warnung
     connect.always_fail = OSError("offline")
     count = len(connect.calls)
     connect.sockets[-1].close_from_server(1006)
     assert connect.wait_calls(count + 10)
-    warnings = [r for r in caplog.records
-                if r.name == "src.relay_link" and r.levelno >= logging.WARNING]
-    assert len(warnings) == 2
+    assert len(warnings_of(caplog)) == 2
+
+
+def test_throttle_warns_immediately(make_link, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    timing = dataclasses.replace(PATIENT, throttled_wait_s=0.01)
+    link = make_link(connect, timing=timing)
+    link.set_boxes([SECRET])
+    assert connected(link)
+    connect.always_fail = OSError("offline")
+    connect.socket(0).close_from_server(1008, "")
+    assert wait_until(lambda: warnings_of(caplog))
+    count = len(connect.calls)
+    assert connect.wait_calls(count + 5)
+    assert warnings_of(caplog) == [
+        f"Relay-Box {short_mark(SECRET)} nicht verbunden (gedrosselt, Code 1008), "
+        "neuer Versuch nach Wartezeit"]
+
+
+def test_throttle_during_outage_warns_once(make_link, caplog):
+    from src.ws_client import SocketClosed
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    connect.plan(OSError("offline"), SocketClosed(1008, ""), OSError("offline"))
+    link = make_link(connect, timing=dataclasses.replace(PATIENT, throttled_wait_s=0.01))
+    link.set_boxes([SECRET])
+    assert wait_until(lambda: reconnect_lines(caplog))
+    assert warnings_of(caplog) == [
+        f"Relay-Box {short_mark(SECRET)} nicht verbunden (gedrosselt, Code 1008), "
+        "neuer Versuch nach Wartezeit"]
+    assert reconnect_lines(caplog)[0].endswith("(zuvor: OSError)")
+
+
+def closed_socket(code: int) -> FakeSocket:
+    """Ein Socket, den der Server gleich nach dem Verbinden schließt."""
+    sock = FakeSocket()
+    sock.close_from_server(code, "")
+    return sock
+
+
+def test_flapping_connection_warns_once(make_link, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    connect.plan(*[closed_socket(1011) for _ in range(60)])
+    link = make_link(connect, timing=dataclasses.replace(PATIENT, warn_after_s=0.1))
+    link.set_boxes([SECRET])
+    assert connect.wait_calls(60)
+    [warning] = warnings_of(caplog)
+    assert "nicht verbunden (geschlossen, Code 1011)" in warning
+
+
+def test_sessions_without_answer_warn(make_link, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    connect.auto_pong = False
+    timing = LinkTiming(heartbeat_s=0.03, pong_wait_s=0.03, backoff=(0.01,), join_s=1.0,
+                        warn_after_s=0.05)
+    link = make_link(connect, timing=timing)
+    link.set_boxes([SECRET])
+    assert wait_until(lambda: warnings_of(caplog))
+    assert "nicht verbunden (keine Antwort auf ping)" in warnings_of(caplog)[0]
+
+
+def test_session_that_heard_something_ends_outage(make_link, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    connect.plan(OSError("offline"))
+    link = make_link(connect, timing=PATIENT)
+    link.set_boxes([SECRET])
+    sock = connect.socket(0)
+    sock.feed(ok(1))
+    assert sock.wait_drained()
+    sock.close_from_server(1006, "")
+    assert wait_until(lambda: len(reconnect_lines(caplog)) == 2)
+    first, second = reconnect_lines(caplog)
+    assert first.endswith("(zuvor: OSError)")
+    assert second.endswith("(zuvor: geschlossen, Code 1006)")
+
+
+def test_reader_error_after_heard_session_ends_outage(make_link, caplog, monkeypatch):
+    import src.relay_link as relay_link
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+
+    def broken(data):
+        raise RuntimeError("Programmfehler")
+
+    connect = FakeConnect()
+    connect.plan(OSError("offline"))
+    link = make_link(connect, timing=PATIENT)
+    link.set_boxes([SECRET])
+    sock = connect.socket(0)
+    assert wait_until(lambda: reconnect_lines(caplog))
+    monkeypatch.setattr(relay_link, "decode_message", broken)
+    sock.feed(ok(1))
+    assert connect.socket(1).wait_drained()
+    # die Sitzung hat etwas empfangen: der alte Ausfall ist vorbei, kein zweites „verbunden nach“
+    assert len(reconnect_lines(caplog)) == 1
+
+
+@pytest.mark.parametrize("code", [1003, 1009])
+def test_policy_close_warns_immediately(make_link, caplog, code):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    link = make_link(connect, timing=PATIENT)
+    link.set_boxes([SECRET])
+    assert connected(link)
+    connect.socket(0).close_from_server(code, "")
+    assert wait_until(lambda: warnings_of(caplog))
+    assert warnings_of(caplog) == [
+        f"Relay-Box {short_mark(SECRET)} nicht verbunden (geschlossen, Code {code}), "
+        "neuer Versuch nach Wartezeit"]
+
+
+def test_wiped_reconnect_logs_no_extra_line(make_link, caplog):
+    caplog.set_level(logging.DEBUG, logger="src.relay_link")
+    connect = FakeConnect()
+    link = make_link(connect, timing=PATIENT)
+    link.set_boxes([SECRET])
+    assert connected(link)
+    connect.socket(0).close_from_server(1000, "wiped")
+    assert connect.socket(1).wait_drained()        # der Leser steht in `recv`: geloggt ist alles
+    assert not warnings_of(caplog)
+    assert [m for m in infos_of(caplog) if "verbunden" in m] == [
+        f"Relay-Box {short_mark(SECRET)} verbunden"]
 
 
 # --- Robustheit des Arbeits-Threads -----------------------------------------------------
