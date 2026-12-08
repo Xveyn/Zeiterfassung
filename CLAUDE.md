@@ -656,7 +656,7 @@ Traceback-/Catch-all-Ausgabe → nativ.
 
 ### Ein Catch-all loggt, meldet oder trägt eine Begründung (Xveyn#73)
 
-`src/` hält rund 170 Handler auf `except Exception` / `except BaseException`.
+`src/` hält rund 185 Handler auf `except Exception` / `except BaseException`.
 Die **Dichte ist unkritisch und gewollt**: sie sitzen im Bootstrap, an
 Threading-Rändern und an Best-Effort-Plattformaufrufen — genau dort, wo ein
 Catch-all hingehört. Eine Bestandsaufnahme über alle Handler ergab, dass 96 %
@@ -688,7 +688,7 @@ ist damit endgültig. Also:
   Windows-Fehler und keine Plattform-Unverträglichkeit.
 
 Durchgesetzt wird das von **`tests/test_catch_all_handlers.py`**, nicht vom
-Linter: `ruff`s `BLE001` meckerte jeden Catch-all an, also auch die rund 160
+Linter: `ruff`s `BLE001` meckerte jeden Catch-all an, also auch die rund 175
 korrekten — reines Rauschen mit anschließender `noqa`-Flut. Der Test prüft
 stattdessen genau die vier Punkte oben. Muster wie
 `tests/test_type_annotations.py`.
@@ -1227,10 +1227,15 @@ Sichtbarmachen — ein verborgenes Fenster kann keinen Grab nehmen.
 Grab-Stack: `grab_set` merkt sich nicht, wer vorher den Grab hielt, und das
 Schließen gibt ihn ersatzlos frei. Ohne Rückgabe wären die Einstellungen nach
 jedem Unterdialog (Koppeln, SMTP, Kategorien, Urlaub …) nicht mehr modal, ein
-Klick ginge aufs Hauptfenster durch (#260). `reveal_dialog` merkt sich deshalb
-den bisherigen Halter und gibt ihm den Grab beim Zerstören zurück
-(`chrome._return_grab_on_close`); für die blockierenden themed Dialoge tut
-dasselbe `messagebox.run_modal`.
+Klick ginge aufs Hauptfenster durch (#260). Jeder modale Dialog nimmt den Grab
+deshalb über `chrome.take_modal_grab` (`reveal_dialog` und die blockierenden
+themed Dialoge über `messagebox.run_modal`), das einzige `grab_set` der App:
+die Tk-freie `theme/grab_chain` merkt sich zu jedem Dialog seinen Vorgänger.
+Schließt ein Dialog außer der Reihe (unter X11 kommt das Fensterkreuz trotz
+Grab durch), rückt der nächste in der Kette nach (#602); ist der Vorgänger beim
+Schließen verborgen (Tray, minimiert), nimmt er den Grab bei seinem nächsten
+`<Map>` (#603). Ein `grab_set` an anderer Stelle hätte keinen Vorgänger in der
+Kette; `tests/test_grab_chain.py` lässt es nicht zu.
 
 `apply_dark_titlebar` behält seinen `after(100, …)`-Aufschub, hat aber nur
 noch **einen** Aufrufer: das Hauptfenster in `ui.py`. Das ist von Anfang an
@@ -1466,7 +1471,8 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
 > Threading-Modell): **`src/CLAUDE.md`** — bei Verantwortlichkeits-Änderungen
 > mitpflegen.
 
-- `src/main.py` — Einstiegspunkt, **reiner Bootstrap**; baut `Tk`-Root, instanziert `Storage`/`Settings`/`App`, behandelt `--minimized`. Fachliche Sync-Flows gehören nach `sync_runtime.py` (R1, margenheld/Zeiterfassung#181 bzw. Xveyn#49)
+- `src/main.py` — Einstiegspunkt, **reiner Bootstrap**; baut `Tk`-Root, instanziert `Storage`/`Settings`/`App`, behandelt `--minimized`. Fachliche Sync-Flows gehören nach `sync_runtime.py` (R1, margenheld/Zeiterfassung#181 bzw. Xveyn#49). Der Aufbau bis zur Mainloop steht in `_start`; scheitert er (oder schon `get_base_path`), meldet `_report_startup_failure` das nativ und beendet mit Exit-Code 1 (#620): die Meldung auf einem eigenen verborgenen Root, ohne Protokoll mit dem Ende des Tracebacks. Den Single-Instance-Port gibt es vorher frei, solange noch kein Fenster gebaut war; danach können lokale API, Handy-Instanz und Tray laufen, dann bleibt er belegt, bis die Meldung bestätigt ist. Ein schon gebautes Fenster zerstört `_start` vorher selbst, samt seiner Timer
+- `src/startup_failure.py` — Text der Meldung bei gescheitertem Start (#620), Tk-frei: Datei (der Temp-Name eines Schreibers als die Datei, die er ersetzen wollte), Ordner und Grund, sonst Fehlerart und Text, gekürzt; den Protokollpfad nur, wenn wirklich eines geschrieben wird (`logging_setup.active_log_file`)
 - `src/ui.py` — Tkinter-GUI; `App` ist schlanker Koordinator über `GridRenderer`/`BackgroundTaskRunner`/`SyncOrchestrator`/`UpdateBanner`/`UpdateCoordinator` (siehe `src/CLAUDE.md`)
 - `src/grid_renderer.py` — `GridRenderer`: Monats-/Wochenansicht, Zellen, Tooltips der Zellen, Fenstergeometrie (`repin_geometry`); `src/background_tasks.py` — `BackgroundTaskRunner`, der eine Thread-Helfer (`run`) samt Start-Tasks; `src/sync_orchestrator.py` — `SyncOrchestrator`, Bedienung des Drive-Syncs (Status, Fehler, Quit-Push); `src/update_banner.py` — `UpdateBanner` über dem Kalender. Verträge der vier: `src/CLAUDE.md`, „Die fünf App-Komponenten“
 - `src/dialogs/` — Modal-Dialoge; Beschreibung, Verträge und Reihenfolge der Settings-Tabs in `src/CLAUDE.md`, Abschnitt „Dialoge“. Module: `entry_dialog` (Tages-Dialog; der Knopf „Krank melden“ öffnet den Krankheits-Dialog), `sick_dialog` (Krankheit eintragen und verwalten; `src/sick_view.py` trägt die Anzeigetexte), `slot_rows` (Slot-Zeilenliste; jede Ist-Zeile trägt ein Notizfeld mit Vorschlägen, die Reservierung keines), `category_dialog` (Kategorien samt Standardzeiten; die Reihenfolge der Liste ordnen ▲/▼, gespeichert wird in Zeilenreihenfolge, sie gilt in der Auswahl der Dialoge und am Handy; „Speichern“ ist erst aktiv, wenn sich etwas ändern würde, `rows_changed`), `conflicts_dialog` (Sync-Konflikte; die gewählte Karte reicht ihre Notizen über `conflict_view.entry_choice` an `sync.resolve_conflict`), `date_row` (Tag/Monat/Jahr-Widget), `period_picker` (Zeitraum-Auswahl mit Vorschau; der Schalter „Nach Notiz aufschlüsseln“ erscheint nur, wenn der Bestand eine Notiz hat, der Schalter „Krankheit ausweisen“ nur mit einem Krankheitstag mit Minuten > 0 im Bestand; ob Krankheit mitgeht, entscheidet für Senden und Export `report_sick_days`), `send_dialog` + `send_task` (Versand, Worker-Kern Tk-frei), `export_dialog` + `export_task` (PDF-Export), `share_dialog` + `share_task` (Teilen), `import_dialog` (Import), `mail_task` (gemeinsamer Fehler-Klassifikator der Mail-Kerne), `smtp_dialog`, `webhook_dialog`, `vacation_dialog` (Urlaub verwalten), `scopes_dialog` (gewährte OAuth-Scopes), `mobile_pair_dialog` (Koppel-Dialog Handy), `removal_dialog` (Rückfrage „Zeiterfassung entfernen“), `privacy_dialog` (Datenschutzhinweise, Einstellungen → App), `settings_dialog/` (Paket, ein Modul je Tab)
@@ -1782,7 +1788,7 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
 - `src/startup_info.py` — die zwei Startzeilen des Logs (Xveyn#401): Build/Kanal/Plattform/Python/Tk (`describe_environment`, vor den Stores) und die an/aus-Schalter (`describe_features`, nach dem Laden der Settings). Tk-frei, alles als Argument; nie Namen, Pfade oder Adressen im Log
 - `src/logging_setup.py` — File-Logging + globaler Excepthook (Setup-Fehler sind **nicht-fatal**, siehe `main.py`); aus dem Quellcode (`python -m src.main`, nicht frozen) loggt es zusätzlich nach stderr; `ZEITERFASSUNG_LOG_LEVEL=DEBUG` hebt das Level an (Konsole und Logfile); `xhtml2pdf` bleibt auch dann bei WARNING (`PRIVATE_LOGGERS`: es schriebe auf DEBUG das Quell-HTML jeder PDF ins Log, mit „Krankheit ausweisen“ also Gesundheitsdaten)
 - `src/privacy_doc.py` — die Datenschutzhinweise der App, Tk-frei: parst die gebündelte `docs/datenschutz.md` in anzeigefertige Blöcke (Titel, Überschriften, Absätze, Listen, Zitat, fett, Code, Links; Unbekanntes bleibt lesbarer Text), Links nur für `http(s)` (`is_web_url`), `load_privacy_doc` (wirft nie, `None` bei fehlender Datei) und `fallback_blocks` (Ersatztext mit Link auf das Dokument im Projekt). Die Datei geht per `--add-data` in jeden Build; Anzeige: `src/dialogs/privacy_dialog.py`
-- `src/theme/` — Dark-Theme als Paket (R3): `palette` (Konstanten), `fonts` (benannte Tk-Fonts + Skalierung), `widgets` (Widget-Fabriken, ttk-Styles), `geometry` (Zentrierung + die Tk-freien Prädikate `_stray_click_suppressed`/`_should_show_delete_button`), `chrome` (Win32-Fensterchrome, `create_dialog`), `messagebox` (themed Drop-ins), `form` (Formular-Bausteine `Form`/`set_enabled`/`empty_state`, #132) mit der Tk-freien Logik in `form_logic`. `__init__.py` re-exportiert die Oberfläche — Aufrufer importieren unverändert `from src.theme import …`, nicht aus den Teilmodulen
+- `src/theme/` — Dark-Theme als Paket (R3): `palette` (Konstanten), `fonts` (benannte Tk-Fonts + Skalierung), `widgets` (Widget-Fabriken, ttk-Styles), `geometry` (Zentrierung + die Tk-freien Prädikate `_stray_click_suppressed`/`_should_show_delete_button`), `chrome` (Win32-Fensterchrome, `create_dialog`, `take_modal_grab`) mit der Tk-freien Grab-Kette in `grab_chain` (s. „Dialog-Styling“), `messagebox` (themed Drop-ins), `form` (Formular-Bausteine `Form`/`set_enabled`/`empty_state`, #132) mit der Tk-freien Logik in `form_logic`. `__init__.py` re-exportiert die Oberfläche — Aufrufer importieren unverändert `from src.theme import …`, nicht aus den Teilmodulen
 - `src/tooltip.py` — Hover-Tooltips (`attach_tooltip`, verzögert um `SHOW_DELAY_MS`; s. „Tooltips“)
 - `src/version.py` — Einzige Quelle für die App-Version (von Workflow & `installer.iss` gelesen); ordnet Release-Kennungen (`parse_release_id`, `X.Y.Z[-pre.N]`) und kennt die Build-Identität (`installed_release_id` aus dem `RELEASE_TAG`-Stempel)
 - `pwa/` — die Handy-PWA der Handy-Erfassung (#221), reines JavaScript ohne Build, wird **nicht** in die App gebündelt und von keinem Python-Modul importiert. Module (u. a. Kategorien-Verwaltung `categories.js`), Vertrag gegen Drift (Fixtures), Verschlüsselung, Veröffentlichung über Pages und Dev-Server stehen in **`pwa/CLAUDE.md`**; die Serverseite in `src/CLAUDE.md`. Den Vertrag gegen die PWA hält `tests/test_mobile_contract.py`.

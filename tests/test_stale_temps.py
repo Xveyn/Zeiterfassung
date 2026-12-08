@@ -270,10 +270,10 @@ def test_the_default_clock_is_now(tmp_path):
     assert not leftover.exists()
 
 
-def test_main_sweeps_the_data_folder_after_the_journal_recovery_and_never_fails_the_start():
+def test_the_start_sweeps_the_data_folder_after_the_journal_recovery_and_never_fails():
     tree = ast.parse((pathlib.Path(__file__).resolve().parent.parent / "src" / "main.py")
                      .read_text(encoding="utf-8"))
-    (main,) = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"]
+    (main,) = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_start"]
 
     def holds(stmt, attr):
         return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == attr
@@ -283,7 +283,7 @@ def test_main_sweeps_the_data_folder_after_the_journal_recovery_and_never_fails_
     (sweep_at,) = [i for i, stmt in enumerate(main.body) if holds(stmt, "sweep")]
     guard = main.body[sweep_at]
     assert sweep_at > recover_at
-    # Direkt im Rumpf von `main`, ohne Bedingung, im eigenen `try` mit Catch-all.
+    # Direkt im Rumpf von `_start`, ohne Bedingung, im eigenen `try` mit Catch-all.
     assert isinstance(guard, ast.Try)
     assert [ast.unparse(h.type) for h in guard.handlers if h.type is not None] == ["Exception"]
     (call,) = [s.value for s in guard.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)]

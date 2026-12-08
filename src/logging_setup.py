@@ -62,6 +62,15 @@ def get_log_path(base_path: str) -> str:
     return os.path.join(get_log_dir(base_path), LOGFILE_NAME)
 
 
+def active_log_file() -> str | None:
+    """Pfad des Logfiles, in das gerade geschrieben wird, sonst `None` (Setup gescheitert, etwa
+    im nicht beschreibbaren Datenordner). Für Meldungen, die aufs Protokoll verweisen (#620)."""
+    for handler in logging.getLogger().handlers:
+        if isinstance(handler, RotatingFileHandler):
+            return handler.baseFilename
+    return None
+
+
 def _console_wanted() -> bool:
     """Konsolenausgabe nur im Quellcode-Betrieb (`python -m src.main`).
 

@@ -6,6 +6,7 @@ import sys
 import threading
 import tkinter as tk
 import uuid
+from tkinter import messagebox
 from typing import Any
 
 # OAuthlib bricht den Flow ab, wenn die zurückgegebenen Scopes nicht exakt mit
@@ -21,13 +22,13 @@ from typing import Any
 # (oauth_utils.py) erkannt und per frischem Consent nachgeholt. Kein Blankoscheck.
 os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
 
-from src import dpi, sync_history
+from src import dpi, startup_failure, sync_history
 from src.autostart import migrate_legacy_autostart, refresh_linux_target
 from src.conflicts_store import ConflictsStore
 from src.desktop_entry import ensure_icon, write_menu_entry
 from src.device_id import derive_device_id
 from src.devices import default_device_name
-from src.logging_setup import setup_logging
+from src.logging_setup import active_log_file, setup_logging
 from src.paths import get_base_path, get_resource_path
 from src.reservations import ReservationStore, migrate_reservations_enabled
 from src.settings import Settings, clamp_ui_scale
@@ -240,7 +241,13 @@ def _refresh_linux_integration(base):
 
 
 def main():
-    base = get_base_path()
+    try:
+        base = get_base_path()
+    except Exception as exc:
+        # Bewusst alles (#620): ohne Datenordner gibt es weder Log noch Daten, mit --noconsole
+        # endete der Start sonst spurlos. Kein Schlucken: gemeldet, dann beendet.
+        _report_startup_failure(exc, None, None)
+        raise SystemExit(1) from exc
     try:
         setup_logging(base)
         logging.getLogger(__name__).info("%s", describe_environment(
@@ -290,6 +297,33 @@ def main():
     # Referenz muss für die Prozesslaufzeit gehalten werden (s. _hold_app_mutex).
     _app_mutex = _hold_app_mutex()  # noqa: F841
 
+    progress = _StartProgress()
+    try:
+        root = _start(base, guard, progress)
+    except Exception as exc:
+        # Bewusst alles (#620): jeder Fehler bis zur Mainloop endete sonst spurlos (--noconsole
+        # schluckt stderr). Kein Schlucken: gemeldet, dann beendet. Eine Datei, die sich weder
+        # lesen noch beiseitelegen lässt, verhindert den Start weiterhin (Audit N4). Ab dem
+        # Fenster bleibt der Port belegt: lokale API, Handy-Instanz und Tray können schon laufen,
+        # eine zweite Instanz schriebe daneben in dieselben Dateien.
+        _report_startup_failure(exc, None if progress.window else guard, active_log_file())
+        raise SystemExit(1) from exc
+    root.mainloop()
+
+
+class _StartProgress:
+    """Wie weit `_start` kam: ab dem Fenster können Tray, lokale API und Handy-Instanz laufen."""
+
+    def __init__(self):
+        self.window = False
+
+
+def _start(base, guard, progress):
+    """Lädt Einstellungen und Stores, holt Unvollständiges nach und baut das Fenster; liefert den
+    Root für die Mainloop. Scheitert es nach dem Root, wird er zerstört, bevor die Ausnahme
+    weiterläuft: ein halb gebautes Fenster liefe sonst hinter der Meldung weiter (Timer, Worker,
+    weitere Fehlerdialoge). Tray, lokale API und Handy-Instanz können dann schon laufen; ihre
+    Threads sind Daemons und enden mit dem Prozess, bis dahin hält `main` den Port."""
     # Geteilter Daten-Lock über alle vier Stores (Audit H1/H2) + Sync-Guard.
     # data_lock: RLock (reentrant — der Sync-Apply-Block ruft gelockte
     # Store-Methoden). sync_guard: bewusst plain Lock, NIE RLock — er wird
@@ -409,50 +443,116 @@ def main():
     # Tks Schriftbackend skaliert sonst selbst mit Xft.dpi (Xveyn#199).
     dpi.neutralize_xft_dpi()
     root = _create_root()
-    _apply_ui_scaling(root, settings.get("ui_scale"), system_factor)
-    apply_widget_defaults(root)
-    app = App(root, storage, settings, base_path=base, conflicts_store=conflicts_store,
-              reservation_store=reservation_store, single_instance=guard,
-              data_lock=data_lock, sync_guard=sync_guard, webhook_store=webhook_store,
-              vacation_store=vacation_store, sick_store=sick_store,
-              smtp_store=smtp_store,
-              mobile_store=mobile_store, mobile_keys=mobile_keys,
-              mobile_relay_store=mobile_relay_store,
-              mobile_box_store=mobile_box_store,
-              mobile_box_cursor=mobile_box_cursor)
+    progress.window = True
+    try:
+        _apply_ui_scaling(root, settings.get("ui_scale"), system_factor)
+        apply_widget_defaults(root)
+        app = App(root, storage, settings, base_path=base, conflicts_store=conflicts_store,
+                  reservation_store=reservation_store, single_instance=guard,
+                  data_lock=data_lock, sync_guard=sync_guard, webhook_store=webhook_store,
+                  vacation_store=vacation_store, sick_store=sick_store,
+                  smtp_store=smtp_store,
+                  mobile_store=mobile_store, mobile_keys=mobile_keys,
+                  mobile_relay_store=mobile_relay_store,
+                  mobile_box_store=mobile_box_store,
+                  mobile_box_cursor=mobile_box_cursor)
 
-    if "--minimized" in sys.argv:
-        root.iconify()
+        if "--minimized" in sys.argv:
+            root.iconify()
 
+        if guard is not None:
+            guard.serve(lambda: app._marshal_to_ui(app._restore_from_tray))
+
+        if settings.get("sync_enabled"):
+            def _on_sync_done(ok, error, tb=""):
+                def apply():
+                    # Der Startup-Sync läuft im Daemon-Thread und marshallt sein
+                    # Ergebnis via after(0) zurück. Schließt der Nutzer das Fenster,
+                    # bevor dieser Callback feuert, ist der Tk-Interpreter bereits
+                    # zerstört — jeder winfo-/config-Aufruf wirft dann
+                    # "application has been destroyed". Der Callback ist dann
+                    # gegenstandslos und wird verworfen (vgl. tooltip.py).
+                    try:
+                        if ok:
+                            app.on_sync_pull_success()
+                        else:
+                            app.on_sync_pull_error(error, tb)
+                    except tk.TclError:
+                        pass
+                app._marshal_to_ui(apply)
+            threading.Thread(
+                target=run_pull_in_background,
+                args=(storage, settings, conflicts_store, base, _on_sync_done),
+                kwargs={"data_lock": data_lock, "sync_guard": sync_guard,
+                        "sick_store": sick_store},
+                daemon=True,
+            ).start()
+    except BaseException:
+        # Aufräumen und weiterwerfen (#620), s. Docstring.
+        _discard_window(root)
+        raise
+    return root
+
+
+def _discard_window(root):
+    """Bricht die Timer des halb gebauten Fensters ab und zerstört es: die Timer liefen sonst in
+    der Ereignisschleife der Meldung gegen den zerstörten Interpreter („invalid command name“)."""
+    try:
+        for timer in root.tk.splitlist(root.tk.call("after", "info")):
+            root.after_cancel(timer)
+    except tk.TclError:
+        logging.getLogger(__name__).debug("Timer ließen sich nicht abbrechen", exc_info=True)
+    _destroy_quietly(root)
+
+
+def _destroy_quietly(root):
+    try:
+        root.destroy()
+    except tk.TclError:
+        logging.getLogger(__name__).debug("Root ließ sich nicht zerstören", exc_info=True)
+
+
+def _report_startup_failure(exc, guard, log_path):
+    """Meldet einen gescheiterten Start (#620): Log samt Traceback, Single-Instance-Port frei, wenn
+    `guard` übergeben ist (ein zweiter Start während der Meldung schickte sonst nur SHOW an diesen
+    Prozess, der nie ein Fenster zeigt), Text nach stderr und als native Meldung. Wirft nie;
+    beenden muss der Aufrufer."""
+    log = logging.getLogger(__name__)
+    log.error("Start abgebrochen", exc_info=exc)
     if guard is not None:
-        guard.serve(lambda: app._marshal_to_ui(app._restore_from_tray))
+        guard.release()
+    text = startup_failure.failure_text(exc, log_path)
+    if sys.stderr is not None:
+        try:
+            print(text, file=sys.stderr)
+        except (OSError, ValueError):
+            log.debug("Startfehler nicht nach stderr geschrieben", exc_info=True)
+    try:
+        _show_native(startup_failure.TITLE, text)
+    except Exception:
+        # Bewusst alles: die Meldung ist best effort, der Grund steht schon im Log und auf stderr.
+        log.warning("Meldung zum gescheiterten Start nicht angezeigt", exc_info=True)
 
-    if settings.get("sync_enabled"):
-        def _on_sync_done(ok, error, tb=""):
-            def apply():
-                # Der Startup-Sync läuft im Daemon-Thread und marshallt sein
-                # Ergebnis via after(0) zurück. Schließt der Nutzer das Fenster,
-                # bevor dieser Callback feuert, ist der Tk-Interpreter bereits
-                # zerstört — jeder winfo-/config-Aufruf wirft dann
-                # "application has been destroyed". Der Callback ist dann
-                # gegenstandslos und wird verworfen (vgl. tooltip.py).
-                try:
-                    if ok:
-                        app.on_sync_pull_success()
-                    else:
-                        app.on_sync_pull_error(error, tb)
-                except tk.TclError:
-                    pass
-            app._marshal_to_ui(apply)
-        threading.Thread(
-            target=run_pull_in_background,
-            args=(storage, settings, conflicts_store, base, _on_sync_done),
-            kwargs={"data_lock": data_lock, "sync_guard": sync_guard,
-                    "sick_store": sick_store},
-            daemon=True,
-        ).start()
 
-    root.mainloop()
+def _show_native(title, text, tk_factory=None):
+    """Native Meldung auf einem eigenen, verborgenen Root (Konvention „unerwartet → nativ“: ein
+    themed Dialog braucht das Theme, dessen Aufbau gerade gescheitert sein kann). `-topmost` für
+    Windows: ein verborgener Root hat keinen Taskleisten-Eintrag, die Meldung läge beim Autostart
+    sonst hinter anderen Fenstern; unter X11 wirkt es nicht, dort ordnet der Fenstermanager. Ohne
+    Display bleibt es bei Log und stderr."""
+    factory = tk_factory or tk.Tk   # erst beim Aufruf auflösen (Test-Patches)
+    try:
+        root = factory()
+    except tk.TclError:
+        logging.getLogger(__name__).warning(
+            "Gescheiterter Start ohne Fenster gemeldet (kein Display)", exc_info=True)
+        return
+    try:
+        root.withdraw()
+        root.attributes("-topmost", True)
+        messagebox.showerror(title, text, parent=root)
+    finally:
+        _destroy_quietly(root)
 
 
 if __name__ == "__main__":

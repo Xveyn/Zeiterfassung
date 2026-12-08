@@ -119,6 +119,7 @@ ANNOTATED_MODULES = [
     "src/sync.py",
     "src/sync_history.py",
     "src/startup_info.py",
+    "src/startup_failure.py",
     "src/json_store.py",
     "src/webhook_store.py",
     "src/webhook_secrets.py",
@@ -127,6 +128,7 @@ ANNOTATED_MODULES = [
     "src/platform_open.py",
     # Einstellungs-Dialog-Bausteine (#132)
     "src/theme/form_logic.py",
+    "src/theme/grab_chain.py",
     "src/dialogs/settings_dialog/form_model.py",
     "src/dialogs/settings_dialog/fields.py",
     "src/dialogs/settings_dialog/tab_rules.py",

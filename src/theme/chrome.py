@@ -16,6 +16,7 @@ import tkinter as tk
 
 from src.paths import get_resource_path
 
+from src.theme.grab_chain import GrabChain
 from src.theme.palette import BG, TEXT
 
 log = logging.getLogger(__name__)
@@ -298,10 +299,7 @@ def reveal_dialog(dialog, *, modal=True):
     disable_min_max(dialog)   # plattform-gegated, synchron
     dialog.deiconify()
     if modal:
-        previous = grab_holder(dialog)
-        dialog.grab_set()
-        if previous and previous != str(dialog):
-            _return_grab_on_close(dialog, previous)
+        take_modal_grab(dialog)
     dialog.focus_set()
 
 
@@ -328,23 +326,55 @@ def restore_grab(widget, path):
     return False
 
 
-def _return_grab_on_close(dialog, previous):
-    """Gibt den modalen Grab beim Schließen von `dialog` an das Fenster `previous` (Pfad) zurück.
+_GRABS = GrabChain()
 
-    Tk kennt keinen Grab-Stack: ohne das wäre ein modaler Dialog (die Einstellungen), aus dem ein
-    weiterer geöffnet wurde, danach nicht mehr modal, und ein Klick ginge an ihm vorbei aufs
-    Hauptfenster (#260). Gegenstück zu `messagebox.run_modal` für Dialoge, die nicht blockieren.
-    Zurückgegeben wird nur, solange `dialog` den Grab noch hält und `previous` noch lebt und
-    sichtbar ist (beim Schließen der Einstellungen sterben ihre Unterdialoge mit)."""
+
+def take_modal_grab(dialog):
+    """Setzt den modalen Grab für `dialog` und gibt ihn beim Schließen an den richtigen Vorgänger
+    zurück. Tk kennt keinen Grab-Stack: ohne das wäre ein modaler Dialog (die Einstellungen), aus dem
+    ein weiterer geöffnet wurde, danach nicht mehr modal, und ein Klick ginge aufs Hauptfenster
+    (#260). Wer der Vorgänger ist, auch nach einem Schließen außer der Reihe (#602) oder bei
+    verborgenem Vorgänger (#603), entscheidet `grab_chain`. Der einzige Ort, an dem ein Grab gesetzt
+    wird: `reveal_dialog` und `messagebox.run_modal` gehen beide hierüber. Die Handler werfen nie:
+    ein Tk-Fehler dort öffnete über `report_callback_exception` ein Fehlerfenster je Schließen."""
+    path = str(dialog)
+    _GRABS.opened(path, grab_holder(dialog))
+
     def on_destroy(event):
         if event.widget is not dialog:
             return                          # <Destroy> eines Kind-Widgets
+        target = _GRABS.closed(path)
         try:
-            holder = str(dialog.tk.call("grab", "current", previous) or "")
+            holder = _grab_current(dialog)
+            alive = bool(target) and _flag(dialog, "winfo", "exists", target)
+            viewable = alive and _flag(dialog, "winfo", "viewable", target)
         except tk.TclError:
-            return                          # `previous` lebt nicht mehr: es gibt niemanden zurückzubekommen
-        if holder and holder != str(dialog):
-            return                          # ein anderer Dialog hält den Grab inzwischen
-        restore_grab(dialog, previous)
+            log.debug("Grab nach dem Schließen von %s nicht geprüft", path, exc_info=True)
+            return
+        if _GRABS.decide(path, target, holder=holder, alive=alive, viewable=viewable) == "now":
+            restore_grab(dialog, target)
+
+    def on_map(event):
+        if event.widget is not dialog:
+            return                          # <Map> eines Kind-Widgets
+        try:
+            holder = _grab_current(dialog)
+        except tk.TclError:
+            log.debug("Grab beim Anzeigen von %s nicht geprüft", path, exc_info=True)
+            return
+        if _GRABS.mapped(path, holder=holder):
+            restore_grab(dialog, path)
 
     dialog.bind("<Destroy>", on_destroy, add="+")
+    dialog.bind("<Map>", on_map, add="+")
+    dialog.grab_set()
+
+
+def _grab_current(widget):
+    """Halter des Grabs auf dem Display (`""` ohne). Über `.`, nicht über das Fenster selbst: im
+    `<Destroy>` ist das gerade schließende Fenster schon halb abgebaut."""
+    return str(widget.tk.call("grab", "current", ".") or "")
+
+
+def _flag(widget, *command):
+    return widget.tk.getboolean(widget.tk.call(*command))

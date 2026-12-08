@@ -95,32 +95,30 @@ anderer falscher Offset). Auf Tk 8.6.15 reproduziert.
 
 [Xveyn#34]: https://github.com/Xveyn/Zeiterfassung/issues/34
 
-## Dialoge: in zwei Fällen bleiben die Einstellungen ohne Grab zurück
+## Dialoge: Grab und Fokus in zwei Sonderfällen
 
-Tk kennt keinen Grab-Stack. Ein modaler Dialog gibt den Grab beim Schließen
-deshalb ausdrücklich an den Dialog zurück, der ihn vorher hielt
-(`chrome._return_grab_on_close`, [Xveyn#260]; Begründung in
-[`CLAUDE.md`](../CLAUDE.md), Abschnitt „Dialog-Styling“). Zurückgegeben wird
-nur an einen Halter, der noch lebt und sichtbar ist. In zwei Fällen ist er
-das nicht, und die Einstellungen sind danach nicht mehr modal: ein Klick aufs
-Hauptfenster geht durch, bis der nächste modale Dialog geöffnet und
-geschlossen wird.
+Tk kennt keinen Grab-Stack. Jeder modale Dialog merkt sich deshalb seinen
+Vorgänger (`chrome.take_modal_grab`, `theme/grab_chain`, [Xveyn#260];
+Begründung in [`CLAUDE.md`](../CLAUDE.md), Abschnitt „Dialog-Styling“).
+Schließt er, bekommt der Vorgänger den Grab zurück, auch wenn dazwischen ein
+Dialog außer der Reihe geschlossen wurde (#602) oder der Vorgänger gerade im
+Tray oder minimiert ist (dann bei seinem nächsten Anzeigen, #603). Unter X11
+nachgeprüft (Xvfb mit openbox); unter Windows und macOS ungeprüft.
 
-- **Geschwister-Dialoge, der ältere schließt zuerst.** Sind zwei Dialoge
-  übereinander offen und wird der untere über das Fensterkreuz geschlossen
-  (unter X11 kommt der Fenstermanager trotz Grab durch), merkt sich der obere
-  einen toten Halter. Schließt er, bekommt niemand den Grab.
-- **Ein Dialog schließt sich selbst, während die App im Tray versteckt ist.**
-  SMTP- und Webhook-Dialog schließen sich nach dem Speichern von selbst. Ist
-  das Hauptfenster samt Einstellungen in diesem Moment versteckt, ist der
-  Halter nicht sichtbar und kann den Grab nicht nehmen; nach dem Wiederzeigen
-  sind die Einstellungen nicht modal.
-
-Beides bestand schon vor [Xveyn#260] (damals in jedem Fall). Lösbar wäre es:
-bei totem Halter dessen eigenen Vorgänger nehmen (eine Kette statt eines
-Halters) bzw. bei verborgenem Halter den Grab bei seinem nächsten `<Map>`
-nachholen. Beides ist mehr Zustand an einer Stelle, die nicht automatisiert
-getestet wird, für zwei seltene Abläufe.
+- **Native Dialoge unter X11 merken sich ihren Halter selbst.** Jede native
+  Meldung (`tkinter.messagebox`, etwa bei einem unerwarteten Fehler) und der
+  Dateidialog sind Tk-eigene Fenster außerhalb der Kette und geben den Grab
+  beim Schließen an den Halter zurück, den sie beim Öffnen sahen. Schließt der
+  Dialog darunter, solange sie offen sind, geht der Grab an ein totes Fenster;
+  wird währenddessen ein verborgener Dialog wieder angezeigt, nimmt er den
+  Grab nicht, weil sie ihn halten, und wartet weiter. In beiden Fällen sind die
+  Einstellungen danach nicht mehr modal, bis der nächste modale Dialog
+  geöffnet und geschlossen wird.
+- **Nach dem Zurückholen aus dem Tray liegt der Tastaturfokus auf dem
+  Hauptfenster**, auch wenn darüber ein modaler Dialog offen ist:
+  `_restore_from_tray` holt das Hauptfenster mit `focus_force` nach vorn.
+  Escape am Dialog wirkt erst nach einem Klick hinein. Den Grab betrifft das
+  nicht. Unter X11 (openbox) beobachtet (#630).
 
 [Xveyn#260]: https://github.com/Xveyn/Zeiterfassung/issues/260
 
@@ -992,7 +990,7 @@ Die Slots eines Tages stehen chronologisch, nach Kategorie oder in einer eigenen
 - **Ungültige Slot-Werte werden beim Lesen ersetzt, nicht repariert.** Eine gespeicherte Pause, die keine ganze Zahl von 0 bis 1440 ist (`null`, Text, `30.5`, negativ, `inf`), zählt `0`; `start`/`end` ohne Text zählen als leer, eine Kategorie ohne Text als „ohne Kategorie“. Die Datei behält den Originalwert, bis der Tag neu gespeichert wird.
 - **Was beim Laden nicht Objekt-förmig ist, wird verworfen.** Das betrifft nur Einträge und Slots, die kein JSON-Objekt sind (Handbearbeitung, Fremd-Sync). Außerdem wird ein `slots`, das keine Liste ist, zu `[]`, und ein Top-Level, das kein Objekt ist, wird wie eine unparsebare Datei quarantäniert: die App startet ohne diese Daten und sagt das beim Start, mit dem Ort der Kopie. Vorher liegt eine Kopie als `zeiterfassung.json.corrupt-<Zeitstempel>` neben der Datei; es bleiben die neuesten fünf Sicherungen. Scheitert die Kopie, bleibt die Datei unverändert und der reparierte Stand gilt zunächst nur im Speicher; beim nächsten Speichern wird die Sicherung noch einmal versucht, und gelingt sie auch dann nicht, steht im Log „Schreiben ohne Sicherung“ und die verworfenen Einträge sind weg. Die Sicherungen sind volle Kopien der Nutzerdaten: „Meine Daten löschen“ im Uninstaller und „Zeiterfassung entfernen“ räumen sie mit ab.
 - **Ein Remote-Doc mit einem Nicht-Objekt in `slots` ist ungültig** und wird wie andere Strukturfehler behandelt (Remote quarantänen, lokaler Stand wird neue Wahrheit).
-- **Scheitert das Verschieben in die Quarantäne, startet die App nicht.** Lässt sich eine unlesbare Datei nicht umbenennen (gesperrt, Ordner schreibgeschützt), bricht der Start ab, statt die Datei beim nächsten Speichern ohne Kopie zu überschreiben (Audit N4). Das gilt für alle vier Stores. Der Grund steht nur im Log: der Start läuft vor dem Fenster, ein Fehlerdialog erscheint nicht.
+- **Lässt sich eine Datei im Datenordner weder lesen noch beiseitelegen, startet die App nicht.** Den Start verhindern `zeiterfassung.json`, `conflicts.json`, `reservations.json`, `vacations.json` und `sick.json`, wenn sie unlesbar sind oder kaputt und nicht umzubenennen (gesperrt, Ordner schreibgeschützt), dazu `settings.json`, wenn sie sich nicht lesen lässt, und ein nicht beschreibbarer Datenordner (der installierte Build schreibt `settings.json` bei jedem Start). So wird keine Datei beim nächsten Speichern ohne Kopie überschrieben (Audit N4). Die übrigen Dateien (Webhooks, SMTP, Handy-Erfassung) starten leer oder schreibgeschützt. Eine Meldung nennt Datei, Ort und Grund und, wenn eines geschrieben wird, das Protokoll, sonst das Ende des Tracebacks (#620); danach beendet sich die App, erneut starten hilft, sobald die Datei frei ist (ein selbsttätiger zweiter Versuch ist #629). Ohne Display gibt es die Meldung nur im Terminal und im Protokoll (#145); still bleibt ein Fehler, bevor `main.py` überhaupt geladen ist (fehlende Bibliothek im Build). Ausgeführt nur unter Linux/X11; ob die Meldung unter Windows beim Autostart vor anderen Fenstern liegt (`-topmost` am verborgenen Besitzer) und wie sie unter macOS erscheint, ist ungeprüft.
 
 ### Reservierungen, Urlaub und Krankheitstage (#486)
 

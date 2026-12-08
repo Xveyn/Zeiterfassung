@@ -195,10 +195,11 @@ Zeiterfassung/
 │   ├── time_utils.py      # Zeitberechnung und Validierung
 │   ├── logging_setup.py   # File-Logging + globaler Excepthook
 │   ├── startup_info.py    # Die zwei Startzeilen des Logs (Build/Plattform, Schalter)
+│   ├── startup_failure.py # Text der Meldung, wenn der Start scheitert
 │   ├── platform_open.py   # os.startfile/open/xdg-open-Wrapper
 │   ├── theme/             # Dark-Theme: Palette, Fonts, Widget-Fabriken, Fenster-Chrome,
-│   │                      #   Geometrie-Helfer, themed messagebox-Drop-ins und
-│   │                      #   Formular-Bausteine (Form)
+│   │                      #   Geometrie-Helfer, themed messagebox-Drop-ins,
+│   │                      #   Formular-Bausteine (Form) und die Grab-Kette modaler Dialoge
 │   ├── tooltip.py         # Tooltip-Helfer
 │   ├── version.py         # Einzige Quelle der App-Version
 │   └── paths.py           # Pfadauflösung (Script- vs. Frozen-Modus)
