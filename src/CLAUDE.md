@@ -14,7 +14,8 @@ UTF-8-Mail-Pipeline, Lazy-Google-Imports für CI) — die gelten hier weiter und
 
 ```
 main.py  ── Einstiegspunkt (nur Bootstrap): Tk-Root + Storage/Settings/App,
-   │         --minimized, startet den Sync-Pull-Thread
+   │         --minimized, startet den Sync-Pull-Thread; scheitert der Aufbau
+   │         (`_start`), native Meldung und Exit 1 (#620, `startup_failure.py`)
    │            └─ sync_runtime.py — Pull/Push/Kompaktierung/Reconcile (die Flows selbst)
    ▼
 ui.py::App  ── schlanker KOORDINATOR (kein God-Object mehr)
@@ -228,7 +229,7 @@ sich mit leerem Passwort anzumelden.
 
 **Datenschicht-Locking (Audit H1/H2/M1):** Sechs Stores
 (`storage`/`settings`/`conflicts_store`/`reservations`/`vacations`/`sick`) teilen
-sich einen in `main()` erzeugten `RLock` (Konstruktor-Param `lock=`; ohne
+sich einen in `main._start` erzeugten `RLock` (Konstruktor-Param `lock=`; ohne
 Injektion legt jeder Store einen eigenen an — Tests bleiben unverändert); alle übrigen
 (`webhook_store`, `smtp_store` und die gerätelokalen `mobile_*`-Stores: Geräte, Schlüssel,
 Relay- und Box-Geheimnisse, Box-Cursor) bringen bewusst ihren eigenen mit (s. „Daten- &
@@ -910,7 +911,9 @@ Wert.
   → `widgets` (Widget-Fabriken, ttk-Styles); daneben `geometry`
   (`center_dialog_on_parent`, `workarea_for` + die Tk-freien Prädikate
   `_stray_click_suppressed`/`_should_show_delete_button`/`scaled_window_fits`),
-  `chrome` (Win32-Fensterchrome, `create_dialog`) und
+  `chrome` (Win32-Fensterchrome, `create_dialog`, `take_modal_grab` als einziger Ort eines
+  Grabs) mit der Tk-freien Grab-Kette in `grab_chain` (hängt an nichts; Regeln: Root-`CLAUDE.md`,
+  „Dialog-Styling“) und
   `messagebox` (themed Drop-ins, nutzt chrome/widgets/geometry) und — seit #132 —
   `form` (Formular-Bausteine über `widgets`: `Form`, `set_enabled`, `empty_state`;
   `row()` liefert ein `FormRow`-Handle zum Ein-/Ausblenden, `depends_on(invert=,
@@ -1159,7 +1162,8 @@ Wert.
   `get_base_path()` ab und bindet einen Listener (`SO_EXCLUSIVEADDRUSE` Windows, `SO_REUSEADDR` Unix).
   Folgeinstanzen melden sich per SHOW/PING-Protokoll und beenden sich. `main.py` ruft `acquire()`
   vor dem Tk-Aufbau, `serve(show_fn)` danach. `App._quit_with_sync_push`, `remove_application` und
-  `restart_for_scaling` rufen `release()`. Blockiert den Start nie — ist der Port von Fremd-Software belegt (keine ZEIT-OK),
+  `restart_for_scaling` rufen `release()`, ebenso `main._report_startup_failure`, wenn der Start vor dem
+  Fenster scheitert (#620). Blockiert den Start nie — ist der Port von Fremd-Software belegt (keine ZEIT-OK),
   läuft die App ungeschützt weiter (geloggt, akzeptierter Degraded-Fall).
 - `device_id.py` — stabile, hardware-abgeleitete Geräte-ID (`derive_device_id()`, SHA-256 mit
   App-Salt über Windows `MachineGuid`/macOS `IOPlatformUUID`/Linux `/etc/machine-id`) für installierte

@@ -7,7 +7,7 @@ from logging.handlers import RotatingFileHandler
 import pytest
 
 from src.logging_setup import (
-    setup_logging, get_log_path, LOG_SUBDIR, LOGFILE_NAME, PRIVATE_LOGGERS,
+    setup_logging, get_log_path, active_log_file, LOG_SUBDIR, LOGFILE_NAME, PRIVATE_LOGGERS,
     QUIET_LOGGERS,
 )
 
@@ -224,3 +224,13 @@ def test_get_log_dir_is_the_parent_of_the_log_path(tmp_path):
     assert get_log_dir(str(tmp_path)) == str(tmp_path / LOG_SUBDIR)
     assert os.path.dirname(get_log_path(str(tmp_path))) == get_log_dir(str(tmp_path))
     assert not (tmp_path / LOG_SUBDIR).exists()
+
+
+def test_the_active_log_file_is_the_one_written_to(tmp_path, isolated_logging):
+    logging.getLogger().handlers = [h for h in logging.getLogger().handlers
+                                    if not isinstance(h, RotatingFileHandler)]
+    assert active_log_file() is None             # z. B. Datenordner nicht beschreibbar (#620)
+
+    path = setup_logging(str(tmp_path), console=False)
+
+    assert active_log_file() == path

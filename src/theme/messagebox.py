@@ -16,26 +16,15 @@ from src.theme.palette import BG, CELL_BG, TEXT
 from src.theme.fonts import FONT, px
 from src.theme.widgets import primary_button, secondary_button, set_primary_button_enabled
 from src.theme.geometry import center_dialog_on_parent
-from src.theme.chrome import create_dialog, grab_holder, restore_grab
+from src.theme.chrome import create_dialog, take_modal_grab
 
 
 def run_modal(dialog):
-    """Setzt den modalen Grab, wartet auf den Dialog und gibt den Grab an den
-    vorherigen Halter zurück.
-
-    Tk kennt keinen Grab-Stack: `grab_set()` merkt sich nicht, wer vorher den
-    Grab hielt, und `wait_window()` gibt ihn beim Zerstören ersatzlos frei.
-    Ruft ein bereits modaler Dialog (z.B. der Einstellungs-Dialog) einen
-    dieser themed Dialoge auf, wäre er danach nicht mehr modal — ein Klick
-    könnte an ihm vorbei auf das Fenster dahinter durchschlagen. Deshalb hier
-    den Halter VOR dem eigenen `grab_set()` merken und danach zurückholen."""
-    prev = grab_holder(dialog)              # Pfad: auch ein Tk-eigenes Fenster ohne Python-Objekt
-    dialog.grab_set()
+    """Setzt den modalen Grab und wartet auf den Dialog. Den Grab gibt `chrome.take_modal_grab` beim
+    Schließen an den Vorgänger zurück: Tk kennt keinen Grab-Stack, ein bereits modaler Dialog (die
+    Einstellungen) wäre nach einer Rückfrage sonst nicht mehr modal."""
+    take_modal_grab(dialog)
     dialog.wait_window()
-    if prev:
-        # Bestenfalls best-effort: ist der vorherige Halter inzwischen weg oder
-        # nicht mehr sichtbar, bleibt es beim freigegebenen Grab.
-        restore_grab(dialog, prev)
 
 
 def themed_askyesno(parent, title: str, message: str, lock_ms: int = 0) -> bool:
