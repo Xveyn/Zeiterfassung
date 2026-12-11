@@ -961,10 +961,12 @@ Die Slots eines Tages stehen chronologisch, nach Kategorie oder in einer eigenen
 - **Ein gelöschter Krankheitstag kann zurückkehren.** Es gibt keinen Self-Heal (ein fehlender Tag beweist keine Löschung,
   ältere Geräte lassen den Bereich beim Push fallen): hat ein Gerät den Tombstone vor der Kompaktierung nicht erhalten,
   weil es offline war oder weil ein älteres Gerät den Bereich `sick` gerade fallen ließ, bringt es den Tag zurück.
-- **Ein Block kann länger als 366 Tage werden.** Das Handy kann Tage krank melden, die zusammen mit angrenzenden
-  Krankheitstagen einen Block von mehr als 366 Tagen bilden; der Abgleich prüft die Länge des Blocks nicht. Der
-  Krankheits-Dialog am Desktop lehnt das Speichern eines solchen Blocks ab, er lässt sich dort nur löschen oder kürzen.
-  Die lokale API verhält sich genauso (`POST /v1/sick` an einen bestehenden Block angrenzend).
+- **Ein zu langer Block fällt am Handy erst beim Abgleich auf.** Dialog, lokale API und Handy-Abgleich lehnen einen
+  Block über 366 Tage ab. Die Web-App prüft beim Melden aber nur den gemeldeten Zeitraum, nicht die angrenzenden
+  Krankheitstage des Desktops: grenzt eine Meldung an einen langen Block, erscheint am Handy der erste Tag, der ihn
+  über 366 Tage verlängern würde, als abgelehnt; die übrigen Tage gehen beim nächsten Abgleich hinaus. Ein Block, der
+  schon länger ist (etwa aus einer älteren Version), bleibt bearbeitbar: Minuten ändern und Tage entfernen verlängern
+  ihn nicht.
 - **Eine Reservierung, die nur am Handy lebte und im selben Abgleich gelöscht ankommt, kennt der Desktop nicht.** Legt
   jemand am Handy eine Reservierung an, löscht sie vor dem nächsten Abgleich wieder und meldet sich für den Tag krank,
   kommt nur ihr Tombstone an: der Tag wird aus der Standardzeit bzw. dem Durchschnitt vorbelegt, nicht aus der

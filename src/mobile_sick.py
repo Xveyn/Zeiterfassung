@@ -12,6 +12,8 @@
   derselben Anfrage über den Stand des Desktops.
 - `keep_phone_deletions`: hält eine Löschung des Handys, die der Merge unter dem
   Watermark als erledigt entfernt hat.
+- `check_block_length`: lehnt Handy-Tage ab, die einen Block über `MAX_BLOCK_DAYS`
+  Tage wachsen lassen (wie Dialog und API).
 - `build_sick`: der Block `sick` der Antwort.
 
 Den Fehler hier übersetzt `mobile_sync` in `SyncError(422, "invalid_entry", …)`.
@@ -27,6 +29,7 @@ from typing import Any
 from src.absence import date_range
 from src.api_entry_write import WriteError, check_date_range
 from src.sick_days import MAX_MINUTES, SickDay, clean_record, runs
+from src.sick_plan import MAX_BLOCK_DAYS
 
 MAX_SICK_DAYS = 400
 
@@ -234,6 +237,27 @@ def keep_phone_deletions(merged: Mapping[str, SickDay], *, records: Mapping[str,
             continue
         result[date] = {**record, "modified_at": max(record["modified_at"], watermark)}
     return result
+
+
+def check_block_length(merged: Mapping[str, SickDay], *, records: Mapping[str, SickDay],
+                       desktop_raw: Mapping[str, SickDay]) -> None:
+    """Wirft `SickError`, wenn Tage des Handys (`records`, `phone_records`) einen Block über
+    `MAX_BLOCK_DAYS` Tage entstehen lassen oder verlängern: dieselbe Grenze wie Dialog und API.
+    Maßgeblich ist der Stand nach dem Merge (`merged`); genannt wird der früheste neue Tag des
+    Blocks, damit die PWA ihn zuordnet. Ein Block, der schon vorher zu lang war, bleibt
+    bearbeitbar: Minuten ändern und Tage entfernen verlängern ihn nicht."""
+    live = {date for date, raw in merged.items()
+            if _DATE_RE.fullmatch(date) and _live_record(raw) is not None}
+    added = {date for date, record in records.items()
+             if not record["deleted"] and date in live and _live_record(desktop_raw.get(date)) is None}
+    if not added:
+        return
+    for first, last in runs(live):
+        length = (datetime.date.fromisoformat(last) - datetime.date.fromisoformat(first)).days + 1
+        new = sorted(date for date in added if first <= date <= last)
+        if length > MAX_BLOCK_DAYS and new:
+            raise SickError(f"Krankheit {new[0]}: Ein Krankheitszeitraum darf höchstens "
+                            f"{MAX_BLOCK_DAYS} Tage umfassen.")
 
 
 def build_sick(raw: Mapping[str, SickDay], *, first: str, last: str,
