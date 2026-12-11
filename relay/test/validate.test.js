@@ -173,8 +173,8 @@ test('LIMITS.putsPerMinute is 60', () => {
   assert.equal(LIMITS.putsPerMinute, 60);
 });
 
-test('LIMITS.maxFrame is 1048576', () => {
-  assert.equal(LIMITS.maxFrame, 1_048_576);
+test('LIMITS.maxFrame is 262144 (256 KiB, #538)', () => {
+  assert.equal(LIMITS.maxFrame, 262_144);
 });
 
 test('LIMITS.boxIdleDays is 14; the push devices keep idleDays at 90', () => {

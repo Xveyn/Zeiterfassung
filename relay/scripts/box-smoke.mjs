@@ -5,10 +5,11 @@
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
+import { LIMITS } from '../src/validate.js';
 
 const base = (process.argv[2] ?? 'http://127.0.0.1:8787').replace(/\/$/, '');
 const wsBase = base.replace(/^http/, 'ws');
-const MAX_FRAME = 1_048_576;   // = LIMITS.maxFrame in src/validate.js: eine ganze Nachricht samt Typ-Byte
+const MAX_FRAME = LIMITS.maxFrame;   // eine ganze Nachricht samt Typ-Byte
 const WAIT_MS = 8000;
 // Vom Server ausgelöstes Schließen (DELETE) braucht rund 10 s, bis der Client es sieht (in `wrangler dev` und auf dem deployten Relay beobachtet).
 const SERVER_CLOSE_WAIT_MS = 20_000;
@@ -90,7 +91,7 @@ await run('(a)-(c) Zustellung und Wiederaufnahme', async () => {
   check(ok[0] === 0x03 && ok.length === 5 && ver1 >= 1, `(b) Handy erhält ok, ver ${ver1}`);
   check(slot[0] === 0x02 && verOf(slot) === ver1 && slot.length === 5 + payload.length
     && slot[5] === 0x5a && slot[slot.length - 1] === 0x5a,
-    `(b) Desktop erhält slot ver ${verOf(slot)} mit ${slot.length - 5} Nutzbytes (1 MiB Nachricht)`);
+    `(b) Desktop erhält slot ver ${verOf(slot)} mit ${slot.length - 5} Nutzbytes (Nachricht genau maxFrame)`);
 
   desktop.ws.close(1000, 'bye');
   await desktop.closedWith();

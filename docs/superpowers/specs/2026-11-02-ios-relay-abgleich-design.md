@@ -71,7 +71,10 @@ ihm sind die Regeln 2 und 3 nur noch Gürtel und Hosenträger für den Fall, das
    ins 768-KiB-Budget des Fensters, `pwa/CLAUDE.md` „Datenmenge“) kommt eine **Antwort** auf rund 5,4 MB. Passt
    die versiegelte Antwort nicht in `MAX_PAYLOAD`, schickt der Desktop stattdessen den Ersatzrahmen
    `encode_too_large_response(seq, n)`: `413` mit `{"error": {"code": "response_too_large", "message": …}}`
-   (deutscher Hinweis, passt immer). Gzip nur, wenn eine Messung es verlangt.
+   (deutscher Hinweis, passt immer). Gzip nur, wenn eine Messung es verlangt. Nachtrag (#538): gesendet wird
+   höchstens 256 KiB je Nachricht (`MAX_FRAME`, `maxFrame` des Relays: 262 144 Bytes samt Typ-Byte), empfangen
+   weiter bis 1 MiB (`MAX_RECEIVE_FRAME`); das gilt auch für die übrigen 1-MiB-Angaben dieser Spec. Begründung in
+   `relay/CLAUDE.md`, „`maxFrame`“.
 
 Größenordnung (Schätzung): ~20 Anfragen je aktivem Nutzer und Tag tragen mehrere Tausend Nutzer; wird es knapp,
 ist der Paid-Plan die Antwort, nicht ein anderes Design.

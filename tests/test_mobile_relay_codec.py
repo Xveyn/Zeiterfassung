@@ -39,8 +39,7 @@ def test_constants_match_the_fixture_and_the_relay():
     frame = re.search(r"maxFrame:\s*([\d_]+)", src)
     puts = re.search(r"putsPerMinute:\s*([\d_]+)", src)
     assert frame and puts
-    # Gesendet wird nie mehr, als der Relay annimmt, empfangen alles, was er zustellen kann (#538): das gilt
-    # vor und nach dem Absenken von `maxFrame`.
+    # Gesendet wird nie mehr, als der Relay annimmt, empfangen mindestens das (#538).
     assert codec.MAX_FRAME <= int(frame.group(1).replace("_", "")) <= codec.MAX_RECEIVE_FRAME
     assert int(puts.group(1).replace("_", "")) == codec.PUTS_PER_MINUTE
 

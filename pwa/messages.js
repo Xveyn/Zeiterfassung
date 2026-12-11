@@ -21,7 +21,8 @@ const DESKTOP_SILENT = 'Der Relay hat die Anfrage angenommen, aber der Desktop h
 const THROTTLED = 'Zu viele Anfragen auf einmal. Bitte eine Minute warten und erneut versuchen.';
 const REPLACED = 'Eine zweite Verbindung dieser Web-App hat übernommen. Bitte erneut versuchen.';
 // Beide erst, wenn das Halbieren der Päckchen nicht mehr hilft (`sync.js`, `_run`): erneut versuchen ändert nichts.
-// Das Zurücksetzen auf 90 Tage hilft nur gegen einen Desktop bis 1.30.1, ein neuerer kürzt den Verlauf selbst (#538).
+// Das Zurücksetzen auf 90 Tage hilft nur gegen einen Desktop bis 1.30.1: ein neuerer kürzt den Verlauf selbst auf die
+// Nachrichtengröße des Relays, einer bis 1.30.1 nur auf sein eigenes, größeres Budget (#538).
 const TOO_LARGE_ANSWER = 'Die Antwort des Desktops ist für den Relay zu groß: zu viele Slots oder zu lange Notizen in den letzten Monaten. Im WLAN gibt es diese Grenze nicht (Chrome auf Android, dafür neu koppeln). Mit einer Desktop-App bis 1.30.1 hilft auch, den Verlauf unter Einstellungen → Verbindung auf 90 Tage zurückzusetzen.';
 const TOO_LARGE_REQUEST = 'Die Änderungen dieses Handys sind für den Relay zu groß, auch einzeln übertragen: ein Tag oder die Reservierungen enthalten zu viele Slots oder zu lange Texte. Im WLAN gibt es diese Grenze nicht (Chrome auf Android, dafür neu koppeln).';
 const ADDRESS_RE = /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/;

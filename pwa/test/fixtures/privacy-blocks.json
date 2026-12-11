@@ -118,7 +118,7 @@
    "kind": "bullet",
    "segments": [
     {
-     "text": "Zeitpunkte der Nachrichten und deren Größen. Größe je Nachricht: höchstens 1 MiB (1048576 Bytes),",
+     "text": "Zeitpunkte der Nachrichten und deren Größen. Größe je Nachricht: höchstens 256 KiB (262144 Bytes),",
      "style": "plain",
      "url": null
     }

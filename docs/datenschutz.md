@@ -20,7 +20,7 @@ Gerätetoken im Klartext; nie den Inhalt. Im Einzelnen:
   den Slot ersetzt, liegt es im Slot `req` (längstens bis zur Selbstreinigung nach 14 Tagen Leerlauf). Im LAN
   ist dasselbe Token zugleich gültiger Bearer für `GET /v1/ping` (Protokoll, Uhrzeit des Desktops,
   Standardfenster, und damit, ob die Kopplung noch gilt),
-- Zeitpunkte der Nachrichten und deren Größen. Größe je Nachricht: höchstens 1 MiB (1048576 Bytes),
+- Zeitpunkte der Nachrichten und deren Größen. Größe je Nachricht: höchstens 256 KiB (262144 Bytes),
 - die IP-Adresse der Verbindung (Rate-Limit und Cloudflare-Plattform).
 
 Der Relay sieht **nie** den Inhalt: Der Chiffretext `c` des Umschlags verbirgt alle Einträge, Kategorien,
