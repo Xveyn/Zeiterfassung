@@ -572,3 +572,32 @@ def test_forget_all_without_relay_flag_skips_boxes_and_push_devices(tmp_path, mo
     sm.forget_all(str(tmp_path), relay=False)
 
     assert calls == []
+
+
+def test_forget_all_counts_the_entries_that_may_remain(tmp_path, monkeypatch):
+    """#605: Token, ein Webhook, ein SMTP-Konto und zwei Handys, davon scheitern drei."""
+    from src.smtp_store import SmtpStore
+    _token(tmp_path, refresh_token_key="google-oauth:k1")
+    _store(tmp_path, dict(_hook(), auth={"mode": "header", "header": "Authorization",
+                                        ws.SECRET_LOCATION: "keyring"}))
+    SmtpStore(str(tmp_path / "smtp.json")).save({
+        "id": "s1", "name": "Firma", "enabled": True, "host": "smtp.example.org", "port": 587,
+        "security": "starttls", "username": "u", "from_addr": "a@example.org",
+        "recipient": "b@example.org", "password_location": "keyring"})
+    (tmp_path / "mobile_keys.json").write_text(json.dumps({"schema_version": 1, "keys": {
+        "phone-0001": {"location": "keyring"}, "phone-0002": {"location": "keyring"}}}),
+        encoding="utf-8")
+    stays = {"google-oauth:k1", "mobile:phone-0002"}
+    monkeypatch.setattr(keyring_store, "remove", lambda key: key not in stays)
+    monkeypatch.setattr(keyring_store, "delete_secret", lambda record_id: False)
+
+    assert sm.forget_all(str(tmp_path), relay=False) == 3
+
+
+def test_forget_all_counts_nothing_when_every_entry_is_gone(tmp_path, fake_keyring):
+    fake = fake_keyring()
+    fake.store[(keyring_store.service_for("google-oauth:k1"), "google-oauth:k1")] = "1//r"
+    _token(tmp_path, refresh_token_key="google-oauth:k1")
+
+    assert sm.forget_all(str(tmp_path), relay=False) == 0
+    assert fake.store == {}

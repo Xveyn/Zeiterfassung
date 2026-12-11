@@ -206,8 +206,28 @@ def get_secret(record: dict[str, Any]) -> str | None:
     return record.get("password") or ""
 
 
-def delete_secret(record_id: str) -> None:
-    """Räumt das Secret ab. Fehlt es, ist das kein Fehler.
+def _absent(service: str, account: str) -> bool:
+    """Fehlt der Eintrag nachweislich? Nach einem gescheiterten Löschen: ein fehlender Eintrag
+    wirft je nach Backend eine andere Ausnahme (`PasswordDeleteError` oder etwas Eigenes),
+    erst das Nachlesen trennt „schon weg“ von „nicht erreichbar“. Ohne Antwort: `False`."""
+    def work() -> Any:
+        import keyring  # pyright: ignore[reportMissingImports]
+
+        return keyring.get_password(service, account)
+
+    try:
+        ok, value = _call_guarded(work)
+    except Exception:
+        # Bewusst alles: kein Backend, gesperrt, D-Bus-Fehler — der Eintrag ist dann nicht
+        # nachweislich weg. Ohne Dienst und Konto im Log (s. delete_secret).
+        log.debug("Schlüsselbund nach dem Löschen nicht lesbar", exc_info=True)
+        return False
+    return ok and value is None
+
+
+def delete_secret(record_id: str) -> bool:
+    """Räumt das Secret ab. `True`, wenn es danach fehlt (auch: fehlte schon), `False`,
+    wenn es stehen geblieben sein kann (Schlüsselbund gesperrt, nicht erreichbar, Timeout).
 
     Muss beim Löschen eines Kontos gerufen werden — sonst bliebe der Eintrag
     für immer im Schlüsselbund stehen, unter einer id, die in keiner Datei
@@ -228,10 +248,11 @@ def delete_secret(record_id: str) -> None:
         # (CodeQL flaggt den Zugriff entsprechend, py/clear-text-logging.)
         log.debug("Ein Secret ließ sich nicht löschen (kein Schlüsselbund "
                   "oder kein Eintrag)", exc_info=True)
-        return
+        return _absent(SERVICE, record_id)
     if not ok:
         # Ebenfalls ohne die record_id, s. o.
         log.warning("Schlüsselbund antwortet nicht — ein Secret blieb stehen")
+    return ok
 
 
 # Zuletzt geschriebener (oder von `put` als schon vorhanden gelesener) Wert je
@@ -365,8 +386,9 @@ def fetch(key: str) -> str | None:
     return value
 
 
-def remove(key: str) -> None:
-    """Räumt `key` ab. Ein fehlender Eintrag ist kein Fehler."""
+def remove(key: str) -> bool:
+    """Räumt `key` ab. `True`, wenn der Eintrag danach fehlt (auch: fehlte schon), `False`,
+    wenn er stehen geblieben sein kann (wie `delete_secret`)."""
     with _write_lock:
         with _known_lock:
             _known.pop(key, None)
@@ -379,13 +401,14 @@ def remove(key: str) -> None:
         try:
             ok, _ = _call_guarded(work)
         except Exception:
-            # Bewusst alles: kein Backend oder kein Eintrag (PasswordDeleteError)
-            # — beides heißt „nichts zu tun". Ohne Schlüssel im Log, s. put.
+            # Bewusst alles: kein Backend, kein Eintrag (PasswordDeleteError) oder ein
+            # gesperrter Schlüsselbund; das Nachlesen trennt die Fälle. Ohne Schlüssel im Log, s. put.
             log.debug("Ein Eintrag ließ sich nicht entfernen (kein Schlüsselbund "
                       "oder kein Eintrag)", exc_info=True)
-            return
+            return _absent(service_for(key), key)
         if not ok:
             log.warning("Schlüsselbund antwortet nicht — ein Eintrag blieb stehen")
+        return ok
 
 
 def persist_password(candidate: dict[str, Any], typed: str,

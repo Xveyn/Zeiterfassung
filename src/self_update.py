@@ -33,6 +33,10 @@ log = logging.getLogger(__name__)
 # Name des Prüfsummen-Assets, das `release.yml` jedem Release beilegt.
 SUMS_ASSET_NAME: str = "SHA256SUMS"
 
+# Protokoll des Windows-Helfers, neben der Exe. Der Uninstaller löscht es unter diesem Namen
+# (`installer.iss`, #571): es ist weder Zugangs- noch Nutzerdatum, bliebe sonst aber liegen.
+HELPER_LOG_NAME: str = "update.log"
+
 _HEX = set("0123456789abcdef")
 _CHUNK_BYTES = 1024 * 1024
 
@@ -476,7 +480,7 @@ def apply_windows(exe_path: str, setup_path: str, pid: int,
     import subprocess
     import tempfile
 
-    log_path = os.path.join(os.path.dirname(exe_path), "update.log")
+    log_path = os.path.join(os.path.dirname(exe_path), HELPER_LOG_NAME)
 
     # Encoding-Auswahl: OEM auf Windows (für cmd.exe-Kompatibilität),
     # UTF-8 fallback auf Linux, wo dieser Codec nicht verfügbar ist.

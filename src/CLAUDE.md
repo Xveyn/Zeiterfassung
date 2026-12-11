@@ -345,7 +345,8 @@ Minuten ist kein Inhalt).
   **Bewusst eigen geblieben:** `settings._quarantine_corrupt` und
   `webhook_store._quarantine` (beide greifen auch bei nicht-Dict-Toplevel, tragen einen
   Grund in der Meldung und **schlucken** einen gescheiterten Rename, damit der Start
-  weiterläuft); `sync_journal._atomic_write_json` (schreibt über `tempfile.mkstemp` und ist
+  weiterläuft; `webhook_store` schwärzt danach die Secret-Felder der Kopie, #604);
+  `sync_journal._atomic_write_json` (schreibt über `tempfile.mkstemp` und ist
   die Crash-Recovery-Schicht selbst); die Secret-Schreiber `webhook_store`/`smtp_store`/
   `oauth_utils`/`single_instance` (brauchen zusätzlich ACL-Härtung + Rename-Retry, s.
   `secure_file.py`).
@@ -592,8 +593,10 @@ Minuten ist kein Inhalt).
   Anwenden stellte den lebenden Desktop-Tag wieder her; `mobile_sick.keep_phone_deletions` setzt ihn deshalb mit dem
   Stempel `max(Handy, Watermark)` wieder ein (bleibt bis zur nächsten Kompaktierung). Eine Ist-Zeit am selben Tag lehnt den Abgleich
   nicht ab — anders als Dialog und API (`409 work_on_sick_days`): die Kappung (`absence.cut_absences`) behandelt den
-  Zustand wie beim Urlaub; auch die Länge eines entstehenden Blocks prüft der Abgleich nicht (Grenze:
-  `docs/known-limitations.md`). Die Antwort trägt `sick_days: true` und `sick` (`{ISO: {minutes, modified_at, deleted}}`:
+  Zustand wie beim Urlaub. Die Länge eines Blocks prüft er dagegen wie Dialog und API: wächst ein Block durch Tage
+  des Handys über `sick_plan.MAX_BLOCK_DAYS` (366), lehnt `mobile_sick.check_block_length` nach dem Merge und vor dem
+  Anwenden ab (`422 invalid_entry`, `Krankheit <erster neuer Tag>:`); ein schon zu langer Block bleibt bearbeitbar
+  (Grenze: `docs/known-limitations.md`). Die Antwort trägt `sick_days: true` und `sick` (`{ISO: {minutes, modified_at, deleted}}`:
   lebende Tage und Tombstones im Fenster, das die Antwort nennt (`window_days` nach `fit_window`, bis heute +
   `WINDOW_AHEAD_DAYS`), plus die gesendeten Tage, `mobile_sick.build_sick`) **nur** mit `MobileContext.sick_store`; der
   Block zählt nicht ins Mengenbudget von `fit_window`. Eine Anfrage ohne `sick` (ältere

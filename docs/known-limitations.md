@@ -365,10 +365,14 @@ enthalten, ohne dass das ein Bug ist:
 
 - Eine korrupte `webhooks.json` wird nach `webhooks.json.corrupt-<stamp>`
   quarantäniert statt stillschweigend verworfen (N4) — auch während
-  `--forget-secrets` beim Deinstallieren. Diese Quarantäne-Datei kann ein
-  Secret aus dem Alt-Format enthalten. Sie bleibt im Datenordner, solange die
-  App installiert ist; „Zeiterfassung entfernen“ und der Windows-Uninstaller
-  räumen sie ab (#286).
+  `--forget-secrets` beim Deinstallieren. Ein Secret aus dem Alt-Format wird
+  in der Kopie geschwärzt (`"value"`/`"secret"` werden `"***"`, auch in einer
+  abgeschnittenen Datei, #604). Im Klartext bleibt es nur, wenn das Schwärzen
+  selbst scheitert (Schreibfehler, dann steht eine Warnung im Log) oder die
+  Datei so zerstört ist, dass der Feldname nicht mehr zu erkennen ist. Die
+  Kopie bleibt im Datenordner, solange die App installiert ist, gehärtet wie
+  das Original; „Zeiterfassung entfernen“ und der Windows-Uninstaller räumen
+  sie ab (#286).
 - Nach einem harten Prozessabbruch (Absturz, Kill) mitten im Schreiben von
   `token.json` kann eine Temp-Datei `.token-*.tmp` im Datenordner
   zurückbleiben (`oauth_utils.write_token_json`, vor dem atomaren
@@ -421,11 +425,14 @@ Die vollständige Schritt-für-Schritt-Anleitung steht in der README unter
 Seit 1.24.0 gibt es „Zeiterfassung entfernen" (Einstellungen → App). Drei
 Grenzen:
 
-- Der Schritt „Schlüsselbund-Einträge" meldet ✓, sobald `--forget-secrets`
-  durchlief — der läuft Eintrag für Eintrag durch und schluckt Einzelfehler
-  (Timeout, gesperrter Schlüsselbund). Ein ✓ heißt „ausgeführt", nicht
-  „nachgeprüft"; Fehler stehen nur im Protokoll, und mit dem Häkchen
-  „Auch Zeiten, Einstellungen und Protokoll löschen" löscht die App auch dieses.
+- Der Schritt „Schlüsselbund-Einträge" läuft Eintrag für Eintrag durch und
+  hält bei einem Fehler nicht an. Ließ sich ein Eintrag nicht löschen
+  (Timeout, gesperrter oder nicht erreichbarer Schlüsselbund), nennt der
+  Schritt ihre Zahl und die Namen, unter denen man sie von Hand findet (#605).
+  Nicht erfasst sind Einträge, deren Datei sich nicht mehr lesen ließ
+  (`webhooks.json`, `smtp.json`, `mobile_keys.json` beschädigt): die App kennt
+  ihre Schlüssel dann nicht. Deshalb steht unter der Zusammenfassung weiter
+  der Hinweis, dass der Schlüsselbund nicht nachgeprüft wird.
 - Die Programmdatei löscht die App nicht (Linux: `$APPIMAGE`, macOS: `.app`).
   Unter Linux ist der Ablauf geprüft (2026-11-26, abgeschottet neben einer
   echten Installation, #50), unter macOS nicht auf einem Mac.
@@ -961,10 +968,12 @@ Die Slots eines Tages stehen chronologisch, nach Kategorie oder in einer eigenen
 - **Ein gelöschter Krankheitstag kann zurückkehren.** Es gibt keinen Self-Heal (ein fehlender Tag beweist keine Löschung,
   ältere Geräte lassen den Bereich beim Push fallen): hat ein Gerät den Tombstone vor der Kompaktierung nicht erhalten,
   weil es offline war oder weil ein älteres Gerät den Bereich `sick` gerade fallen ließ, bringt es den Tag zurück.
-- **Ein Block kann länger als 366 Tage werden.** Das Handy kann Tage krank melden, die zusammen mit angrenzenden
-  Krankheitstagen einen Block von mehr als 366 Tagen bilden; der Abgleich prüft die Länge des Blocks nicht. Der
-  Krankheits-Dialog am Desktop lehnt das Speichern eines solchen Blocks ab, er lässt sich dort nur löschen oder kürzen.
-  Die lokale API verhält sich genauso (`POST /v1/sick` an einen bestehenden Block angrenzend).
+- **Ein zu langer Block fällt am Handy erst beim Abgleich auf.** Dialog, lokale API und Handy-Abgleich lehnen einen
+  Block über 366 Tage ab. Die Web-App prüft beim Melden aber nur den gemeldeten Zeitraum, nicht die angrenzenden
+  Krankheitstage des Desktops: grenzt eine Meldung an einen langen Block, erscheint am Handy der erste Tag, der ihn
+  über 366 Tage verlängern würde, als abgelehnt; die übrigen Tage gehen beim nächsten Abgleich hinaus. Ein Block, der
+  schon länger ist (etwa aus einer älteren Version), bleibt bearbeitbar: Minuten ändern und Tage entfernen verlängern
+  ihn nicht.
 - **Eine Reservierung, die nur am Handy lebte und im selben Abgleich gelöscht ankommt, kennt der Desktop nicht.** Legt
   jemand am Handy eine Reservierung an, löscht sie vor dem nächsten Abgleich wieder und meldet sich für den Tag krank,
   kommt nur ihr Tombstone an: der Tag wird aus der Standardzeit bzw. dem Durchschnitt vorbelegt, nicht aus der

@@ -11,6 +11,8 @@ import logging
 import sys
 import threading
 
+import pytest
+
 from src import keyring_store
 
 
@@ -378,6 +380,59 @@ def test_remove_deletes_and_is_quiet_when_missing(fake_keyring):
     keyring_store.remove("k")             # fehlt: kein Fehler
     assert keyring_store.put("k", "v") is True
     assert fake.store[_entry("k")] == "v"  # Cache nach remove geleert
+
+
+# Beide Löschwege melden, ob der Eintrag danach fehlt (#605): „Zeiterfassung entfernen“
+# und `--forget-secrets` zählen damit, was im Schlüsselbund stehen blieb.
+_DELETERS = [
+    pytest.param(keyring_store.remove, lambda key: (keyring_store.service_for(key), key),
+                 id="remove"),
+    pytest.param(keyring_store.delete_secret, lambda key: (keyring_store.SERVICE, key),
+                 id="delete_secret"),
+]
+
+
+@pytest.mark.parametrize("delete, entry", _DELETERS)
+def test_delete_reports_an_entry_it_removed_or_that_was_missing(fake_keyring, delete, entry):
+    fake = fake_keyring()
+    fake.store[entry("k")] = "v"
+
+    assert delete("k") is True
+    assert entry("k") not in fake.store
+    assert delete("k") is True                     # fehlt schon: auch das heißt „weg“
+
+
+@pytest.mark.parametrize("delete, entry", _DELETERS)
+def test_delete_reports_failure_without_a_reachable_keyring(fake_keyring, delete, entry):
+    fake_keyring(working=False)
+
+    assert delete("k") is False
+
+
+@pytest.mark.parametrize("delete, entry", _DELETERS)
+def test_delete_reports_failure_when_the_entry_survives_an_error(fake_keyring, monkeypatch,
+                                                                 delete, entry):
+    fake = fake_keyring()
+    fake.store[entry("k")] = "v"
+
+    def refuse(service, account):
+        raise PermissionError("gesperrt")
+
+    monkeypatch.setattr(sys.modules["keyring"], "delete_password", refuse)
+
+    assert delete("k") is False
+
+
+@pytest.mark.parametrize("delete, entry", _DELETERS)
+def test_delete_reports_failure_when_the_keyring_blocks(fake_keyring, monkeypatch,
+                                                        delete, entry):
+    gate = threading.Event()
+    fake_keyring(block=gate)
+    monkeypatch.setattr(keyring_store, "WATCHDOG_TIMEOUT", 0.05)
+    try:
+        assert delete("k") is False
+    finally:
+        gate.set()
 
 
 def test_put_fetch_remove_never_log_key_or_value(fake_keyring, caplog):

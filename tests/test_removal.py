@@ -313,7 +313,7 @@ def test_credential_backups_match_installer():
 
 def test_user_data_files_match_installer():
     names = set(re.findall(r"DeleteFile\(ExpandConstant\('\{app\}\\([^']+)'\)\)",
-                           _installer()))
+                           _proc_body(_installer(), "DeleteUserData")))
     assert names == {*removal.USER_DATA_FILES, removal.SETTINGS_FILE}
 
 
@@ -1040,3 +1040,54 @@ def test_removal_never_shows_or_logs_box_secrets(tmp_path, quiet, monkeypatch, c
         results = removal.execute_removal(str(tmp_path), False, "Linux")
     blob = repr(results) + caplog.text
     assert pending not in blob and device not in blob
+
+
+# --- Schlüsselbund: was stehen blieb (#605) ---------------------------------
+
+def _keyring_result(tmp_path, monkeypatch, missed):
+    monkeypatch.setattr(removal.secret_migration, "forget_all", lambda base, **_: missed)
+    monkeypatch.setattr(removal.secret_migration, "forget_relay",
+                        lambda base: removal.secret_migration.RelayCleanup(0, 0, 0))
+    monkeypatch.setattr(removal, "disable_autostart", lambda system=None: None)
+    results = removal.execute_removal(str(tmp_path), False, "Linux")
+    return next(r for r in results if r.name == removal.KEYRING_STEP)
+
+
+@pytest.mark.parametrize("missed, count", [(1, "1 Eintrag"), (2, "2 Einträge")])
+def test_keyring_step_names_the_entries_that_may_remain(tmp_path, monkeypatch, missed, count):
+    step = _keyring_result(tmp_path, monkeypatch, missed)
+
+    assert step.ok
+    assert step.note.startswith(f"{count} nicht gelöscht")
+    assert "„Zeiterfassung“" in step.note
+
+
+def test_keyring_step_without_failures_has_no_note(tmp_path, monkeypatch):
+    assert _keyring_result(tmp_path, monkeypatch, 0).note == ""
+
+
+def test_the_uninstaller_always_deletes_the_update_log():
+    """#571: der Update-Helfer schreibt sein Protokoll neben die Exe. Ohne Löschen überstand es
+    jede Deinstallation, und der Programmordner blieb mit dieser einen Datei stehen — auch im
+    Silent-Uninstall und ohne „Daten löschen“, es ist weder Zugangs- noch Nutzerdatum."""
+    from src import self_update
+
+    text = _installer()
+    start = text.index("procedure CurUninstallStepChanged")
+    uninstall = text[start:text.index("if not UninstallSilent then", start)]
+    assert (f"DeleteFile(ExpandConstant('{{app}}\\{self_update.HELPER_LOG_NAME}'));"
+            in uninstall)
+
+
+def test_the_update_helper_logs_under_the_name_the_uninstaller_deletes(monkeypatch, tmp_path):
+    from src import self_update
+
+    seen = {}
+    monkeypatch.setattr(self_update, "windows_helper_script",
+                        lambda pid, setup, exe, log, restart: seen.setdefault("log", log) or "")
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **k: None)
+    exe = str(tmp_path / "Zeiterfassung.exe")
+
+    self_update.apply_windows(exe, str(tmp_path / "Setup.exe"), pid=1, restart=False)
+
+    assert seen["log"] == str(tmp_path / self_update.HELPER_LOG_NAME)

@@ -630,6 +630,11 @@ def perform_sync(request: SyncRequest, *, device_id: str, device_name: str,
                     merged.get("sick") or {}, records=phone_sick,
                     desktop_raw=desktop_doc.get("sick") or {},
                     watermark=merged["meta"]["gc_watermark"])
+                try:
+                    mobile_sick.check_block_length(merged["sick"], records=phone_sick,
+                                                   desktop_raw=desktop_doc.get("sick") or {})
+                except mobile_sick.SickError as error:
+                    raise SyncError(422, "invalid_entry", error.message) from None
             sync_journal.apply_merged_doc_journaled(
                 merged, storage, settings, conflicts_store,
                 os.path.join(base, sync_journal.JOURNAL_FILENAME), sick_store=sick_store)

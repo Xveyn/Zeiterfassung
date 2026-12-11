@@ -185,25 +185,27 @@ def toast_text(report: MigrationReport) -> str:
     return "Zugangsdaten liegen jetzt im Schlüsselbund."
 
 
-def _forget_mobile_keys(path: str) -> None:
+def _forget_mobile_keys(path: str) -> int:
     """Die Geräteschlüssel der Handy-Erfassung (#249) aus dem Schlüsselbund räumen: jedes
     Gerät mit Ort `keyring` in `mobile_keys.json` hat dort einen Eintrag `mobile:<id>`. Liest
-    die Datei defensiv (kein `MobileKeyStore`: der legte Cache und Datei an) und wirft nie."""
+    die Datei defensiv (kein `MobileKeyStore`: der legte Cache und Datei an) und wirft nie.
+    Liefert die Zahl der Einträge, die stehen geblieben sein können."""
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
     except FileNotFoundError:
-        return
+        return 0
     except Exception:
         # Bewusst alles: kaputte/fremde Datei — die übrigen Quellen sind schon abgeräumt.
         log.warning("mobile_keys.json beim Abräumen nicht lesbar", exc_info=True)
-        return
+        return 0
     keys = data.get("keys") if isinstance(data, dict) else None
     if not isinstance(keys, dict):
-        return
-    for device_id, entry in keys.items():
-        if isinstance(entry, dict) and entry.get("location") == "keyring" and isinstance(device_id, str):
-            keyring_store.remove(f"mobile:{device_id}")
+        return 0
+    return sum(not keyring_store.remove(f"mobile:{device_id}")
+               for device_id, entry in keys.items()
+               if isinstance(entry, dict) and entry.get("location") == "keyring"
+               and isinstance(device_id, str))
 
 
 @dataclass(frozen=True)
@@ -273,7 +275,7 @@ def forget_relay(base_path: str) -> RelayCleanup:
     return RelayCleanup(missed_boxes, missed_devices, len(devices))
 
 
-def forget_all(base_path: str, relay: bool = True) -> None:
+def forget_all(base_path: str, relay: bool = True) -> int:
     """Deinstallation (#101): alle Schlüsselbund-Einträge dieses
     Datenverzeichnisses abräumen — Refresh-Token, Webhook- und SMTP-Secrets.
 
@@ -282,14 +284,18 @@ def forget_all(base_path: str, relay: bool = True) -> None:
     Quelle einzeln, ein Fehler in einer hält die übrigen nicht auf. Löscht auch Boxen und
     Push-Geräte am Relay (`forget_relay`); `relay=False` lässt sie aus, wo der Aufrufer
     sie selbst abräumt und das Ergebnis braucht („Zeiterfassung entfernen“).
+
+    Liefert die Zahl der Schlüsselbund-Einträge, die stehen geblieben sein können (#605:
+    gesperrt, nicht erreichbar, Timeout); Einträge aus einer unlesbaren Datei kennt es nicht.
     """
     meta = read_token_meta(os.path.join(base_path, "token.json"))
     # Jeder Schlüssel in der Datei, auch im Datei-Modus: nach einem
     # Datei-Fallback liegt darunter noch der alte Eintrag. Der Schlüssel ist
     # eine App-eigene uuid — nur diese App schreibt ihn.
     key = meta.get(REFRESH_TOKEN_KEY) if meta is not None else None
+    missed = 0
     if isinstance(key, str) and key:
-        keyring_store.remove(key)
+        missed += not keyring_store.remove(key)
     try:
         hooks = WebhookStore(os.path.join(base_path, "webhooks.json")).get_all()
     except Exception:
@@ -298,7 +304,7 @@ def forget_all(base_path: str, relay: bool = True) -> None:
         hooks = []
     for record in hooks:
         if webhook_secrets.in_keyring(record):
-            keyring_store.remove(webhook_secrets.keyring_key(record["id"]))
+            missed += not keyring_store.remove(webhook_secrets.keyring_key(record["id"]))
     try:
         accounts = SmtpStore(os.path.join(base_path, "smtp.json")).get_all()
     except Exception:
@@ -307,7 +313,10 @@ def forget_all(base_path: str, relay: bool = True) -> None:
         accounts = []
     for account in accounts:
         if account.get("password_location") == "keyring":
-            keyring_store.delete_secret(account["id"])
-    _forget_mobile_keys(os.path.join(base_path, "mobile_keys.json"))
+            missed += not keyring_store.delete_secret(account["id"])
+    missed += _forget_mobile_keys(os.path.join(base_path, "mobile_keys.json"))
+    if missed:
+        log.warning("Schlüsselbund: %d Einträge blieben womöglich stehen", missed)
     if relay:
         forget_relay(base_path)
+    return missed

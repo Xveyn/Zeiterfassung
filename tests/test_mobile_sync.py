@@ -1367,6 +1367,65 @@ def test_an_unchanged_phone_day_does_not_beat_a_later_deletion_elsewhere(env, si
     assert elsewhere["sick"]["2026-10-05"]["deleted"] is True
 
 
+def _desk_blocks(store, *ranges, minutes=480):
+    """Lebende Desktop-Krankheitstage je `(first, last)` (ISO, einschließlich), in einem
+    `apply_merge`: es ersetzt den ganzen Bestand."""
+    days = {}
+    for first, last in ranges:
+        start, end = datetime.date.fromisoformat(first), datetime.date.fromisoformat(last)
+        days.update({(start + datetime.timedelta(days=n)).isoformat(): desk_sick(minutes)
+                     for n in range((end - start).days + 1)})
+    store.apply_merge(days)
+
+
+def test_phone_days_that_grow_a_block_past_366_days_are_rejected(env, sick_store):
+    # 2025-10-08 bis 2026-10-05 sind 363 Tage; vier Handy-Tage dazu ergeben 367.
+    _desk_blocks(sick_store, ("2025-10-08", "2026-10-05"))
+    before = sick_store.get_all_raw()
+
+    with pytest.raises(SyncError) as excinfo:
+        run_sick(env, sick_store, {date: sick_day() for date in
+                                   ("2026-10-06", "2026-10-07", "2026-10-08", "2026-10-09")})
+
+    assert (excinfo.value.status, excinfo.value.code) == (422, "invalid_entry")
+    assert excinfo.value.message.startswith("Krankheit 2026-10-06:")   # die PWA ordnet den Tag zu
+    assert sick_store.get_all_raw() == before                          # nichts angewendet
+
+
+def test_phone_days_that_make_a_block_exactly_366_days_long_are_accepted(env, sick_store):
+    _desk_blocks(sick_store, ("2025-10-08", "2026-10-05"))                 # 363 Tage
+
+    run_sick(env, sick_store, {date: sick_day(480) for date in
+                               ("2026-10-06", "2026-10-07", "2026-10-08")})
+
+    assert len(sick_store.day_minutes()) == 366
+
+
+def test_a_phone_day_bridging_two_blocks_past_366_days_is_rejected(env, sick_store):
+    _desk_blocks(sick_store, ("2025-10-01", "2026-03-31"),              # 182 Tage
+                 ("2026-04-02", "2026-10-02"))                          # 184 Tage
+
+    with pytest.raises(SyncError) as excinfo:
+        run_sick(env, sick_store, {"2026-04-01": sick_day(480)})        # zusammen 367
+
+    assert excinfo.value.message.startswith("Krankheit 2026-04-01:")
+    assert "2026-04-01" not in sick_store.day_minutes()
+
+
+def test_a_block_already_longer_than_366_days_stays_editable_from_the_phone(env, sick_store):
+    # Ohne Handy entstanden (etwa ein älterer Stand): Minuten ändern und Tage entfernen
+    # verlängern ihn nicht und bleiben erlaubt.
+    _desk_blocks(sick_store, ("2025-09-01", "2026-10-01"))                 # 396 Tage
+
+    run_sick(env, sick_store, {"2026-06-01": sick_day(60, modified_at="2026-10-08T09:00:00Z"),
+                               "2025-09-01": sick_day(deleted=True,
+                                                      modified_at="2026-10-08T09:00:00Z")})
+
+    minutes = sick_store.day_minutes()
+    assert minutes["2026-06-01"] == 60
+    assert "2025-09-01" not in minutes
+
+
 def test_sick_minutes_come_from_reservation_deleted_in_same_request(env, sick_store, res_store):
     env.settings.set_many({"reservations_enabled": True})
     res_store.merge_phone({"2026-10-12": {
