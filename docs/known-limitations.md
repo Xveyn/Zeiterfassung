@@ -425,11 +425,14 @@ Die vollständige Schritt-für-Schritt-Anleitung steht in der README unter
 Seit 1.24.0 gibt es „Zeiterfassung entfernen" (Einstellungen → App). Drei
 Grenzen:
 
-- Der Schritt „Schlüsselbund-Einträge" meldet ✓, sobald `--forget-secrets`
-  durchlief — der läuft Eintrag für Eintrag durch und schluckt Einzelfehler
-  (Timeout, gesperrter Schlüsselbund). Ein ✓ heißt „ausgeführt", nicht
-  „nachgeprüft"; Fehler stehen nur im Protokoll, und mit dem Häkchen
-  „Auch Zeiten, Einstellungen und Protokoll löschen" löscht die App auch dieses.
+- Der Schritt „Schlüsselbund-Einträge" läuft Eintrag für Eintrag durch und
+  hält bei einem Fehler nicht an. Ließ sich ein Eintrag nicht löschen
+  (Timeout, gesperrter oder nicht erreichbarer Schlüsselbund), nennt der
+  Schritt ihre Zahl und die Namen, unter denen man sie von Hand findet (#605).
+  Nicht erfasst sind Einträge, deren Datei sich nicht mehr lesen ließ
+  (`webhooks.json`, `smtp.json`, `mobile_keys.json` beschädigt): die App kennt
+  ihre Schlüssel dann nicht. Deshalb steht unter der Zusammenfassung weiter
+  der Hinweis, dass der Schlüsselbund nicht nachgeprüft wird.
 - Die Programmdatei löscht die App nicht (Linux: `$APPIMAGE`, macOS: `.app`).
   Unter Linux ist der Ablauf geprüft (2026-11-26, abgeschottet neben einer
   echten Installation, #50), unter macOS nicht auf einem Mac.

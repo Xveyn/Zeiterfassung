@@ -129,6 +129,18 @@ PHONE_PUSH_HINT = (
     "sie sich beim nächsten Speichern am Relay neu an")
 
 
+def _forget_keyring(base_path: str) -> str | None:
+    """Räumt den Schlüsselbund ab (Worker, ein Zugriff kann bis zum Watchdog hängen). Ein Hinweis
+    nennt Einträge, die stehen geblieben sein können (#605), und wo man sie von Hand entfernt:
+    das ✓ des Schritts heißt sonst nur „ausgeführt“, und das Log geht mit den Nutzerdaten."""
+    missed = secret_migration.forget_all(base_path, relay=False)
+    if not missed:
+        return None
+    count = "1 Eintrag" if missed == 1 else f"{missed} Einträge"
+    return (f"{count} nicht gelöscht (Schlüsselbund gesperrt oder nicht erreichbar) — "
+            "entferne die Einträge „Zeiterfassung“ und „Zeiterfassung:…“ von Hand")
+
+
 def _forget_relay(base_path: str) -> str | None:
     """Löscht Boxen und Push-Geräte am Relay (Netz — nur über `run_removal` im Worker, nie beim
     Planen). Ein Hinweis nennt nicht gelöschte (sie verfallen am Relay von selbst) und, sobald es
@@ -251,7 +263,7 @@ def plan_removal(base_path: str, with_data: bool, system: str,
     if system not in ("Darwin", "Linux"):
         return []
     steps: list[Step] = [
-        (KEYRING_STEP, lambda: secret_migration.forget_all(base_path, relay=False)),
+        (KEYRING_STEP, lambda: _forget_keyring(base_path)),
         # Vor dem Löschen der Zugangsdaten: `mobile_box.json` und `mobile_relay.json` tragen
         # die Geheimnisse.
         (RELAY_STEP, lambda: _forget_relay(base_path)),

@@ -1040,3 +1040,27 @@ def test_removal_never_shows_or_logs_box_secrets(tmp_path, quiet, monkeypatch, c
         results = removal.execute_removal(str(tmp_path), False, "Linux")
     blob = repr(results) + caplog.text
     assert pending not in blob and device not in blob
+
+
+# --- Schlüsselbund: was stehen blieb (#605) ---------------------------------
+
+def _keyring_result(tmp_path, monkeypatch, missed):
+    monkeypatch.setattr(removal.secret_migration, "forget_all", lambda base, **_: missed)
+    monkeypatch.setattr(removal.secret_migration, "forget_relay",
+                        lambda base: removal.secret_migration.RelayCleanup(0, 0, 0))
+    monkeypatch.setattr(removal, "disable_autostart", lambda system=None: None)
+    results = removal.execute_removal(str(tmp_path), False, "Linux")
+    return next(r for r in results if r.name == removal.KEYRING_STEP)
+
+
+@pytest.mark.parametrize("missed, count", [(1, "1 Eintrag"), (2, "2 Einträge")])
+def test_keyring_step_names_the_entries_that_may_remain(tmp_path, monkeypatch, missed, count):
+    step = _keyring_result(tmp_path, monkeypatch, missed)
+
+    assert step.ok
+    assert step.note.startswith(f"{count} nicht gelöscht")
+    assert "„Zeiterfassung“" in step.note
+
+
+def test_keyring_step_without_failures_has_no_note(tmp_path, monkeypatch):
+    assert _keyring_result(tmp_path, monkeypatch, 0).note == ""

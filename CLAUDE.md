@@ -1586,6 +1586,8 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   `BackgroundTaskRunner` `on_done` nie ruft. `get_secret` liefert `None`, wenn
   sich das Vorhandensein eines Passworts nicht ermitteln ließ (Timeout/Fehler
   ohne lokale Fallback-Kopie) — Aufrufer dürfen sich damit nicht anmelden.
+  `delete_secret` und `remove` liefern, ob der Eintrag danach fehlt (auch: fehlte schon;
+  nach einem Fehler entscheidet ein Nachlesen), `False` heißt „kann stehen geblieben sein“ (#605).
   Daneben, unverändert an den SMTP-Funktionen (#101): `put`/`fetch`/`remove`
   für schlüsselbasierte Secrets (Token, Webhooks) — jeder Eintrag unter einem
   **eigenen** Service-Namen (`service_for(key)`), nicht dem gemeinsamen
@@ -1620,7 +1622,8 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   Datei gültig, der nächste Start holt nach. Trägt `token.json` schon einen
   `refresh_token_key` (Datei-Fallback), nimmt der Umzug denselben Schlüssel
   statt eines neuen; `forget_all` räumt jeden Schlüssel ab, den die Datei
-  trägt, unabhängig von `refresh_token_location`. `forget_relay(base_path)` löscht am Relay
+  trägt, unabhängig von `refresh_token_location`, und liefert die Zahl der Einträge, die stehen
+  geblieben sein können (#605). `forget_relay(base_path)` löscht am Relay
   die Boxen der Handy-Erfassung (`box_relay.delete_box`) und danach die Push-Geräte
   (`push_relay.delete_device`, #606; bei nicht erreichbarem Relay ohne zweite Wartezeit) und
   liefert die Zahl der nicht gelöschten und der Push-Geräte überhaupt (`RelayCleanup`);
@@ -1631,7 +1634,7 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   (Spiegel von `installer.iss`, `tests/test_removal.py` hält sie zusammen),
   `plan_removal`/`run_removal`/`execute_removal` (**wirft nie** — `on_done` des
   Runners feuert bei einer Exception nie) und die Hinweise für den Abschluss.
-  Reihenfolge: Schlüsselbund → Relay-Boxen und Push-Geräte (`RELAY_STEP`, `secret_migration.forget_relay`,
+  Reihenfolge: Schlüsselbund (nennt nicht gelöschte Einträge, #605) → Relay-Boxen und Push-Geräte (`RELAY_STEP`, `secret_migration.forget_relay`,
   best effort; nicht gelöschte Boxen verfallen nach 14 Tagen, Push-Geräte nach 90 ohne Aktualisierung, der
   Schritt nennt ihre Zahl und, sobald es Push-Geräte gab, was am Handy zu tun ist: die Web-App meldet sich
   sonst beim nächsten Zeitplan neu an) → Autostart/Menüeintrag → Zugangsdaten →
