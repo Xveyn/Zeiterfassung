@@ -556,9 +556,8 @@ Das meiste sind JSON-Dateien — `instance-secret`, `api-token` und das Protokol
 - **sync_history.json** — Marker „wurde auf diesem Gerät je synchronisiert/abgeglichen"; schützt gelöschte Tage davor, nach einer beschädigten `settings.json` zurückzukehren
 - **sync-apply.journal** — Write-Ahead-Journal des Sync-Abgleichs; existiert nur währenddessen. Stürzt die App mittendrin ab, holt der nächste Start den Abgleich darüber nach
 - **logs/zeiterfassung.log** — Protokoll: Einstellungen → App → „Log-Ordner öffnen“ führt direkt hin
-- **update.log** — nur Windows, nur nach einem Update aus der App: Protokoll des Update-Helfers (Zeitpunkte, Ergebnis des Installers)
 
-Neben diesen Dateien kann `<datei>.corrupt-<Zeitstempel>` liegen: die Sicherung vor einer Reparatur beschädigter Zeitdaten (es bleiben die neuesten fünf je Datei). Sie ist eine volle Kopie deiner Zeiten, behandle sie wie die Hauptdatei; Deinstallation und „Zeiterfassung entfernen“ räumen sie mit ab.
+Neben diesen Dateien kann `<datei>.corrupt-<Zeitstempel>` liegen: die Sicherung vor einer Reparatur beschädigter Zeitdaten (es bleiben die neuesten fünf je Datei). Sie ist eine volle Kopie deiner Zeiten, behandle sie wie die Hauptdatei; Deinstallation und „Zeiterfassung entfernen“ räumen sie mit ab. Unter Windows liegt nach einem Update aus der App außerdem `update.log` dort, das Protokoll des Update-Helfers (Zeitpunkte, Ergebnis des Installers).
 
 **Zugangsdaten** (siehe Sicherheitshinweis unten):
 
