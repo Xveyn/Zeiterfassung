@@ -251,6 +251,8 @@ class FakeTk:
         self.alive = set()
         self.visible = set()
         self.broken = False
+        self.focus = "."                            # Fokus der App (Fensterpfad)
+        self.lastfor = {}                           # Toplevel → zuletzt fokussiertes Widget darin
 
     def call(self, *args):
         if self.broken:
@@ -264,6 +266,14 @@ class FakeTk:
             return int(args[2] in self.alive)
         if args[:2] == ("winfo", "viewable"):
             return int(args[2] in self.visible)
+        if args[:2] == ("focus", "-lastfor"):
+            return self.lastfor.get(args[2], args[2])
+        if args[:2] == ("focus", "-force"):
+            self.focus = args[2]
+            return ""
+        if args[0] == "focus" and len(args) == 2:
+            self.focus = args[1]
+            return ""
         raise AssertionError(f"unerwarteter Tk-Aufruf {args}")
 
     def getboolean(self, value):
@@ -352,3 +362,83 @@ def test_tk_errors_in_the_handlers_do_not_escape(interp):
 
     sub.destroy()
     settings.fire("<Map>")
+
+
+# --- Fokus nach dem Zurückholen aus dem Tray (#630) ---------------------------------------------
+# `_restore_from_tray` holt das Hauptfenster mit `focus_force` nach vorn; das `<Map>` des Dialogs
+# kommt erst danach. Unter X11 blieb der Fokus deshalb auf `.`, obwohl der Dialog den Grab hielt.
+
+def test_a_dialog_holding_the_grab_takes_the_focus_back_on_its_map(interp):
+    settings = open_modal(interp, ".s")
+    interp.lastfor[".s"] = ".s.name"                # dort tippte der Nutzer zuletzt
+    interp.focus = "."                              # nach `focus_force` auf das Hauptfenster
+
+    settings.fire("<Map>")
+
+    assert interp.focus == ".s.name"
+
+
+def test_a_dialog_below_the_grab_holder_leaves_the_focus_alone(interp):
+    settings = open_modal(interp, ".s")
+    open_modal(interp, ".s.a")
+    interp.focus = "."
+
+    settings.fire("<Map>")
+
+    assert interp.focus == "."
+
+
+def test_a_waiting_dialog_takes_grab_and_focus_on_its_map(interp):
+    settings = open_modal(interp, ".s")
+    sub = open_modal(interp, ".s.a")
+    interp.visible.clear()                          # Tray: alles verborgen
+    sub.destroy()
+    interp.visible.add(".s")
+    interp.focus = "."
+
+    settings.fire("<Map>")
+
+    assert (interp.holder, interp.focus) == (".s", ".s")
+
+
+def test_the_map_of_a_child_widget_leaves_the_focus_alone(interp):
+    settings = open_modal(interp, ".s")
+    interp.focus = "."
+
+    settings.fire("<Map>", widget=object())
+
+    assert interp.focus == "."
+
+
+# `_restore_from_tray` holt den Fokus selbst an den Dialog: unter X11 wartet `deiconify` auf das
+# Map, das `<Map>` des Dialogs kommt also VOR `focus_force` und sein `focus` (ohne `-force`) läuft
+# ins Leere, weil die App da noch keinen Fokus hat.
+
+def test_restoring_the_app_forces_the_focus_into_the_dialog_holding_the_grab(interp):
+    open_modal(interp, ".s")
+    interp.lastfor[".s"] = ".s.name"
+    root = FakeDialog(".", interp)
+
+    chrome.restore_app_focus(root)
+
+    assert interp.focus == ".s.name"
+
+
+def test_restoring_the_app_without_a_modal_dialog_focuses_the_main_window(interp):
+    root = FakeDialog(".", interp)
+    interp.focus = ""
+
+    chrome.restore_app_focus(root)
+
+    assert interp.focus == "."
+
+
+def test_the_tray_restore_goes_through_restore_app_focus():
+    """Ein `focus_force` auf das Hauptfenster nähme dem Dialog mit dem Grab den Fokus (#630)."""
+    tree = ast.parse((SRC / "ui.py").read_text(encoding="utf-8"))
+    (func,) = [n for n in ast.walk(tree)
+               if isinstance(n, ast.FunctionDef) and n.name == "_restore_from_tray"]
+    names = {n.attr if isinstance(n, ast.Attribute) else n.id
+             for n in ast.walk(func) if isinstance(n, (ast.Attribute, ast.Name))}
+    assert "restore_app_focus" in names
+    assert "focus_force" not in names

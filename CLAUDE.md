@@ -1237,6 +1237,13 @@ Schließen verborgen (Tray, minimiert), nimmt er den Grab bei seinem nächsten
 `<Map>` (#603). Ein `grab_set` an anderer Stelle hätte keinen Vorgänger in der
 Kette; `tests/test_grab_chain.py` lässt es nicht zu.
 
+**Den Fokus bekommt der Dialog mit dem Grab, nicht das Hauptfenster.** Wer die
+App nach vorn holt (Tray, Zweitstart), ruft `chrome.restore_app_focus` statt
+`focus_force` auf dem Hauptfenster (#630): sonst gingen die Tasten trotz
+modalem Dialog ans Hauptfenster, Escape am Dialog wirkte nicht. Das `<Map>` des
+Dialogs reicht dafür nicht, unter X11 kommt es vor dem Fokus — `deiconify`
+wartet auf das Map, die App hat dann noch keinen Fokus.
+
 `apply_dark_titlebar` behält seinen `after(100, …)`-Aufschub, hat aber nur
 noch **einen** Aufrufer: das Hauptfenster in `ui.py`. Das ist von Anfang an
 sichtbar und hat diese Klammer nicht.

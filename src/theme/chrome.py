@@ -326,6 +326,34 @@ def restore_grab(widget, path):
     return False
 
 
+def restore_app_focus(root):
+    """Holt den Fokus beim Zurückholen aus dem Tray (#630): an das Widget, das im Dialog mit dem
+    Grab zuletzt fokussiert war, sonst an das Hauptfenster. Ein `focus_force` auf das Hauptfenster
+    nähme dem modalen Dialog den Fokus — Escape am Dialog wirkte nicht, die Tasten des
+    Hauptfensters schon. Hier statt im `<Map>` des Dialogs: unter X11 wartet `deiconify` auf das
+    Map, das `<Map>` kommt vor dem Fokus, wenn die App noch keinen hat."""
+    target = str(root)
+    try:
+        holder = grab_holder(root)
+        if holder:
+            target = str(root.tk.call("focus", "-lastfor", holder))
+    except tk.TclError:
+        log.debug("Fokusziel beim Zurückholen nicht ermittelt", exc_info=True)
+    root.tk.call("focus", "-force", target)
+
+
+def restore_focus(widget, path):
+    """Gibt den Fokus an das Widget im Fenster `path`, das ihn dort zuletzt hatte. Gerufen beim
+    `<Map>` eines Dialogs, der den Grab hält oder ihn dabei nimmt (#603): für ein Map, das erst
+    nach `restore_app_focus` eintrifft. Ohne `-force`: hat die App gerade keinen Fokus, merkt Tk
+    sich das Ziel nur."""
+    interp = widget.tk
+    try:
+        interp.call("focus", interp.call("focus", "-lastfor", path))
+    except tk.TclError:
+        log.debug("Fokus nicht an %s zurückgegeben", path, exc_info=True)
+
+
 _GRABS = GrabChain()
 
 
@@ -362,8 +390,10 @@ def take_modal_grab(dialog):
         except tk.TclError:
             log.debug("Grab beim Anzeigen von %s nicht geprüft", path, exc_info=True)
             return
-        if _GRABS.mapped(path, holder=holder):
-            restore_grab(dialog, path)
+        if _GRABS.mapped(path, holder=holder) and restore_grab(dialog, path):
+            holder = path
+        if holder == path:
+            restore_focus(dialog, path)
 
     dialog.bind("<Destroy>", on_destroy, add="+")
     dialog.bind("<Map>", on_map, add="+")

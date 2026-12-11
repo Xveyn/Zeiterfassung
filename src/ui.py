@@ -54,7 +54,7 @@ from src.tooltip import attach_tooltip
 from src.ui_queue import UiQueue
 from src.theme import (
     BG, ACCENT, TEXT, TEXT_MUTED,
-    FONT_HEADER, FONT_FOOTER, FONT_SMALL, apply_dark_titlebar, themed_askyesno, themed_ask_action, themed_ask_delete_choice, themed_showerror, themed_showinfo,
+    FONT_HEADER, FONT_FOOTER, FONT_SMALL, apply_dark_titlebar, restore_app_focus, themed_askyesno, themed_ask_action, themed_ask_delete_choice, themed_showerror, themed_showinfo,
     themed_showwarning,
     icon_button, secondary_button, set_toggle_active, toggle_button,
     STRAY_CLICK_GUARD_S, _stray_click_suppressed,
@@ -925,10 +925,11 @@ class App:
             self._send_reminders.stop()
 
     def _restore_from_tray(self):
-        """Bringt das Fenster aus dem `withdraw()`-Zustand zurück."""
+        """Bringt das Fenster aus dem `withdraw()`-Zustand zurück; den Fokus bekommt ein offener
+        modaler Dialog, sonst das Hauptfenster (#630)."""
         self.root.deiconify()
         self.root.lift()
-        self.root.focus_force()
+        restore_app_focus(self.root)
 
     def _marshal_to_ui(self, fn, force=False):
         """Marshallt `fn` aus einem Daemon-Worker auf den Tk-Thread via
