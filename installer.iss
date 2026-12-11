@@ -262,6 +262,10 @@ begin
     // vom Setup und ohne Rückfrage wie die Dateien in [UninstallDelete] (#286).
     DeleteCredentialBackups();
 
+    // Protokoll des Update-Helfers (self_update.HELPER_LOG_NAME, #571): weder Zugangs- noch
+    // Nutzerdatum, also immer und ohne Rückfrage. Bliebe es liegen, bliebe auch der Ordner.
+    DeleteFile(ExpandConstant('{app}\update.log'));
+
     // usUninstall feuert, BEVOR die Dateien entfernt werden — hier ist die
     // token.json also noch da und die Frage nach den Nutzerdaten kann noch
     // wirken, bevor der Ordner abgeräumt wird.
