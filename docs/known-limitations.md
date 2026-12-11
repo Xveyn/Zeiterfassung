@@ -95,15 +95,17 @@ anderer falscher Offset). Auf Tk 8.6.15 reproduziert.
 
 [Xveyn#34]: https://github.com/Xveyn/Zeiterfassung/issues/34
 
-## Dialoge: Grab und Fokus in zwei Sonderfällen
+## Dialoge: Grab bei nativen Dialogen unter X11
 
 Tk kennt keinen Grab-Stack. Jeder modale Dialog merkt sich deshalb seinen
 Vorgänger (`chrome.take_modal_grab`, `theme/grab_chain`, [Xveyn#260];
 Begründung in [`CLAUDE.md`](../CLAUDE.md), Abschnitt „Dialog-Styling“).
 Schließt er, bekommt der Vorgänger den Grab zurück, auch wenn dazwischen ein
 Dialog außer der Reihe geschlossen wurde (#602) oder der Vorgänger gerade im
-Tray oder minimiert ist (dann bei seinem nächsten Anzeigen, #603). Unter X11
-nachgeprüft (Xvfb mit openbox); unter Windows und macOS ungeprüft.
+Tray oder minimiert ist (dann bei seinem nächsten Anzeigen, #603). Wird die
+App aus dem Tray zurückgeholt, bekommt der Dialog mit dem Grab auch den
+Tastaturfokus (#630). Unter X11 nachgeprüft (Xvfb mit openbox), den Fokus auch
+unter Windows; unter macOS ungeprüft.
 
 - **Native Dialoge unter X11 merken sich ihren Halter selbst.** Jede native
   Meldung (`tkinter.messagebox`, etwa bei einem unerwarteten Fehler) und der
@@ -114,11 +116,6 @@ nachgeprüft (Xvfb mit openbox); unter Windows und macOS ungeprüft.
   Grab nicht, weil sie ihn halten, und wartet weiter. In beiden Fällen sind die
   Einstellungen danach nicht mehr modal, bis der nächste modale Dialog
   geöffnet und geschlossen wird.
-- **Nach dem Zurückholen aus dem Tray liegt der Tastaturfokus auf dem
-  Hauptfenster**, auch wenn darüber ein modaler Dialog offen ist:
-  `_restore_from_tray` holt das Hauptfenster mit `focus_force` nach vorn.
-  Escape am Dialog wirkt erst nach einem Klick hinein. Den Grab betrifft das
-  nicht. Unter X11 (openbox) beobachtet (#630).
 
 [Xveyn#260]: https://github.com/Xveyn/Zeiterfassung/issues/260
 
