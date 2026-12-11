@@ -345,7 +345,8 @@ Minuten ist kein Inhalt).
   **Bewusst eigen geblieben:** `settings._quarantine_corrupt` und
   `webhook_store._quarantine` (beide greifen auch bei nicht-Dict-Toplevel, tragen einen
   Grund in der Meldung und **schlucken** einen gescheiterten Rename, damit der Start
-  weiterläuft); `sync_journal._atomic_write_json` (schreibt über `tempfile.mkstemp` und ist
+  weiterläuft; `webhook_store` schwärzt danach die Secret-Felder der Kopie, #604);
+  `sync_journal._atomic_write_json` (schreibt über `tempfile.mkstemp` und ist
   die Crash-Recovery-Schicht selbst); die Secret-Schreiber `webhook_store`/`smtp_store`/
   `oauth_utils`/`single_instance` (brauchen zusätzlich ACL-Härtung + Rename-Retry, s.
   `secure_file.py`).

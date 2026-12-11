@@ -16,11 +16,12 @@ import datetime
 import json
 import logging
 import os
+import re
 import threading
 import uuid
 from typing import Any
 
-from src.secure_file import write_secret_json
+from src.secure_file import write_secret_bytes, write_secret_json
 from src.webhook import validate_url
 
 log = logging.getLogger(__name__)
@@ -106,6 +107,34 @@ def validate_record(record: Webhook, existing: list[Webhook]) -> tuple[bool, str
     return True, ""
 
 
+# Ein Secret-Feld (`auth.value`, `auth.secret`) mit seinem Text, auch ohne schließendes
+# Anführungszeichen am Dateiende: kaputt ist eine Datei meist, weil das Schreiben abbrach.
+_SECRET_RE = re.compile(r'("(?:value|secret)"\s*:\s*)"(?:[^"\\]|\\.)*\\?(?:"|\Z)')
+_REDACTED = '"***"'
+
+
+def _redact_secrets(text: str) -> str:
+    """Ersetzt in einer (auch unlesbaren) `webhooks.json` den Wert jedes Secret-Felds."""
+    return _SECRET_RE.sub(lambda match: match.group(1) + _REDACTED, text)
+
+
+def _redact_copy(path: str) -> None:
+    """Schwärzt die Secrets der Quarantäne-Kopie (#604): eine Datei im Alt-Format trägt sie
+    im Klartext, und die Kopie zieht nie in den Schlüsselbund um. Gehärtet geschrieben wie
+    das Original; ohne Secret bleibt die Kopie byte-gleich. Scheitert es, bleibt die Kopie
+    wie sie ist (gehärtet wie das Original)."""
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        text = raw.decode("utf-8", errors="surrogateescape")
+        redacted = _redact_secrets(text)
+        if redacted != text:
+            write_secret_bytes(path, redacted.encode("utf-8", errors="surrogateescape"),
+                               prefix=".webhooks-")
+    except OSError:
+        log.warning("Quarantäne-Kopie von webhooks.json nicht geschwärzt", exc_info=True)
+
+
 class WebhookStore:
     def __init__(self, filepath: str = "webhooks.json",
                  lock: threading.RLock | None = None) -> None:
@@ -182,6 +211,7 @@ class WebhookStore:
         log.warning("webhooks.json korrupt (%s) — nach %s in Quarantäne "
                     "verschoben, starte ohne Webhooks",
                     reason, os.path.basename(target))
+        _redact_copy(target)
 
     def _save_to_disk(self) -> None:
         """Atomar und gehärtet über `secure_file.write_secret_json` (härten, bevor

@@ -365,10 +365,14 @@ enthalten, ohne dass das ein Bug ist:
 
 - Eine korrupte `webhooks.json` wird nach `webhooks.json.corrupt-<stamp>`
   quarantäniert statt stillschweigend verworfen (N4) — auch während
-  `--forget-secrets` beim Deinstallieren. Diese Quarantäne-Datei kann ein
-  Secret aus dem Alt-Format enthalten. Sie bleibt im Datenordner, solange die
-  App installiert ist; „Zeiterfassung entfernen“ und der Windows-Uninstaller
-  räumen sie ab (#286).
+  `--forget-secrets` beim Deinstallieren. Ein Secret aus dem Alt-Format wird
+  in der Kopie geschwärzt (`"value"`/`"secret"` werden `"***"`, auch in einer
+  abgeschnittenen Datei, #604). Im Klartext bleibt es nur, wenn das Schwärzen
+  selbst scheitert (Schreibfehler, dann steht eine Warnung im Log) oder die
+  Datei so zerstört ist, dass der Feldname nicht mehr zu erkennen ist. Die
+  Kopie bleibt im Datenordner, solange die App installiert ist, gehärtet wie
+  das Original; „Zeiterfassung entfernen“ und der Windows-Uninstaller räumen
+  sie ab (#286).
 - Nach einem harten Prozessabbruch (Absturz, Kill) mitten im Schreiben von
   `token.json` kann eine Temp-Datei `.token-*.tmp` im Datenordner
   zurückbleiben (`oauth_utils.write_token_json`, vor dem atomaren

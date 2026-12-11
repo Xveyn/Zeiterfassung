@@ -138,6 +138,40 @@ def test_corrupt_file_is_quarantined(tmp_path, caplog):
     assert not path.exists()
 
 
+@pytest.mark.parametrize("raw, redacted", [
+    # Abgeschnitten (der häufigste Fall: Absturz beim Schreiben), Alt-Format mit Klartext.
+    ('{"webhooks": [{"auth": {"mode": "hmac", "header": "X-Sig", "secret": "s3cr3t"}}, '
+     '{"auth": {"mode": "header", "header": "Authorization", "value": "Bearer tok-1',
+     '{"webhooks": [{"auth": {"mode": "hmac", "header": "X-Sig", "secret": "***"}}, '
+     '{"auth": {"mode": "header", "header": "Authorization", "value": "***"'),
+    # Lesbar, aber kein Objekt: bleibt lesbares JSON.
+    ('[{"auth": {"mode": "header", "value": "Bearer x"}}]',
+     '[{"auth": {"mode": "header", "value": "***"}}]'),
+    # Escapes im Secret, auch ein am Dateiende abgeschnittenes.
+    ('{"secret":"a\\"b\\\\c", "value" : "d\\', '{"secret":"***", "value" : "***"'),
+])
+def test_quarantined_copy_has_its_secrets_removed(tmp_path, raw, redacted):
+    path = tmp_path / "webhooks.json"
+    path.write_text(raw, encoding="utf-8")
+
+    WebhookStore(str(path))
+
+    [copy] = tmp_path.glob("webhooks.json.corrupt-*")
+    assert copy.read_text(encoding="utf-8") == redacted
+    assert not path.exists()
+
+
+def test_quarantined_copy_without_secrets_stays_byte_identical(tmp_path):
+    path = tmp_path / "webhooks.json"
+    raw = b'{"webhooks": [{"name": "Server \xc3\xa4", "url": "https://x.example/h"\xff'
+    path.write_bytes(raw)
+
+    WebhookStore(str(path))
+
+    [copy] = tmp_path.glob("webhooks.json.corrupt-*")
+    assert copy.read_bytes() == raw
+
+
 def test_invalid_record_is_skipped_rest_survives(tmp_path, caplog):
     path = tmp_path / "webhooks.json"
     path.write_text(json.dumps({
