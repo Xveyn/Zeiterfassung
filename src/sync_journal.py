@@ -1,28 +1,16 @@
 # pyright: reportOptionalMemberAccess=true
 """Crash-Recovery für `sync.apply_merged_doc` (Audit M6).
 
-`apply_merged_doc` schreibt das Merge-Ergebnis in mehrere separate Stores
-nacheinander (storage, settings-synced, conflicts, Geräte-Registry,
-gc_watermark). Jeder einzelne
-Write ist atomar (`.tmp` + `os.replace`), die **Sequenz** ist es nicht: stürzt der
-Prozess zwischen zwei Writes ab (Stromausfall, Kill), bleiben die Stores
-inkonsistent — z. B. Storage-Tombstones gestrippt, aber das gc_watermark noch alt.
+`apply_merged_doc` schreibt das Merge-Ergebnis nacheinander in mehrere Stores. Jeder
+Write ist atomar, die **Sequenz** nicht: bricht sie ab (Absturz, gesperrte Datei),
+passen die Stores nicht zusammen. Deshalb liegt das ganze `merged_doc` vorher durabel
+(`fsync`) im Journal und wird nach dem letzten Write gelöscht.
 
-Dieses Modul klammert diese Writes in ein **Write-Ahead-Journal**:
-
-1. Der komplette `merged_doc` wird zuerst atomar + `fsync` in eine Journal-Datei
-   geschrieben (durable, bevor irgendein Store angefasst wird).
-2. `sync.apply_merged_doc` schreibt die Stores.
-3. Das Journal wird gelöscht.
-
-Existiert beim App-Start noch ein Journal, war der letzte Apply unvollständig →
-er wird **idempotent** wiederholt. Das ist gefahrlos, weil alle Store-Ops
-Full-Replace sind (`storage.apply_merge`/`conflicts_store.save_all` ersetzen den
-kompletten Stand, `settings.apply_synced`/`set` sind für gleiche Eingabe
-idempotent) — die Wiederholung reproduziert exakt denselben Endzustand.
-
-Damit ist der Apply effektiv atomar: entweder das Journal ist weg (vollständig
-angewandt) oder es existiert (wird beim nächsten Start vollständig nachgeholt).
+Liegt beim Start noch ein Journal, führt `recover_pending_apply` es mit `sync.merge` in
+den lokalen Stand. **Nie ersetzen:** die App kann nach einem abgebrochenen Apply oder
+einem nicht löschbaren Journal weitergelaufen sein, und was seither erfasst wurde, ist
+neuer als das Journal (#638). Ohne neuere Eingaben ergibt der Merge das Ergebnis des
+vollständigen Applys.
 """
 
 from __future__ import annotations
@@ -41,7 +29,12 @@ if TYPE_CHECKING:  # nur für die Signaturen
     from src.sick_days import SickStore
     from src.storage import Storage
 
+_log = logging.getLogger(__name__)
+
 JOURNAL_FILENAME = "sync-apply.journal"
+
+# Ein `last_pull_at` vor jedem Stempel, s. `recover_pending_apply`.
+_BEFORE_EVERY_PULL = "0"
 
 
 def _atomic_write_json(path: str, obj: Any) -> None:
@@ -74,51 +67,59 @@ def apply_merged_doc_journaled(merged_doc: dict[str, Any], storage: Storage,
                                conflicts_store: ConflictsStore,
                                journal_path: str,
                                sick_store: SickStore | None = None) -> None:
-    """Wie `sync.apply_merged_doc`, aber crash-sicher über ein Journal (M6):
-    merged_doc erst durable auf Platte, dann die Store-Writes, dann Journal
-    löschen. Stürzt der Prozess dazwischen ab, holt `recover_pending_apply` den
-    Apply beim nächsten Start nach."""
+    """Wie `sync.apply_merged_doc`, aber über das Journal abgesichert (M6). Lässt es sich
+    danach nicht löschen, ist das kein Fehler: angewandt ist alles, und der nächste Start
+    führt es ohne Wirkung noch einmal zusammen."""
     _atomic_write_json(journal_path, merged_doc)
     sync.apply_merged_doc(merged_doc, storage, settings, conflicts_store,
                           sick_store=sick_store)
-    try:
-        os.remove(journal_path)
-    except FileNotFoundError:
-        pass
+    _discard(journal_path)
 
 
 def recover_pending_apply(journal_path: str, storage: Storage, settings: Settings,
                           conflicts_store: ConflictsStore,
                           sick_store: SickStore | None = None) -> bool:
-    """Beim App-Start (vor dem Start der Sync-Threads, single-threaded → kein
-    Lock nötig) aufrufen: existiert ein Journal, war der letzte Apply
-    unvollständig → idempotent wiederholen.
+    """Holt einen abgebrochenen Apply nach; `True`, wenn ein Journal eingeflossen ist. Beim
+    Start vor den Sync-Threads aufrufen (single-threaded, kein Lock).
 
-    Liefert True, wenn ein Journal nachgeholt wurde, sonst False."""
-    log = logging.getLogger(__name__)
+    Wirft `OSError`, wenn Journal oder ein Store nicht zugänglich ist; das Journal bleibt
+    dann liegen, ein weiterer Aufruf ist gefahrlos. Verworfen wird nur ein Journal, das
+    kein Sync-Doc ist."""
     if not os.path.exists(journal_path):
         return False
     try:
         with open(journal_path, "r", encoding="utf-8") as f:
-            merged_doc = json.load(f)
-    except (json.JSONDecodeError, ValueError, OSError):
-        # Unlesbares Journal: dank atomic-write sollte das nicht vorkommen (ein
-        # halb geschriebenes .tmp wird nie zu journal_path). Falls doch, ist der
-        # sichere Zustand der Vor-Apply-Stand (Stores unverändert) — verwerfen.
-        log.warning("Sync-Apply-Journal unlesbar — verworfen (Stores im "
-                    "Vor-Apply-Zustand)", exc_info=True)
-        _remove_quietly(journal_path)
+            journal_doc = json.load(f)
+    except ValueError:
+        ok, reason = False, "kein gültiges JSON"
+    else:
+        ok, reason = sync.validate_remote_doc(journal_doc)
+    if not ok:
+        _log.warning("Sync-Apply-Journal unbrauchbar (%s) — verworfen, der nächste Abgleich "
+                     "gleicht die Stores an", reason)
+        _discard(journal_path)
         return False
 
-    log.warning("Unvollständiger Sync-Apply gefunden — hole ihn nach (M6-Recovery)")
-    sync.apply_merged_doc(merged_doc, storage, settings, conflicts_store,
-                          sick_store=sick_store)
-    _remove_quietly(journal_path)
+    _log.warning("Unvollständiger Sync-Apply gefunden — hole ihn nach (M6-Recovery)")
+    local_doc = sync.build_local_doc(storage, settings, conflicts_store, sick_store=sick_store)
+    # Der lokale Stand steckt schon im Journal. Fehlt dort ein Tag, der älter ist als das
+    # Watermark, ist er gelöscht und keine neue Eingabe: die Self-Heal-Regel des Merges
+    # (letzter Pull vor dem Watermark) muss deshalb immer greifen.
+    merged = sync.merge(local_doc, journal_doc, _BEFORE_EVERY_PULL)
+    # Eine Eingabe nach dem Journal ist kein Konflikt. Was wirklich auseinanderläuft, steht
+    # schon im Journal oder fällt beim nächsten Abgleich mit der Gegenseite auf.
+    known = {c["id"] for doc in (local_doc, journal_doc) for c in doc.get("conflicts", [])}
+    merged["conflicts"] = [c for c in merged["conflicts"] if c["id"] in known]
+    sync.apply_merged_doc(merged, storage, settings, conflicts_store, sick_store=sick_store)
+    _discard(journal_path)
     return True
 
 
-def _remove_quietly(path: str) -> None:
+def _discard(path: str) -> None:
     try:
         os.remove(path)
-    except OSError:
+    except FileNotFoundError:
         pass
+    except OSError:
+        _log.warning("Sync-Apply-Journal nicht löschbar — der nächste Start führt es noch einmal "
+                     "zusammen", exc_info=True)

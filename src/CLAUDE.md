@@ -739,7 +739,8 @@ Minuten ist kein Inhalt).
   Gleichstand die Konflikt-ID; abgeleitete Notizen hängen am gemergten Eintrag, und ein zweiter Merge
   wählte sonst eine andere), und `_resolution_candidate` liest den Stand
   **vor allen Auflösungen**, nie einen Zwischenstand, sonst hinge das Ergebnis an der Reihenfolge der
-  Konfliktliste. Eine Auflösung trägt `notes` auf oberster Ebene neben `slots`/`deleted`, nie im Slot.
+  Konfliktliste. Einen Tag, der auf beiden Seiten fehlt, legt eine Auflösung vor dem Watermark nicht neu
+  an (er wurde nach ihr gelöscht und kompaktiert). Eine Auflösung trägt `notes` auf oberster Ebene neben `slots`/`deleted`, nie im Slot.
   `resolve_conflict` hält Tag und Auflösung im Schlüssel gleich: bekannt ist er, wenn der gespeicherte
   Stand oder ein Kandidat ihn trägt oder die Wahl eine nicht leere Notiz hat (dann `notes_known` an
   `Storage.save`/`delete`), und die Auflösung trägt `notes` genau dann, wenn der eben geschriebene Tag
@@ -775,8 +776,8 @@ Minuten ist kein Inhalt).
   fehlten dem Merge die lokalen Tage. `apply_merged_doc` behält deshalb jeden lebenden lokalen Tag, der im
   gemergten Bereich fehlt (`merge` entfernt nie einen lebenden Tag); fehlende Tombstones fallen weg.
   Ein Datensatz trägt genau `minutes`, `modified_at`, `device_id`, `deleted`, unbekannte Felder entfallen
-  beim Merge; weitere Tagesdaten bekommen einen eigenen Bereich im Sync-Doc, nie ein Feld im Datensatz. Das Journal-Recovery wendet
-  nur an und bekommt den Store ebenfalls. Logs nennen höchstens Anzahlen, nie Datum oder Minuten.
+  beim Merge; weitere Tagesdaten bekommen einen eigenen Bereich im Sync-Doc, nie ein Feld im Datensatz. Auch das
+  Journal-Recovery reicht den Store an beide. Logs nennen höchstens Anzahlen, nie Datum oder Minuten.
 
   Die Bedingung des Sweeps ist bewusst eng: Feature AUS reicht nicht, es muss
   **nie an** gewesen sein. Wer den Sync abschaltet, dessen Remote kennt die
@@ -812,11 +813,16 @@ Minuten ist kein Inhalt).
 - `sync_journal.py` — Crash-Recovery für `sync.apply_merged_doc` (Audit M6): dessen
   Store-Writes sind einzeln atomar, die Sequenz nicht. `apply_merged_doc_journaled`
   schreibt den `merged_doc` erst durable (`fsync`) in ein Write-Ahead-Journal
-  (`sync-apply.journal` im Base-Dir), dann die Stores, dann löscht es das Journal.
-  `sync_runtime.py` ruft die drei Sync-Apply-Stellen (Pull/Push/Kompaktierung) darüber; beim
-  Start holt `recover_pending_apply` ein übriggebliebenes Journal idempotent nach
-  (alle Ops sind Full-Replace). **Kein** Sync-Doc-Feld — rein lokaler
-  Recovery-Zustand.
+  (`sync-apply.journal` im Base-Dir), dann die Stores, dann löscht es das Journal; scheitert
+  nur das Löschen, gilt der Apply als gelungen. `sync_runtime.py` ruft die drei
+  Sync-Apply-Stellen (Pull/Push/Kompaktierung) darüber, `mobile_sync` den Handy-Abgleich.
+  Beim Start führt `recover_pending_apply` ein übriggebliebenes Journal mit `sync.merge` in
+  den lokalen Stand, **nie als Ersatz** (#638): nach einem Abbruch ohne Absturz läuft die App
+  weiter, und neuere Eingaben überschriebe es sonst. Neue Konflikte meldet die Erholung nicht, und
+  ein Tag, der im Journal fehlt und älter ist als dessen Watermark, gilt als gelöscht.
+  Ein gesperrtes Journal bleibt nach dem zweiten Versuch (`main._retry_once`) liegen, der Start
+  läuft weiter; solange es liegt, verwirft `main._sweep_orphan_tombstones` keine
+  Storage-Tombstones. **Kein** Sync-Doc-Feld — rein lokaler Recovery-Zustand.
   `share.py` — Export/Import als Share-JSON. `weekly_limit.py` — pure Wochenstunden-Limit-Check
   (Werkstudenten-Privileg, margenheld/Zeiterfassung#98). Kein eigener Persistenz-Zustand, operiert auf
   `Storage.get_all()`-Dicts und den `werkstudent_limit_*`-Settings-Keys.
@@ -1017,7 +1023,8 @@ Wert.
   **erst dann** schreiben (`flush` + `fsync`) → `os.replace` (5× Retry bei
   `PermissionError`). Gehärtet wird also die noch *leere* Datei: ein Secret steht nie in einer
   Datei mit geerbten Rechten. Geschlossen und neu geöffnet wird, damit `icacls` nie gegen
-  ein offenes Handle läuft. `tests/test_secret_writers.py` geht durch den öffentlichen Einstieg
+  ein offenes Handle läuft, und zwar ohne Anlegen (`"r+b"`, #595): eine inzwischen
+  verschwundene Temp-Datei entstünde sonst ungehärtet neu. `tests/test_secret_writers.py` geht durch den öffentlichen Einstieg
   jedes Schreibers und hält Reihenfolge, Aufräumen und Retry fest; ein Quelltext-Test lässt
   `harden_windows_acl` nur in `secure_file` und für die *vorhandene* Datei in `api_auth`
   zu — ein eigener Ablauf fiele dort durch.

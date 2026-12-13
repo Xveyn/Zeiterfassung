@@ -103,3 +103,20 @@ def test_updates_tab_passes_window_not_frame_to_themed_dialogs():
     assert hits == [], (
         f"themed_* mit self.frame als Parent in Zeilen {hits}: der Frame ist "
         "kein Fenster — self.frame.winfo_toplevel() übergeben (Xveyn#295).")
+
+
+_NATIVE_DIALOGS = {"showerror", "showinfo", "showwarning", "askyesno", "askokcancel",
+                   "askquestion", "askretrycancel", "askyesnocancel"}
+
+
+def test_native_message_boxes_name_their_parent():
+    """Ohne `parent=` gehört der Dialog dem Hauptfenster, egal welches Fenster ihn zeigt. Ausgenommen
+    ist nur der Tk-Hook in `logging_setup.py`: er kennt kein Fenster."""
+    missing = []
+    for path in sorted(pathlib.Path("src").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in _NATIVE_DIALOGS
+                    and not any(keyword.arg == "parent" for keyword in node.keywords)):
+                missing.append(f"{path.as_posix()}:{node.lineno}")
+    assert [hit.rsplit(":", 1)[0] for hit in missing] == ["src/logging_setup.py"], missing

@@ -10,7 +10,7 @@ import tkinter as tk
 import pytest
 
 from src import main as main_mod
-from src import single_instance
+from src import single_instance, sync_journal
 
 
 class FakeGuard:
@@ -133,6 +133,68 @@ def test_settings_that_cannot_be_written_for_a_moment_keep_the_device_id(tmp_pat
     assert failed and calls == [("sleep", 1.5), "root"]
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert used == [saved["device_id"]] and saved["device_id"]
+
+
+def _pending_journal(tmp_path, day="2026-05-14"):
+    """Ein Journal mit einem Tag, den der Store nicht hat, und ein gelöschter Tag ohne Sync-Partner."""
+    entry = {"slots": [{"start": "08:00", "end": "16:00", "pause": 30, "kategorie": ""}],
+             "modified_at": "2026-05-14T10:00:00Z", "device_id": "B", "deleted": False}
+    journal = tmp_path / sync_journal.JOURNAL_FILENAME
+    journal.write_text(json.dumps({"schema_version": 4, "entries": {day: entry}, "settings": {},
+                                   "conflicts": [], "meta": {"gc_watermark": ""}}), encoding="utf-8")
+    (tmp_path / "zeiterfassung.json").write_text(json.dumps({"2026-05-20": {
+        "slots": [], "modified_at": "2026-05-21T10:00:00Z", "device_id": "A", "deleted": True}}),
+        encoding="utf-8")
+    return journal
+
+
+def _lock_journal(monkeypatch, times):
+    """`open` auf das Journal scheitert `times`-mal, wie unter einer fremden Sperre."""
+    failed = []
+
+    def locked(path, *args, **kwargs):
+        if len(failed) < times:
+            failed.append(path)
+            raise PermissionError(13, "gesperrt", path)
+        return open(path, *args, **kwargs)
+
+    monkeypatch.setattr(sync_journal, "open", locked, raising=False)
+    return failed
+
+
+def test_a_journal_locked_for_a_moment_is_recovered(tmp_path, monkeypatch):
+    journal = _pending_journal(tmp_path)
+    _lock_journal(monkeypatch, 1)
+    calls = []
+
+    shown = _start_until_the_window(monkeypatch, tmp_path, calls)
+
+    assert calls == [("sleep", 1.5), "root"] and shown == []
+    assert not journal.exists()
+    stored = json.loads((tmp_path / "zeiterfassung.json").read_text(encoding="utf-8"))
+    assert list(stored) == ["2026-05-14"]                     # nachgeholt, danach der Sweep
+
+
+def test_a_journal_that_stays_locked_does_not_end_the_start_and_keeps_the_tombstones(
+        tmp_path, monkeypatch, caplog):
+    """#638: es bleibt für den nächsten Start liegen. Solange es liegt, muss ein gelöschter Tag
+    seinen Tombstone behalten, sonst brächte das Journal ihn zurück."""
+    journal = _pending_journal(tmp_path, day="2026-05-20")
+    _lock_journal(monkeypatch, 2)
+    calls = []
+
+    shown = _start_until_the_window(monkeypatch, tmp_path, calls)
+
+    assert calls == [("sleep", 1.5), "root"] and shown == []
+    assert journal.exists()
+    assert "Sync-Apply-Journal" in caplog.text
+    calls.clear()
+
+    _start_until_the_window(monkeypatch, tmp_path, calls)
+
+    assert calls == ["root"] and not journal.exists()
+    stored = json.loads((tmp_path / "zeiterfassung.json").read_text(encoding="utf-8"))
+    assert not [day for day, entry in stored.items() if not entry["deleted"]]
 
 
 def test_an_unlocked_start_does_not_wait(tmp_path, monkeypatch):

@@ -389,8 +389,12 @@ def _apply_resolutions(merged: Doc) -> None:
     Geordnet wird nach dem, was die Auflösung selbst trägt, nicht nach abgeleiteten
     Notizen: die hängen am gemergten Eintrag, der sich durch das Anwenden ändert, und
     ein zweiter Merge wählte sonst eine andere Auflösung. Bei gleichem eigenem Stand
-    entscheidet die Konflikt-ID."""
+    entscheidet die Konflikt-ID.
+
+    Eine Auflösung vor dem Watermark legt einen fehlenden Tag nicht neu an: ein Tag
+    verschwindet nur durch Löschen und Kompaktieren, also nach ihr."""
     base = dict(merged["entries"])
+    watermark = _watermark_of(merged)
     best: dict[tuple[str, str], tuple[tuple[tuple[str, str, str], str], Conflict]] = {}
     for c in merged["conflicts"]:
         key = c.get("key")
@@ -410,7 +414,10 @@ def _apply_resolutions(merged: Doc) -> None:
         if candidate is None:
             continue
         if kind == "entry":
-            merged["entries"][key] = _resolve_entry(merged["entries"].get(key), candidate)
+            current = merged["entries"].get(key)
+            if current is None and _is_settled_conflict(conflict, watermark):
+                continue
+            merged["entries"][key] = _resolve_entry(current, candidate)
         else:
             current = merged["settings"].get(key)
             if current is None or _lww_key(candidate) > _lww_key(current):
@@ -580,8 +587,7 @@ def apply_merged_doc(merged_doc: Doc, storage: Storage, settings: Settings,
     updates = {"gc_watermark": (merged_doc.get("meta") or {}).get("gc_watermark") or ""}
     # Die Registry nur schreiben, wenn das Doc sie überhaupt führt, sonst
     # räumte sie ein Doc ohne den Key leer. Aus `merge` kommt er immer mit —
-    # der Fall greift für ein Journal, das ein älterer Stand hinterlassen hat
-    # (`sync_journal.recover_pending_apply`), und für direkte Aufrufer.
+    # der Fall greift für direkte Aufrufer.
     if "devices" in merged_doc:
         updates["known_devices"] = sanitize_registry(merged_doc.get("devices"))
     settings.set_many(updates)

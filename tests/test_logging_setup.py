@@ -1,6 +1,7 @@
 # tests/test_logging_setup.py
 import logging
 import sys
+import threading
 import tkinter as tk
 from logging.handlers import RotatingFileHandler
 
@@ -21,6 +22,7 @@ def isolated_logging():
     saved_quiet = {n: logging.getLogger(n).level
                    for n in (*QUIET_LOGGERS, *PRIVATE_LOGGERS)}
     saved_excepthook = sys.excepthook
+    saved_thread_hook = threading.excepthook
     saved_tk_hook = tk.Tk.report_callback_exception
     yield
     # Cleanup: Handler schließen, damit das Logfile nicht von Windows gelockt bleibt.
@@ -32,6 +34,7 @@ def isolated_logging():
     for name, level in saved_quiet.items():
         logging.getLogger(name).setLevel(level)
     sys.excepthook = saved_excepthook
+    threading.excepthook = saved_thread_hook
     tk.Tk.report_callback_exception = saved_tk_hook
 
 
@@ -96,6 +99,40 @@ def test_ctrl_c_is_one_info_line_without_traceback(tmp_path, isolated_logging):
     content = _logged(log_path)
     assert "[INFO]" in content and "Strg+C" in content
     assert "[ERROR]" not in content and "Traceback" not in content
+
+
+def _run_thread(target):
+    thread = threading.Thread(target=target, name="sync-worker")
+    thread.start()
+    thread.join()
+
+
+def test_a_crashing_thread_is_logged_with_its_name_type_and_stack_but_not_its_text(
+        tmp_path, isolated_logging):
+    """#639: ohne Hook ginge der Fehler nur nach stderr, das es im Build nicht gibt. Der Text der
+    Ausnahme bleibt draußen, er kann ein Geheimnis tragen (Schlüsselbund, Relay)."""
+    log_path = setup_logging(str(tmp_path), console=False)
+
+    def crash():
+        secret = "geheim-" + "4711"
+        try:
+            raise KeyError(secret)
+        except KeyError as exc:
+            raise RuntimeError(f"Schlüssel {secret}") from exc
+
+    _run_thread(crash)
+
+    content = _logged(log_path)
+    assert "[ERROR] sync-worker" in content
+    assert "RuntimeError" in content
+    assert "in crash" in content                              # der Stack zeigt die Stelle
+    assert "geheim-4711" not in content
+
+
+def test_a_thread_that_ends_itself_is_not_an_error(tmp_path, isolated_logging):
+    log_path = setup_logging(str(tmp_path), console=False)
+    _run_thread(sys.exit)
+    assert "[ERROR]" not in _logged(log_path)
 
 
 def test_ctrl_c_in_a_tk_callback_ends_the_app_without_error_dialog(
