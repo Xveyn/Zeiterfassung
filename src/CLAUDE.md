@@ -739,7 +739,8 @@ Minuten ist kein Inhalt).
   Gleichstand die Konflikt-ID; abgeleitete Notizen hängen am gemergten Eintrag, und ein zweiter Merge
   wählte sonst eine andere), und `_resolution_candidate` liest den Stand
   **vor allen Auflösungen**, nie einen Zwischenstand, sonst hinge das Ergebnis an der Reihenfolge der
-  Konfliktliste. Eine Auflösung trägt `notes` auf oberster Ebene neben `slots`/`deleted`, nie im Slot.
+  Konfliktliste. Einen Tag, der auf beiden Seiten fehlt, legt eine Auflösung vor dem Watermark nicht neu
+  an (er wurde nach ihr gelöscht und kompaktiert). Eine Auflösung trägt `notes` auf oberster Ebene neben `slots`/`deleted`, nie im Slot.
   `resolve_conflict` hält Tag und Auflösung im Schlüssel gleich: bekannt ist er, wenn der gespeicherte
   Stand oder ein Kandidat ihn trägt oder die Wahl eine nicht leere Notiz hat (dann `notes_known` an
   `Storage.save`/`delete`), und die Auflösung trägt `notes` genau dann, wenn der eben geschriebene Tag
@@ -817,7 +818,8 @@ Minuten ist kein Inhalt).
   Sync-Apply-Stellen (Pull/Push/Kompaktierung) darüber, `mobile_sync` den Handy-Abgleich.
   Beim Start führt `recover_pending_apply` ein übriggebliebenes Journal mit `sync.merge` in
   den lokalen Stand, **nie als Ersatz** (#638): nach einem Abbruch ohne Absturz läuft die App
-  weiter, und neuere Eingaben überschriebe es sonst. Neue Konflikte meldet die Erholung nicht.
+  weiter, und neuere Eingaben überschriebe es sonst. Neue Konflikte meldet die Erholung nicht, und
+  ein Tag, der im Journal fehlt und älter ist als dessen Watermark, gilt als gelöscht.
   Ein gesperrtes Journal bleibt nach dem zweiten Versuch (`main._retry_once`) liegen, der Start
   läuft weiter; solange es liegt, verwirft `main._sweep_orphan_tombstones` keine
   Storage-Tombstones. **Kein** Sync-Doc-Feld — rein lokaler Recovery-Zustand.

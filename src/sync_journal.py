@@ -9,8 +9,8 @@ passen die Stores nicht zusammen. Deshalb liegt das ganze `merged_doc` vorher du
 Liegt beim Start noch ein Journal, führt `recover_pending_apply` es mit `sync.merge` in
 den lokalen Stand. **Nie ersetzen:** die App kann nach einem abgebrochenen Apply oder
 einem nicht löschbaren Journal weitergelaufen sein, und was seither erfasst wurde, ist
-neuer als das Journal (#638). Ohne neuere Eingaben ergibt der Merge genau das Ergebnis
-des vollständigen Applys.
+neuer als das Journal (#638). Ohne neuere Eingaben ergibt der Merge das Ergebnis des
+vollständigen Applys.
 """
 
 from __future__ import annotations
@@ -32,6 +32,9 @@ if TYPE_CHECKING:  # nur für die Signaturen
 _log = logging.getLogger(__name__)
 
 JOURNAL_FILENAME = "sync-apply.journal"
+
+# Ein `last_pull_at` vor jedem Stempel, s. `recover_pending_apply`.
+_BEFORE_EVERY_PULL = "0"
 
 
 def _atomic_write_json(path: str, obj: Any) -> None:
@@ -99,7 +102,10 @@ def recover_pending_apply(journal_path: str, storage: Storage, settings: Setting
 
     _log.warning("Unvollständiger Sync-Apply gefunden — hole ihn nach (M6-Recovery)")
     local_doc = sync.build_local_doc(storage, settings, conflicts_store, sick_store=sick_store)
-    merged = sync.merge(local_doc, journal_doc, settings.get("last_pull_at") or "")
+    # Der lokale Stand steckt schon im Journal. Fehlt dort ein Tag, der älter ist als das
+    # Watermark, ist er gelöscht und keine neue Eingabe: die Self-Heal-Regel des Merges
+    # (letzter Pull vor dem Watermark) muss deshalb immer greifen.
+    merged = sync.merge(local_doc, journal_doc, _BEFORE_EVERY_PULL)
     # Eine Eingabe nach dem Journal ist kein Konflikt. Was wirklich auseinanderläuft, steht
     # schon im Journal oder fällt beim nächsten Abgleich mit der Gegenseite auf.
     known = {c["id"] for doc in (local_doc, journal_doc) for c in doc.get("conflicts", [])}

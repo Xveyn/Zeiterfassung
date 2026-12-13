@@ -269,6 +269,56 @@ def test_a_day_stripped_by_a_compaction_elsewhere_does_not_return(tmp_path, monk
     assert state["entries"] == {}
 
 
+def _deleted_day(tmp_path, *, local, remote, conflicts=(), last_pull):
+    """Merge-Ergebnis, in dem der 04.05. weg ist, weil seine Löschung unter dem Watermark liegt."""
+    storage, settings, store, sick = stores = _all_stores(tmp_path)
+    storage.apply_merge({"2026-05-04": local})
+    store.save_all(list(conflicts))
+    settings.set_many({"last_pull_at": last_pull, "gc_watermark": ""})
+    doc = {"schema_version": sync.SCHEMA_VERSION, "entries": remote, "settings": {}, "conflicts": [],
+           "meta": {"gc_watermark": "2026-06-01T00:00:00Z"}}
+    merged = sync.merge(sync.build_local_doc(storage, settings, store, sick_store=sick), doc, last_pull)
+    assert merged["entries"] == {} and merged["conflicts"] == []
+    return merged, stores
+
+
+def test_a_deletion_below_the_watermark_is_not_undone(tmp_path, monkeypatch):
+    """Der Tombstone fiel beim Merge schon weg. Der lebende Tag im Store ist älter als das Watermark,
+    also keine spätere Eingabe."""
+    merged, stores = _deleted_day(
+        tmp_path, local=_entry("07:00", "2026-05-04T10:00:00Z", "A"),
+        remote={"2026-05-04": _entry("", "2026-05-05T10:00:00Z", "B", deleted=True)},
+        last_pull="2026-06-02T00:00:00Z")
+    _abort_at(monkeypatch, stores, 0)
+    with pytest.raises(PermissionError):
+        _apply(tmp_path, merged, stores)
+
+    _, state = _recover(tmp_path)
+
+    assert state["entries"] == {}
+
+
+@pytest.mark.parametrize("step", range(len(WRITES)))
+def test_an_old_resolution_does_not_bring_a_deleted_day_back(tmp_path, monkeypatch, step):
+    """Konflikt gelöst, Tag danach gelöscht, beides kompaktiert: im Journal fehlen Tag und Konflikt,
+    in `conflicts.json` steht die Auflösung nach dem Abbruch noch."""
+    resolved = {"id": "c1", "kind": "entry", "key": "2026-05-04", "candidates": [],
+                "detected_at": "2026-05-04T10:00:00Z", "resolved": True,
+                "resolution": {"slots": [SLOT], "deleted": False},
+                "resolved_at": "2026-05-04T11:00:00Z", "resolved_by": "A"}
+    merged, stores = _deleted_day(
+        tmp_path, local=_entry("", "2026-05-05T10:00:00Z", "A", deleted=True), remote={},
+        conflicts=[resolved], last_pull="2026-05-06T00:00:00Z")
+    merged["sick"] = {"2026-05-08": _sick(480, "2026-05-08T10:00:00Z")}
+    _abort_at(monkeypatch, stores, step)
+    with pytest.raises(PermissionError):
+        _apply(tmp_path, merged, stores)
+
+    _, state = _recover(tmp_path)
+
+    assert state["entries"] == {} and state["conflicts"] == []
+
+
 def test_a_journal_that_cannot_be_deleted_does_not_fail_the_sync(tmp_path, monkeypatch, caplog):
     merged, stores = _before_the_sync(tmp_path)
     journal = str(tmp_path / sync_journal.JOURNAL_FILENAME)
