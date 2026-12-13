@@ -95,6 +95,51 @@ def test_entries_range_is_inclusive(storage, query, expected):
     assert list(response.body["entries"]) == expected
 
 
+@pytest.mark.parametrize(("query", "days", "next_from"), [
+    ({"limit": ["2"]}, ["2026-01-05", "2026-01-20"], "2026-02-03"),
+    ({"from": ["2026-02-03"], "limit": ["2"]}, ["2026-02-03"], None),
+    ({"limit": ["3"]}, ["2026-01-05", "2026-01-20", "2026-02-03"], None),
+    ({"to": ["2026-01-31"], "limit": ["2"]}, ["2026-01-05", "2026-01-20"], None),
+    ({"from": ["2027-01-01"], "limit": ["1"]}, [], None),
+])
+def test_entries_limit_names_the_day_to_continue_from(storage, query, days, next_from):
+    """#608: `next_from` ist der erste nicht gelieferte Tag des Zeitraums."""
+    seed(storage)
+
+    body = call("/v1/entries", make_ctx(storage), query).body
+
+    assert list(body["entries"]) == days
+    assert body["next_from"] == next_from
+
+
+def test_following_next_from_yields_every_day_exactly_once(storage):
+    seed(storage)
+    everything = call("/v1/entries", make_ctx(storage)).body["entries"]
+    collected, query = [], {"limit": ["1"]}
+
+    for _page in range(10):
+        body = call("/v1/entries", make_ctx(storage), query).body
+        collected += body["entries"].items()
+        if body["next_from"] is None:
+            break
+        query = {"from": [body["next_from"]], "limit": ["1"]}
+
+    assert collected == list(everything.items())
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "", "1.5", "1e2", "+3", " 3", "03", "٣", "alle",
+                                   "1000000000"])
+def test_entries_reject_a_limit_that_is_no_positive_integer(storage, value):
+    response = call("/v1/entries", make_ctx(storage), {"limit": [value]})
+    assert (response.status, response.body["error"]["code"]) == (400, "invalid_limit")
+
+
+@pytest.mark.parametrize("path", ["/v1/reservations", "/v1/vacations", "/v1/sick"])
+def test_only_entries_take_a_limit(storage, path):
+    response = call(path, make_ctx(storage), {"limit": ["1"]})
+    assert (response.status, response.body["error"]["code"]) == (400, "unknown_parameter")
+
+
 def test_entries_leave_out_tombstones(storage):
     seed(storage)
     storage.delete("2026-01-20")

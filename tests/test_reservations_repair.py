@@ -139,6 +139,39 @@ def test_a_slot_without_readable_times_is_dropped(tmp_path, field, bad):
     assert len(backups(tmp_path)) == 1
 
 
+@pytest.mark.parametrize(("start", "end"), [("17:00", "09:00"), ("09:00", "09:00")])
+def test_a_slot_ending_before_it_begins_is_dropped_without_an_event(tmp_path, start, end):
+    """#623: lesbar, aber kein Slot. Google lehnte den Termin ab, der Abgleich scheiterte."""
+    path = write(tmp_path, {DAY: day(slots=[slot(start=start, end=end),
+                                            slot(start="18:00", end="19:00")])})
+
+    store = ReservationStore(path)
+
+    assert [s["start"] for s in store.get(DAY)["slots"]] == ["18:00"]
+    assert "1 Slot(s) ohne lesbare Zeiten oder mit Ende nicht nach dem Beginn" in store.repair_notice.problems
+    assert len(backups(tmp_path)) == 1
+
+
+def test_an_overnight_slot_with_an_event_is_clipped_so_the_event_survives(tmp_path):
+    """Der Kalender-Abgleich hat solche Slots selbst angelegt (Termin in Google über
+    Mitternacht gezogen). Verworfen gälte der Termin neben einem zweiten Slot als verwaist."""
+    path = write(tmp_path, {DAY: day(slots=[
+        slot(start="08:00", end="10:00", gcal_event_id="evA"),
+        slot(start="22:00", end="02:00", gcal_event_id="evB", pause=200)])})
+    events = [{"date": DAY, "start": "08:00", "end": "10:00", "kategorie": "", "modified_at": STAMP,
+               "event_id": "evA"},
+              {"date": DAY, "start": "22:00", "end": "23:59", "kategorie": "", "modified_at": STAMP,
+               "event_id": "evB", "pause": 200}]                     # der Termin trägt sie weiter
+
+    store = ReservationStore(path)
+    result = reservations_sync.merge_reservations(store.get_all_raw(), events, STAMP)
+
+    assert store.get(DAY)["slots"][1] == {"start": "22:00", "end": "23:59", "kategorie": "",
+                                          "send_reminder_minutes": None, "pause": 0}
+    assert result["plan"] == {"create": [], "update": [], "delete": []}
+    assert ReservationStore(path).repair_notice is None                       # geheilt
+
+
 def test_a_slot_with_a_one_digit_hour_is_kept(tmp_path):
     path = write(tmp_path, {DAY: day(slots=[slot(start="9:00", end="12:00")])})
 

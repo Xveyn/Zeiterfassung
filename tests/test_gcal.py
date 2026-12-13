@@ -1,3 +1,4 @@
+import datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -98,6 +99,41 @@ def test_parse_event_missing_kategorie_defaults_empty():
         }},
     }
     assert gcal.parse_event(body)["kategorie"] == ""
+
+
+def _moved_event(start, end):
+    """App-Termin, wie ihn Google liefert, nachdem jemand ihn dort verschoben hat."""
+    body = gcal.event_payload("2026-06-01", "09:00", "17:00", "", "x")
+    return {**body, "id": "e", "start": {"dateTime": start.astimezone().isoformat()},
+            "end": {"dateTime": end.astimezone().isoformat()}}
+
+
+@pytest.mark.parametrize(("start", "end", "expected"), [
+    (datetime.datetime(2026, 6, 1, 22), datetime.datetime(2026, 6, 2, 2), ("22:00", "23:59")),
+    (datetime.datetime(2026, 6, 1, 22), datetime.datetime(2026, 6, 2, 0), ("22:00", "23:59")),
+    (datetime.datetime(2026, 6, 1, 10), datetime.datetime(2026, 6, 3, 12), ("10:00", "23:59")),
+    (datetime.datetime(2026, 6, 1, 10), datetime.datetime(2026, 6, 1, 10), ("10:00", "10:01")),
+])
+def test_parse_event_clips_an_event_that_is_no_slot_of_one_day(start, end, expected):
+    """#623: in Google lässt sich ein Termin über Mitternacht ziehen; als Slot 22:00–02:00
+    scheiterte der nächste Push des Tages."""
+    parsed = gcal.parse_event(_moved_event(start, end))
+
+    assert (parsed["date"], parsed["start"], parsed["end"]) == ("2026-06-01", *expected)
+
+
+@pytest.mark.parametrize(("start", "end", "expected"), [
+    ((2, 45, 2), (2, 15, 1), ("02:45", "03:15")),        # echte Dauer 30 Minuten
+    ((2, 30, 2), (2, 30, 1), ("02:30", "03:30")),        # eine Stunde
+    ((1, 0, 2), (5, 0, 1), ("01:00", "05:00")),          # Wanduhr stimmt: bleibt
+])
+def test_an_event_in_the_repeated_hour_keeps_its_duration(start, end, expected):
+    """Zeitumstellung im Herbst: das Ende liegt auf der Wanduhr vor dem Beginn, aber am selben Tag."""
+    def at(hour, minute, offset):
+        return datetime.datetime(2026, 10, 25, hour, minute,
+                                 tzinfo=datetime.timezone(datetime.timedelta(hours=offset)))
+
+    assert gcal._slot_times(at(*start), at(*end)) == expected
 
 
 def test_parse_event_ignores_non_app_events():

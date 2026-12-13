@@ -31,7 +31,9 @@ from typing import Any
 
 from src.json_store import LoadRepair, RepairNotice, atomic_write_json, same_json, scrub_surrogates
 from src.slot_notes import bump_stamp
-from src.time_utils import is_app_day, is_utc_stamp, parse_time, utc_now_iso
+from src.time_utils import (
+    clip_to_day, is_app_day, is_utc_stamp, parse_time, utc_now_iso, validate_entry,
+)
 
 # JSON-getragene Records (Audit N8): ein Slot {start, end, kategorie,
 # gcal_event_id, send_reminder_minutes, pause}; ein Reservierungs-Record {slots, modified_at, deleted};
@@ -108,13 +110,21 @@ def _integral(value: Any) -> Any:
 def _repaired_slot(slot: Slot) -> Slot | None:
     """Ein gespeicherter Slot mit brauchbaren Werten, oder `None`, wenn er entfällt.
 
-    Ohne lesbare Zeiten entfällt er: der Kalender-Abgleich rechnet über `start`/`end`
-    (`gcal._event_body`), und der Tages-Dialog speicherte den Tag nicht mehr. Ein Wert
-    falschen Typs wird zu seinem Leerwert; ein fehlender Schlüssel bleibt fehlend
-    (ältere Dateien kennen `pause` und `send_reminder_minutes` nicht)."""
+    Ohne lesbare Zeiten oder mit Ende nicht nach Beginn entfällt er: ein solcher Termin ließe
+    den ganzen Kalender-Abgleich scheitern, und der Tages-Dialog speicherte den Tag nicht mehr.
+    Liegt nur das Ende falsch und hat der Slot einen Kalendertermin, wird er gekürzt wie beim
+    Import (`clip_to_day`, #623); ohne ihn löschte der Abgleich den Termin. Ein Wert falschen
+    Typs wird zu seinem Leerwert; ein fehlender Schlüssel bleibt fehlend (ältere Dateien kennen
+    `pause` und `send_reminder_minutes` nicht)."""
     if parse_time(slot.get("start")) is None or parse_time(slot.get("end")) is None:
         return None
     out = dict(slot)
+    event_id = out.get("gcal_event_id")
+    clipped = not validate_entry(out["start"], out["end"])[0]
+    if clipped:
+        if not (isinstance(event_id, str) and event_id):
+            return None
+        out["start"], out["end"] = clip_to_day(out["start"], out["end"])
     if "kategorie" in out and not isinstance(out["kategorie"], str):
         out["kategorie"] = ""
     if out.get("gcal_event_id") is not None and not isinstance(out["gcal_event_id"], str):
@@ -123,7 +133,8 @@ def _repaired_slot(slot: Slot) -> Slot | None:
         out["send_reminder_minutes"] = _normalize_reminder_minutes(
             _integral(out["send_reminder_minutes"]))
     if "pause" in out:
-        out["pause"] = normalize_pause(_integral(out["pause"]))
+        pause = _integral(out["pause"])
+        out["pause"] = fit_pause(pause, out["start"], out["end"]) if clipped else normalize_pause(pause)
     return out
 
 
@@ -225,7 +236,7 @@ class ReservationStore:
         if dropped_days or dropped_slots or repaired:
             self._repair.heal(
                 f"{dropped_days} Tag(e) ohne Objektform, gültiges Datum oder lesbaren Slot verworfen, "
-                f"{dropped_slots} Slot(s) ohne lesbare Zeiten verworfen, "
+                f"{dropped_slots} Slot(s) ohne lesbare Zeiten oder mit Ende nicht nach dem Beginn verworfen, "
                 f"{repaired} Tag(e) mit unbrauchbaren Werten repariert", self._save_to_disk)
 
     def _migrate_legacy_reservations(self) -> None:

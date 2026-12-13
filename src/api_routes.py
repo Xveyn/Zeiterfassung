@@ -70,6 +70,7 @@ API_VERSION = 1
 # Nur YYYY-MM-DD in ASCII-Ziffern: `date.fromisoformat` nimmt seit 3.11 auch
 # "20260105" und "2026-W01-1", und `\d` matcht Ziffern anderer Schriften.
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_LIMIT_RE = re.compile(r"[1-9][0-9]{0,8}")
 _NAME_ECHO_MAX = 40
 
 
@@ -202,8 +203,9 @@ def _wire_slots(slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
              "notiz": slot.get("notiz", "")} for slot in slots]
 
 
-def _query_range(query: Mapping[str, list[str]]) -> tuple[datetime.date | None, datetime.date | None]:
-    _only_params(query, frozenset({"from", "to"}))
+def _query_range(query: Mapping[str, list[str]],
+                 extra: frozenset[str] = frozenset()) -> tuple[datetime.date | None, datetime.date | None]:
+    _only_params(query, frozenset({"from", "to"}) | extra)
     start = _query_date(query, "from")
     end = _query_date(query, "to")
     if start is not None and end is not None and start > end:
@@ -211,21 +213,37 @@ def _query_range(query: Mapping[str, list[str]]) -> tuple[datetime.date | None, 
     return start, end
 
 
+def _query_limit(query: Mapping[str, list[str]]) -> int | None:
+    values = query.get("limit")
+    if values is None:
+        return None
+    if _LIMIT_RE.fullmatch(values[0]) is None:
+        raise _ApiError(400, "invalid_limit", "Parameter limit: erwartet eine ganze Zahl von 1 bis 999999999.")
+    return int(values[0])
+
+
 def _in_range(day: datetime.date, start: datetime.date | None, end: datetime.date | None) -> bool:
     return not ((start is not None and day < start) or (end is not None and day > end))
 
 
 def _entries(request: ApiRequest, ctx: ApiContext, _match: re.Match[str]) -> ApiResponse:
-    start, end = _query_range(request.query)
-    entries: dict[str, Any] = {}
-    for day_key, entry in ctx.storage.get_all().items():
+    """Ist-Zeiten nach Datum. Mit `limit` höchstens so viele Tage und dazu `next_from`, der erste
+    nicht gelieferte Tag des Zeitraums (`null` am Ende, #608): das `from` der nächsten Abfrage,
+    auch wenn der Tag inzwischen gelöscht ist."""
+    start, end = _query_range(request.query, frozenset({"limit"}))
+    limit = _query_limit(request.query)
+    stored = ctx.storage.get_all()
+    days: list[str] = []
+    for day_key in sorted(stored):
         day = parse_date(day_key)
-        if day is None:                          # kaputter Schlüssel: nie ausliefern
-            continue
-        if not _in_range(day, start, end):
-            continue
-        entries[day_key] = {**entry, "slots": _wire_slots(entry["slots"])}
-    return ApiResponse(200, {"entries": dict(sorted(entries.items()))})
+        if day is not None and _in_range(day, start, end):   # kaputter Schlüssel: nie ausliefern
+            days.append(day_key)
+    page = days[:limit]
+    body: dict[str, Any] = {"entries": {
+        day: {**stored[day], "slots": _wire_slots(stored[day]["slots"])} for day in page}}
+    if limit is not None:
+        body["next_from"] = days[limit] if len(days) > limit else None
+    return ApiResponse(200, body)
 
 
 def _entry(request: ApiRequest, ctx: ApiContext, match: re.Match[str]) -> ApiResponse:

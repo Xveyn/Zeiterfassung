@@ -402,7 +402,9 @@ Minuten ist kein Inhalt).
   Daten gelten nur in den Jahren 2000–2100 (`time_utils.is_app_day`, dieselbe Grenze wie die lokale
   API): der Kalender rechnet mit Jahr 1 oder 9999 über den Rand.
   *Reservierungen:* ein Tag ohne Objektform oder Datum entfällt, ebenso ein Slot ohne lesbare Zeiten
-  (`time_utils.parse_time`; der Kalender-Abgleich rechnet `int()` darüber) und ein lebender Tag, dem
+  (`time_utils.parse_time`; der Kalender-Abgleich rechnet `int()` darüber), ein Slot ohne Kalendertermin
+  mit Ende nicht nach Beginn (#623; mit Termin kürzt ihn `time_utils.clip_to_day` wie `gcal.parse_event`
+  beim Import, sonst löschte der Abgleich den Termin) und ein lebender Tag, dem
   dadurch kein Slot bleibt (er wäre markiert, aber nicht löschbar, und der Abgleich löschte seine
   Termine; ohne ihn übernimmt der Abgleich sie). Ein lebender Tag, der schon ohne Slots gespeichert war,
   bleibt. Übrige Slotfelder falschen Typs werden zu ihrem Leerwert, fehlende bleiben fehlend (eine
@@ -416,9 +418,12 @@ Minuten ist kein Inhalt).
   liegt (`reservations_sync._merge_one_date`, Fall 4). Aus demselben Grund übernimmt `_adopt_remote`
   für einen Termin ohne gültige Property `modified_at` `UNKNOWN_STAMP`.
   *Urlaub:* eine Periode ohne Objektform oder gültigen Zeitraum (`from` ≤ `to`, lebend auch `days` als
-  Objekt) entfällt — ihr Kalendertermin räumt `plan_vacation_sync` ab, der jeden App-Termin ohne
-  lebende Periode löscht; unbrauchbare Tagesminuten werden 0 (der Hinweis nennt ihre Zahl), damit der
-  Zeitraum lückenlos bleibt; fehlende Pflichtfelder werden gefüllt (`apply_reconciled` verlangt sie),
+  Objekt) entfällt. Trug sie einen Kalendertermin, bleibt ein Tombstone mit `keep_event: true`
+  (`vacations._event_marker`, #621): `plan_vacation_sync`, das sonst jeden App-Termin ohne lebende
+  Periode löscht, lässt den Termin stehen, bis ein lebender Urlaub seinen Zeitraum berührt; ist der
+  Termin weg, verschwindet der Merker, und `purge_vacation_events` löscht beide. `days` deckt danach
+  genau `from`–`to` ab (#623), unbrauchbare und fehlende Tagesminuten werden 0 (der Hinweis nennt ihre
+  Zahl); fehlende Pflichtfelder werden gefüllt (`apply_reconciled` verlangt sie),
   `modified_at` ohne gültigen Stempel wird die Reparaturzeit (der Push ist einseitig).
   *Beide:* `deleted` wird ein echter Wahrheitswert mit derselben Bedeutung: jeder wahre Wert löschte
   schon vorher (die Leser fragen `get("deleted")`), ein gelöschter Tag lebt nicht wieder auf.
@@ -427,7 +432,7 @@ Minuten ist kein Inhalt).
   `clean_record` gilt auch für Drive-Sync und Handy-Abgleich, ein solcher Datensatz käme sonst über
   den Sync in die Datei.
   Werte, die falsch, aber für keinen Leser schädlich sind, bleiben unangetastet. Was das für Nutzer
-  heißt (verworfene Urlaubstermine, ungeprüfte Fachregeln, gescheiterte Quarantäne):
+  heißt (gekürzte Termine, ungeprüfte Fachregeln, gescheiterte Quarantäne):
   `docs/known-limitations.md`, „Beschädigte oder fremde Daten (lokale Stores)“.
 - `conflicts_store.py` — lokale Sync-Konfliktliste. `category_defaults.py` — Logik der
   Per-Kategorie-Standardzeiten (`category_times`, `resolve_slot_defaults`); `default_times.py` — die
@@ -1083,7 +1088,9 @@ Wert.
   erst NACH dem Lock und nur bei einer Änderung (App: `_marshal_to_ui(_refresh)`); ein Fehler
   in `on_change` macht aus einem gespeicherten Schreibzugriff keine 500. Strikte Datumsform (`[0-9]{4}-[0-9]{2}-[0-9]{2}`,
   nicht `\d`, nicht `fromisoformat` allein: das nähme `20260105` und `2026-W01-1`),
-  unbekannte und doppelte Query-Parameter sind 400. Ein Programmfehler wirft
+  unbekannte und doppelte Query-Parameter sind 400. `limit` (nur `GET /v1/entries`, #608) begrenzt die
+  Zahl der Tage, die Antwort trägt dann zusätzlich `next_from` (`null` am Ende); ohne `limit` bleibt sie
+  `{"entries": …}`. Ein Programmfehler wirft
   durch; der Server macht daraus eine 500 ohne Details.
 - `api_vacation_write.py` + `vacation_plan.py` — Urlaub in der lokalen API (#239, PR 7). `parse_vacation_body` prüft den Body als Fremddaten (`name`, `from`, `to`, genau eines von `hours_per_day`/`total_hours`, optional `day_hours`; höchstens 366 Tage) und baut die Eingabe des Planers; **gerechnet wird nicht dort**, sondern in `vacation_plan.plan_vacation_save` — derselben Funktion wie im Urlaubs-Dialog (Arbeitstage, Feiertage über `settings["state"]`, `apportion_minutes`, 24-h-Grenze, Overrides), die dafür aus `dialogs/vacation_dialog.py` Tk-frei nach `vacation_plan.py` gezogen wurde (der Dialog importiert sie unter den alten Namen zurück; `blocking_days` ebenso). Die Routen `GET /v1/vacations[/{id}]`, `POST /v1/vacations`, `DELETE /v1/vacations/{id}` stehen in `api_routes`: kein `PUT` (Bearbeiten = Löschen + Neuanlegen, die Tageswerte-Frage von `prune_overrides` stellt sich so nicht), gelöscht wird immer die ganze Periode. `POST` prüft unter `data_lock` die Sperre durch Ist-Zeit/aktive Reservierung (`blocking_days`, nur Tage mit Minuten > 0) und fängt `VacationStore.save`-`ValueError` als `409 vacation_overlap`; ohne Bundesland trägt die Antwort die Warnung `no_state`. Danach `ctx.on_change` und `ctx.on_vacations_change` (App: `_on_remote_calendar_data_changed` → `trigger_reconcile`, derselbe Hook wie bei Reservierungen und Handy); `DELETE` stößt den Abgleich nur an, wenn die Periode eine `gcal_event_id` trug (wie `App._delete_day`). Die Perioden erscheinen ungekappt.
 - `api_sick_write.py` — Krankheit in der lokalen API: `parse_sick_body` (`from`/`to`, optional `basis`, `day_hours`; höchstens 366 Tage) als Fremddaten; gerechnet wird in `sick_plan` (`prefill`, `plan_sick_save`) wie im Dialog. `GET /v1/sick` (Blöcke, ungekappt), `POST /v1/sick` (bestehende Tage behalten ihre Minuten, `day_hours` gewinnt; `409 work_on_sick_days`, Reservierungen bleiben), `DELETE /v1/sick/{date}` (ganzer Block). `PUT /v1/entries` an einem Krankheitstag mit Minuten > 0 ist `409 sick_day`, ein neuer Urlaub darüber `409 sick_on_vacation_days`. `summarize` trägt `sick_minutes` und `sick_capped_days` (über `absence.cut_absences`). Prüfen, Planen und Speichern laufen unter `data_lock` (nach `_refuse_while_closing`, `503 shutting_down`); `ctx.on_change` kommt nach dem Lock und nur, wenn sich Tage geändert haben (`changed` in der Antwort; sie ist der ganze entstandene Block, er kann vor `from` beginnen, wenn der Zeitraum einen Block berührt). Die Antwort trägt `basis_used` und `warnings` (`no_state` mit eigenem Text, `sick_on_vacation`, `average_fallback`); ein neuer Urlaub über einem lebenden 0-Minuten-Krankheitstag warnt mit `vacation_on_sick_day`. `summarize` nennt dazu `sick_on_vacation_days` (die unter Krankheit entfallenen Urlaubsminuten). Unterschiede zum Bericht: kein Kategorie-Filter, `workweek_only` gilt nicht, „Krankheit gewinnt“ immer. Das Log nennt nie Datum oder Minuten, die Zeile jeder Anfrage maskiert ISO-Daten (`api_server.log_message`).

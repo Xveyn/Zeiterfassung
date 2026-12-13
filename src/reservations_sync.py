@@ -146,9 +146,12 @@ def _merge_one_date(date, local, remotes, watermark, merged, plan, imported_date
         if eid and eid in remote_by_id:
             matched_ids.add(eid)
             ev = remote_by_id[eid]
+            # Die Pause des Termins so lesen wie `_slot_from_event`: passt sie nicht in den
+            # (evtl. gekürzten) Slot, ist die lokale 0 keine Änderung.
             if (s["start"] != ev["start"] or s["end"] != ev["end"]
                     or s.get("kategorie", "") != ev.get("kategorie", "")
-                    or normalize_pause(s.get("pause")) != normalize_pause(ev.get("pause"))):
+                    or normalize_pause(s.get("pause"))
+                    != fit_pause(ev.get("pause"), ev["start"], ev["end"])):
                 plan["update"].append({
                     "event_id": eid, **_plan_fields(date, s, local_mod),
                 })

@@ -1,3 +1,5 @@
+import pytest
+
 from src.time_utils import parse_time, calculate_hours, validate_entry
 
 def test_parse_valid_time():
@@ -42,7 +44,7 @@ def test_calculate_hours_default_no_pause():
     assert calculate_hours("08:00", "16:30") == 8.5
 
 
-from src.time_utils import slots_overlap, validate_slots
+from src.time_utils import clip_to_day, slots_overlap, validate_slots
 
 
 def _s(start, end, pause=0, kategorie=""):
@@ -149,3 +151,23 @@ def test_validate_period_from_before_to_ok():
     from src.time_utils import validate_period
     ok, _ = validate_period(datetime.date(2026, 3, 1), datetime.date(2026, 3, 31))
     assert ok is True
+
+
+# --- clip_to_day: Zeiten, die kein Slot eines Tages sind (#623) -------------------------------
+
+@pytest.mark.parametrize(("start", "end", "next_day", "expected"), [
+    ("09:00", "17:00", False, ("09:00", "17:00")),       # gültig: unverändert
+    ("9:00", "12:00", False, ("9:00", "12:00")),
+    ("22:00", "02:00", True, ("22:00", "23:59")),        # über Mitternacht
+    ("22:00", "00:00", True, ("22:00", "23:59")),        # genau bis Mitternacht
+    ("10:00", "12:00", True, ("10:00", "23:59")),        # endet erst am nächsten Tag
+    ("22:00", "02:00", False, ("22:00", "23:59")),       # gespeichert, ohne Datum des Endes
+    ("10:00", "10:00", False, ("10:00", "10:01")),       # ohne Dauer
+    ("23:59", "00:30", True, ("23:58", "23:59")),
+    ("23:59", "23:59", False, ("23:58", "23:59")),
+])
+def test_clip_to_day_yields_a_valid_slot(start, end, next_day, expected):
+    clipped = clip_to_day(start, end, next_day=next_day)
+
+    assert clipped == expected
+    assert validate_entry(*clipped) == (True, "")
