@@ -95,7 +95,8 @@ def write_secret_bytes(path: str, data: bytes, *, prefix: str) -> None:
     Gehärtet wird die noch **leere** Temp-Datei: das Secret steht nie in einer Datei mit
     geerbten Rechten (unter Windows sonst bis zum `icacls`-Aufruf lesbar). Die Datei wird
     vor dem Härten geschlossen und danach neu geöffnet, damit `icacls` nie gegen ein
-    offenes Handle läuft; die ACL bleibt beim Neuöffnen erhalten. Der Rename wird bei
+    offenes Handle läuft; die ACL bleibt beim Neuöffnen erhalten. Neu geöffnet wird ohne
+    Anlegen: fehlt die Datei, scheitert das Schreiben. Der Rename wird bei
     `PermissionError` fünfmal wiederholt (ein Virenscanner auf der frisch ge-ACLten Datei,
     #135/#117). Bei **jedem** Fehler wird die Temp-Datei entfernt und der Fehler
     weitergereicht; die alte Datei bleibt unberührt.
@@ -115,7 +116,9 @@ def write_secret_bytes(path: str, data: bytes, *, prefix: str) -> None:
         # Klartext ist hier Absicht (CodeQL: py/clear-text-storage-sensitive-data, als Fehlalarm
         # geschlossen): die Datei ist bis hierher auf den Benutzer beschränkt, und mit
         # Schlüsselbund (#101) liegt das eigentliche Secret gar nicht in ihr.
-        with open(tmp_path, "wb") as handle:
+        # "r+b" statt "wb": ist die gehärtete Datei inzwischen weg, legte "wb" eine neue mit
+        # geerbten Rechten an und schriebe das Secret hinein (#595).
+        with open(tmp_path, "r+b") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())

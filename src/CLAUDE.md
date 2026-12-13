@@ -1021,7 +1021,8 @@ Wert.
   **erst dann** schreiben (`flush` + `fsync`) → `os.replace` (5× Retry bei
   `PermissionError`). Gehärtet wird also die noch *leere* Datei: ein Secret steht nie in einer
   Datei mit geerbten Rechten. Geschlossen und neu geöffnet wird, damit `icacls` nie gegen
-  ein offenes Handle läuft. `tests/test_secret_writers.py` geht durch den öffentlichen Einstieg
+  ein offenes Handle läuft, und zwar ohne Anlegen (`"r+b"`, #595): eine inzwischen
+  verschwundene Temp-Datei entstünde sonst ungehärtet neu. `tests/test_secret_writers.py` geht durch den öffentlichen Einstieg
   jedes Schreibers und hält Reihenfolge, Aufräumen und Retry fest; ein Quelltext-Test lässt
   `harden_windows_acl` nur in `secure_file` und für die *vorhandene* Datei in `api_auth`
   zu — ein eigener Ablauf fiele dort durch.

@@ -6,6 +6,7 @@ durch den **öffentlichen** Einstieg jedes Schreibers und hält fest, was für a
 * gehärtet wird die Temp-Datei, solange sie noch **leer** ist (nie steht ein Secret in einer
   Datei mit geerbten Rechten), und bevor sie unter dem Zielnamen sichtbar wird;
 * kein Temp bleibt liegen, auch nicht nach einem Fehler; die alte Datei bleibt unberührt;
+* verschwindet die gehärtete Temp-Datei, wird keine ungehärtete neu angelegt;
 * ein kurz blockierter Rename (Virenscanner) wird wiederholt.
 
 Neue Secret-Dateien tragen sich hier ein. Ein Schreiber mit eigenem Ablauf fiele durch den
@@ -144,6 +145,29 @@ def test_a_briefly_blocked_rename_is_retried(write, tmp_path, monkeypatch):
     target = write(tmp_path)
 
     assert len(attempts) == 3 and target.exists()
+
+
+@writers
+def test_a_vanished_temp_file_is_not_recreated_unhardened(write, tmp_path, monkeypatch):
+    """Verschwindet die gehärtete Temp-Datei (#595), endet das Schreiben mit einem Fehler. Neu angelegt
+    trüge sie das Secret mit geerbten Rechten, und der Rename machte sie zur Zieldatei."""
+    target = write(tmp_path)
+    before = target.read_bytes()
+    vanished = []
+
+    def vanish(path):
+        os.remove(path)
+        vanished.append(path)
+    monkeypatch.setattr(secure_file, "harden_windows_acl", vanish)
+
+    try:
+        write(tmp_path)
+    except Exception:      # noqa: BLE001 — manche Einstiege melden den Fehler, andere geben ihn weiter
+        pass
+
+    assert vanished
+    assert target.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == [target.name]
 
 
 def test_only_secure_file_and_the_token_reader_harden_files():
