@@ -18,7 +18,8 @@ Werte sind **Minuten** (CLAUDE.md: Summen nie über Dezimalstunden). Der Store
 reist NICHT per Drive-Sync und trägt daher — wie `reservations.py` — kein
 `device_id`-Feld.
 
-Eine beschädigte Datei wird beim Laden gesichert und repariert (#486, `_load`).
+Eine beschädigte Datei wird beim Laden gesichert und repariert (#486, `_load`). Ein Tombstone mit
+`keep_event: true` stammt von dort (`_event_marker`).
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from __future__ import annotations
 import logging
 import secrets
 import threading
-from typing import Any, Collection
+from typing import Any, Collection, NamedTuple
 
 # Redundante Aliase: bewusster Re-Export unter den alten Namen.
 from src.absence import CappedDay as CappedDay
@@ -124,6 +125,9 @@ def period_for_day(periods: dict[str, Vacation], date_str: str) -> Vacation | No
 _REQUIRED_VACATION_KEYS = frozenset(
     {"name", "from", "to", "days", "gcal_event_id", "modified_at", "deleted"})
 
+# Merker an einem Tombstone, s. `_event_marker`.
+KEEP_EVENT = "keep_event"
+
 _MAX_DAY_MINUTES = 24 * 60
 
 
@@ -137,24 +141,38 @@ def _day_value(value: Any) -> int:
     return value if 0 <= value <= _MAX_DAY_MINUTES else 0
 
 
-def _repaired_period(period: Vacation, now: str) -> tuple[Vacation | None, int, int]:
-    """(Periode, an der kein Leser mehr scheitert, oder `None`; Zahl der auf 0 gesetzten
-    Tageswerte; Zahl der Tage außerhalb des Zeitraums). Sie entfällt ohne gültigen Zeitraum
-    (`from` ≤ `to`, Jahre 2000–2100), lebend auch ohne `days` als Objekt; ihren Termin räumt `plan_vacation_sync` ab, das
-    jedes App-Event ohne lebende Periode löscht. Tage ohne Datum entfallen, unbrauchbare
-    Minuten werden 0; lebend deckt `days` danach genau `from`–`to` ab (#623). `deleted`
-    behält seine Bedeutung (ein wahrer Wert löschte schon vorher); `modified_at` ohne gültigen Stempel wird `now`, fehlende Pflichtfelder
-    werden gefüllt."""
+class _Repaired(NamedTuple):
+    """Ergebnis von `_repaired_period`. `period`: wie sie weiter gespeichert wird, `None` = entfällt."""
+    period: Vacation | None
+    dropped: bool = False               # für den Nutzer weg, auch wenn ein Merker bleibt
+    zeroed: int = 0                     # Tageswerte, die 0 wurden
+    outside: int = 0                    # Tage außerhalb des Zeitraums
+
+
+def _repaired_period(period: Vacation, now: str) -> _Repaired:
+    """Eine gespeicherte Periode, an der kein Leser mehr scheitert.
+
+    Sie entfällt ohne gültigen Zeitraum (`from` ≤ `to`, Jahre 2000–2100), lebend auch ohne
+    `days` als Objekt; mit Kalendertermin bleibt `_event_marker`. Lebend deckt `days` danach
+    genau `from`–`to` ab, unbrauchbare und fehlende Minuten werden 0 (#623). `deleted` behält
+    seine Bedeutung (ein wahrer Wert löschte schon vorher); `modified_at` ohne gültigen
+    Stempel wird `now`, fehlende Pflichtfelder werden gefüllt."""
     out = scrub_surrogates(period)
     out["deleted"] = bool(out.get("deleted"))
+    if not isinstance(out.get("name"), str):
+        out["name"] = ""
+    if not isinstance(out.get("gcal_event_id"), str):
+        out["gcal_event_id"] = None
+    if not is_utc_stamp(out.get("modified_at")):
+        out["modified_at"] = now
+    if out["deleted"] and out.get(KEEP_EVENT) is True and out["gcal_event_id"]:
+        return _Repaired(_event_marker(out))
     date_from, date_to, days = out.get("from"), out.get("to"), out.get("days")
-    if not (is_app_day(date_from) and is_app_day(date_to) and date_from <= date_to):
-        return None, 0, 0
-    if not isinstance(days, dict):
-        if not out["deleted"]:
-            return None, 0, 0
-        days = {}
-    days = {d: m for d, m in days.items() if is_app_day(d)}
+    valid = is_app_day(date_from) and is_app_day(date_to) and date_from <= date_to
+    if not valid or (not isinstance(days, dict) and not out["deleted"]):
+        keep = not out["deleted"] and out["gcal_event_id"]
+        return _Repaired(_event_marker(out) if keep else None, dropped=True)
+    days = {d: m for d, m in days.items() if is_app_day(d)} if isinstance(days, dict) else {}
     outside = 0
     if not out["deleted"]:
         span = [d.isoformat() for d in date_range(date_from, date_to)]
@@ -162,13 +180,16 @@ def _repaired_period(period: Vacation, now: str) -> tuple[Vacation | None, int, 
         days = {d: days.get(d) for d in span}           # fehlt einer: None, wird unten 0
     out["days"] = {d: _day_value(m) for d, m in days.items()}
     zeroed = sum(1 for d, m in days.items() if out["days"][d] == 0 and m != 0)
-    if not isinstance(out.get("name"), str):
-        out["name"] = ""
-    if not isinstance(out.get("gcal_event_id"), str):
-        out["gcal_event_id"] = None
-    if not is_utc_stamp(out.get("modified_at")):
-        out["modified_at"] = now
-    return out, zeroed, outside
+    return _Repaired(out, zeroed=zeroed, outside=outside)
+
+
+def _event_marker(period: Vacation) -> Vacation:
+    """Tombstone einer verworfenen Periode, dessen Termin im Google Kalender stehen bleibt
+    (#621): er ist dort die letzte Spur des Zeitraums. Gelöscht wird er, sobald ein neuer
+    Urlaub ihn überdeckt (`plan_vacation_sync`)."""
+    return {"name": period["name"], "from": "", "to": "", "days": {},
+            "gcal_event_id": period["gcal_event_id"], "modified_at": period["modified_at"],
+            "deleted": True, KEEP_EVENT: True}
 
 
 class VacationStore:
@@ -197,20 +218,24 @@ class VacationStore:
             return
         now = utc_now_iso()
         self._data = {}
-        dropped = repaired = zeroed = outside = 0
+        dropped = kept = repaired = zeroed = outside = 0
         for pid, period in data.items():
-            clean, lost, extra = (_repaired_period(period, now)
-                                  if isinstance(period, dict) and not has_surrogate(pid)
-                                  else (None, 0, 0))
-            if clean is None:
+            result = (_repaired_period(period, now)
+                      if isinstance(period, dict) and not has_surrogate(pid)
+                      else _Repaired(None, dropped=True))
+            if result.period is not None:
+                self._data[pid] = result.period
+            if result.dropped:
                 dropped += 1
+                kept += result.period is not None
                 continue
-            self._data[pid] = clean
-            zeroed += lost
-            outside += extra
-            repaired += not same_json(clean, period)
+            zeroed += result.zeroed
+            outside += result.outside
+            repaired += not same_json(result.period, period)
         if dropped or repaired:
-            self._repair.heal(f"{dropped} Urlaub(e) ohne Objektform oder gültigen Zeitraum verworfen, "
+            events = f" ({kept} Termin(e) davon bleiben im Google Kalender)" if kept else ""
+            self._repair.heal(f"{dropped} Urlaub(e) ohne Objektform oder gültigen Zeitraum "
+                              f"verworfen{events}, "
                               f"{zeroed} Tageswert(e) auf 0 gesetzt, "
                               f"{outside} Tag(e) außerhalb des Zeitraums verworfen, "
                               f"{repaired} Urlaub(e) mit unbrauchbaren Werten repariert",

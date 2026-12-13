@@ -95,6 +95,39 @@ def test_a_live_period_missing_its_range_is_dropped(tmp_path, missing):
     assert VacationStore(path).get_all_raw() == {}
 
 
+@pytest.mark.parametrize("over", [{"to": "kaputt"}, {"from": None}, {"days": None}])
+def test_a_dropped_period_with_an_event_leaves_a_marker_so_the_event_stays(tmp_path, over):
+    """#621: ohne Spur löschte der nächste Abgleich den Termin als verwaist."""
+    path = write(tmp_path, {PID: period(gcal_event_id="ev-1", **over)})
+
+    store = VacationStore(path)
+
+    assert store.get_all() == {}
+    assert store.day_minutes() == {}
+    assert on_disk(path)[PID] == {"name": "Sommer", "from": "", "to": "", "days": {},
+                                  "gcal_event_id": "ev-1", "modified_at": STAMP, "deleted": True,
+                                  "keep_event": True}
+    assert "1 Urlaub(e) ohne Objektform oder gültigen Zeitraum verworfen" in store.repair_notice.problems
+    assert "1 Termin(e) davon bleiben im Google Kalender" in store.repair_notice.problems
+    assert VacationStore(path).repair_notice is None                           # geheilt
+
+
+def test_a_deleted_period_without_a_range_leaves_no_marker(tmp_path):
+    """Gelöscht hatte sie der Nutzer: ihr Termin soll weg."""
+    path = write(tmp_path, {PID: period(deleted=True, to="kaputt", gcal_event_id="ev-1")})
+
+    assert VacationStore(path).get_all_raw() == {}
+
+
+def test_a_new_vacation_may_cover_a_dropped_one(tmp_path):
+    path = write(tmp_path, {PID: period(to="kaputt", gcal_event_id="ev-1")})
+    store = VacationStore(path)
+
+    store.save(None, "Neu", DAY, NEXT, {DAY: 480, NEXT: 480})
+
+    assert store.day_minutes() == {DAY: 480, NEXT: 480}
+
+
 def test_a_tombstone_without_usable_days_keeps_its_event_id_with_empty_days(tmp_path):
     path = write(tmp_path, {PID: period(deleted=True, days=None, gcal_event_id="ev-1")})
 

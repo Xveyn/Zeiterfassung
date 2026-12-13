@@ -62,6 +62,39 @@ def test_plan_deletes_orphan_remote_event():
     assert plan["delete"] == ["evt-9"]
 
 
+def _kept(event_id="evt-1"):
+    """Was die Lade-Reparatur von einer verworfenen Periode mit Termin übrig lässt (#621)."""
+    return {"name": "Sommer", "from": "", "to": "", "days": {}, "gcal_event_id": event_id,
+            "modified_at": "2026-08-30T10:00:00Z", "deleted": True, "keep_event": True}
+
+
+def test_plan_keeps_the_event_of_a_period_the_repair_dropped():
+    """Der Termin ist dann die einzige Spur des Zeitraums außerhalb der Sicherungskopie."""
+    plan = plan_vacation_sync({"a": _kept()}, [_remote("a")])
+
+    assert plan == {"create": [], "update": [], "delete": [], "keep": ["a"]}
+
+
+@pytest.mark.parametrize(("date_from", "date_to"), [
+    ("2026-07-03", "2026-07-10"), ("2026-06-20", "2026-07-01"), ("2026-07-02", "2026-07-02")])
+def test_plan_deletes_the_kept_event_once_a_new_vacation_covers_its_range(date_from, date_to):
+    local = {"a": _kept(), "neu": _period(date_from=date_from, date_to=date_to)}
+
+    plan = plan_vacation_sync(local, [_remote("a")])
+
+    assert plan["delete"] == ["evt-1"]
+    assert plan["keep"] == []
+    assert [c[0] for c in plan["create"]] == ["neu"]
+
+
+def test_plan_keeps_the_event_next_to_an_unrelated_vacation():
+    local = {"a": _kept(), "b": _period(date_from="2026-09-01", date_to="2026-09-02",
+                                        event_id="evt-b")}
+    remote = [_remote("a"), _remote("b", "evt-b", date_from="2026-09-01", date_to="2026-09-02")]
+
+    assert plan_vacation_sync(local, remote)["keep"] == ["a"]
+
+
 def test_plan_deletes_duplicate_events_of_one_period():
     """Ein Abbruch zwischen zwei create-Calls hinterlässt zwei Events zur
     selben Periode. Beide zu behalten hieße, das überzählige nie wieder zu
@@ -235,6 +268,37 @@ def test_reconcile_drops_a_tombstone_once_its_event_is_deleted(fake_calendar, tm
 
     assert fake_calendar.deleted == ["evt-2"]
     assert list(_reloaded(tmp_path)) == ["lebend"]
+
+
+def test_reconcile_leaves_a_kept_event_and_its_record_alone(fake_calendar, tmp_path):
+    store = _seeded_store(tmp_path, {
+        "a": _kept(), "b": _period(date_from="2026-09-01", date_to="2026-09-01")})
+    fake_calendar.vacation_events = [_remote("a")]
+
+    reconcile_vacations(fake_calendar.service, "cal-1", store)
+
+    assert fake_calendar.deleted == []
+    assert _reloaded(tmp_path)["a"]["keep_event"] is True
+
+
+def test_reconcile_forgets_the_kept_record_once_its_event_is_gone(fake_calendar, tmp_path):
+    """In Google von Hand gelöscht: es gibt nichts mehr zu bewahren."""
+    store = _seeded_store(tmp_path, {"a": _kept()})
+
+    reconcile_vacations(fake_calendar.service, "cal-1", store)
+
+    assert _reloaded(tmp_path) == {}
+
+
+def test_switching_the_push_off_removes_the_kept_event_too(fake_calendar, tmp_path):
+    """Der Nutzer hat „Urlaubstermine entfernen“ bestätigt: das meint alle."""
+    store = _seeded_store(tmp_path, {"a": _kept()})
+    fake_calendar.vacation_events = [_remote("a")]
+
+    purge_vacation_events(fake_calendar.service, "cal-1", store)
+
+    assert fake_calendar.deleted == ["evt-1"]
+    assert store.get_all_raw() == {}
 
 
 def test_reconcile_without_changes_does_not_rewrite_the_store(fake_calendar, tmp_path):

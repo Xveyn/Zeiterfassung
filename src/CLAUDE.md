@@ -402,7 +402,9 @@ Minuten ist kein Inhalt).
   Daten gelten nur in den Jahren 2000–2100 (`time_utils.is_app_day`, dieselbe Grenze wie die lokale
   API): der Kalender rechnet mit Jahr 1 oder 9999 über den Rand.
   *Reservierungen:* ein Tag ohne Objektform oder Datum entfällt, ebenso ein Slot ohne lesbare Zeiten
-  (`time_utils.parse_time`; der Kalender-Abgleich rechnet `int()` darüber) und ein lebender Tag, dem
+  (`time_utils.parse_time`; der Kalender-Abgleich rechnet `int()` darüber), ein Slot ohne Kalendertermin
+  mit Ende nicht nach Beginn (#623; mit Termin kürzt ihn `time_utils.clip_to_day` wie `gcal.parse_event`
+  beim Import, sonst löschte der Abgleich den Termin) und ein lebender Tag, dem
   dadurch kein Slot bleibt (er wäre markiert, aber nicht löschbar, und der Abgleich löschte seine
   Termine; ohne ihn übernimmt der Abgleich sie). Ein lebender Tag, der schon ohne Slots gespeichert war,
   bleibt. Übrige Slotfelder falschen Typs werden zu ihrem Leerwert, fehlende bleiben fehlend (eine
@@ -416,9 +418,12 @@ Minuten ist kein Inhalt).
   liegt (`reservations_sync._merge_one_date`, Fall 4). Aus demselben Grund übernimmt `_adopt_remote`
   für einen Termin ohne gültige Property `modified_at` `UNKNOWN_STAMP`.
   *Urlaub:* eine Periode ohne Objektform oder gültigen Zeitraum (`from` ≤ `to`, lebend auch `days` als
-  Objekt) entfällt — ihr Kalendertermin räumt `plan_vacation_sync` ab, der jeden App-Termin ohne
-  lebende Periode löscht; unbrauchbare Tagesminuten werden 0 (der Hinweis nennt ihre Zahl), damit der
-  Zeitraum lückenlos bleibt; fehlende Pflichtfelder werden gefüllt (`apply_reconciled` verlangt sie),
+  Objekt) entfällt. Trug sie einen Kalendertermin, bleibt ein Tombstone mit `keep_event: true`
+  (`vacations._event_marker`, #621): `plan_vacation_sync`, das sonst jeden App-Termin ohne lebende
+  Periode löscht, lässt den Termin stehen, bis ein lebender Urlaub seinen Zeitraum berührt; ist der
+  Termin weg, verschwindet der Merker, und `purge_vacation_events` löscht beide. `days` deckt danach
+  genau `from`–`to` ab (#623), unbrauchbare und fehlende Tagesminuten werden 0 (der Hinweis nennt ihre
+  Zahl); fehlende Pflichtfelder werden gefüllt (`apply_reconciled` verlangt sie),
   `modified_at` ohne gültigen Stempel wird die Reparaturzeit (der Push ist einseitig).
   *Beide:* `deleted` wird ein echter Wahrheitswert mit derselben Bedeutung: jeder wahre Wert löschte
   schon vorher (die Leser fragen `get("deleted")`), ein gelöschter Tag lebt nicht wieder auf.
@@ -427,7 +432,7 @@ Minuten ist kein Inhalt).
   `clean_record` gilt auch für Drive-Sync und Handy-Abgleich, ein solcher Datensatz käme sonst über
   den Sync in die Datei.
   Werte, die falsch, aber für keinen Leser schädlich sind, bleiben unangetastet. Was das für Nutzer
-  heißt (verworfene Urlaubstermine, ungeprüfte Fachregeln, gescheiterte Quarantäne):
+  heißt (gekürzte Termine, ungeprüfte Fachregeln, gescheiterte Quarantäne):
   `docs/known-limitations.md`, „Beschädigte oder fremde Daten (lokale Stores)“.
 - `conflicts_store.py` — lokale Sync-Konfliktliste. `category_defaults.py` — Logik der
   Per-Kategorie-Standardzeiten (`category_times`, `resolve_slot_defaults`); `default_times.py` — die

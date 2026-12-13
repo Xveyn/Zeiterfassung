@@ -20,7 +20,7 @@ import contextlib
 import threading
 from typing import Any
 
-from src.vacations import Vacation, VacationStore
+from src.vacations import KEEP_EVENT, Vacation, VacationStore, periods_overlap
 
 
 def plan_vacation_sync(local_raw: dict[str, Vacation],
@@ -30,13 +30,15 @@ def plan_vacation_sync(local_raw: dict[str, Vacation],
 
     Liefert {create: [(period_id, from, to, modified_at)],
              update: [(event_id, period_id, from, to, modified_at)],
-             delete: [event_id]}.
+             delete: [event_id], keep: [period_id]}.
 
     Regeln:
     - Lebende Periode ohne Event → create.
     - Lebende Periode, deren Zeitraum oder modified_at vom Event abweicht →
       update.
     - Tombstone mit Event → delete (danach darf der Tombstone weg).
+    - Merker einer verworfenen Periode (`KEEP_EVENT`, #621) mit Event → keep, bis ein
+      lebender Urlaub den Zeitraum des Events berührt; dann delete.
     - Remote-Event ohne lebende lokale Periode → delete (Verwaiste).
     - Mehrere Events zu derselben period_id → alle bis auf eines löschen.
     """
@@ -55,6 +57,7 @@ def plan_vacation_sync(local_raw: dict[str, Vacation],
     create: list[Any] = []
     update: list[Any] = []
     delete: list[Any] = []
+    keep: list[Any] = []
 
     # Duplikate abräumen; deterministisch das kleinste event_id behalten.
     for events in by_period.values():
@@ -66,7 +69,13 @@ def plan_vacation_sync(local_raw: dict[str, Vacation],
         events = by_period.pop(pid, None)
         remote = events[0] if events else None
         if period.get("deleted"):
-            if remote is not None:
+            if remote is None:
+                continue
+            covered = periods_overlap(local_raw, pid, remote.get("from") or "",
+                                      remote.get("to") or "") is not None
+            if period.get(KEEP_EVENT) and not covered:
+                keep.append(pid)
+            else:
                 delete.append(remote["event_id"])
             continue
         if remote is None:
@@ -87,7 +96,7 @@ def plan_vacation_sync(local_raw: dict[str, Vacation],
 
     # Was übrig bleibt, hat keine lokale Entsprechung mehr.
     delete.extend(ev["event_id"] for evs in by_period.values() for ev in evs)
-    return {"create": create, "update": update, "delete": delete}
+    return {"create": create, "update": update, "delete": delete, "keep": keep}
 
 
 def purge_vacation_events(service: Any, calendar_id: str,
@@ -159,7 +168,7 @@ def reconcile_vacations(service: Any, calendar_id: str, store: VacationStore,
         new_event_ids[pid] = gcal.create_vacation_event(
             service, calendar_id, pid, date_from, date_to, modified_at)
 
-    removed = {pid for pid, p in snapshot.items() if p.get("deleted")}
+    removed = {pid for pid, p in snapshot.items() if p.get("deleted")} - set(plan["keep"])
     if not new_event_ids and not removed:
         # Nichts zurückzuschreiben. Ohne diesen Guard liefe bei JEDEM App-Start
         # und jeder Reservierungsänderung ein atomic_write_json samt fsync,
