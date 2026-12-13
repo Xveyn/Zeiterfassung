@@ -517,8 +517,12 @@ Augenhöhe mit den anderen beiden Plattformen.
   Erstellzeit); ein Skript, das die Datei ersetzt statt überschreibt, ist davon nicht betroffen.
 - **Last.** Höchstens 32 gleichzeitige Verbindungen, jede mit 15 s Gesamtfrist;
   weitere werden sofort geschlossen. Ein lokaler Prozess kann damit die **API**
-  zeitweise blockieren (angenommen wird vor der Auth), nicht aber die App. Eine
-  Abfrage ohne Zeitraum liefert alle Einträge ohne Paginierung.
+  zeitweise blockieren (angenommen wird vor der Auth), nicht aber die App.
+  `GET /v1/entries` liefert ohne Zeitraum und ohne `limit` alle Einträge auf einmal
+  (#608). `limit` verkleinert die Antwort, nicht die Arbeit der App: sie liest je
+  Abfrage den ganzen Bestand. Wer seitenweise liest, bekommt keine Momentaufnahme:
+  ein Tag, der vor `next_from` inzwischen dazukommt oder sich ändert, fehlt bzw. ist
+  veraltet. Reservierungen, Urlaub und Krankheit kennen kein `limit`.
 - **Schreiben ist Last-Write-Wins.** `PUT`/`DELETE /v1/entries/{date}` schreiben wie der Tages-Dialog: ist der Tag in der App gleichzeitig geöffnet, gewinnt, wer zuletzt speichert. Es gibt kein Rückgängig; wer sichergehen will, liest den Tag vorher. Wochenlimit und Pausenpflicht kommen nur als Warnung.
 - **Auswertungen sind eine Momentaufnahme dieses Geräts.** Ist-Zeit und Urlaub werden nacheinander gelesen, ein gleichzeitiges Speichern in der App kann dazwischen liegen. Der Urlaub ist gerätelokal (reist nicht per Drive-Sync): dieselbe Woche liefert auf dem Laptop und auf dem Desktop dieselbe Ist-Zeit, aber nur den eigenen Urlaub und damit ein anderes `payable_minutes`. Das Wochenlimit zählt nur Ist-Zeit (Urlaub ist keine geleistete Arbeit). `workweek_only` wirkt hier nicht: die API liefert alle Daten.
 - **Reservierungen und Urlaub in der API (#239).** Beides ist wie die Ist-Zeit Last-Write-Wins. **Urlaub ist gerätelokal:** `GET /v1/vacations` zeigt nur den Urlaub dieses Geräts, und ein Urlaub, den ein Skript hier anlegt, existiert auf dem zweiten Gerät nicht. Die Perioden erscheinen **ungekappt** (`days` sind die Urlaubsminuten); `cap_by_worktime` greift erst in Bericht, Webhook und Auswertungen. Ohne gesetztes Bundesland kennt die App keine Feiertage — die Antwort auf `POST /v1/vacations` trägt dann die Warnung `no_state`, und spätere Bundesland-Wechsel korrigieren bestehende Perioden nicht. Ein Urlaub lässt sich über die API nicht ändern, nur löschen und neu anlegen, und umfasst höchstens 366 Tage. Reservierungen schreibt die API nur bei eingeschalteten Reservierungen (`409 reservations_disabled`); ein `PUT` ordnet die Kalender-Events positionsweise zu, eine andere Slot-Reihenfolge verschiebt sie also.

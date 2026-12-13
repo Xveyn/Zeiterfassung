@@ -351,7 +351,7 @@ curl -H "Authorization: Bearer <Token>" http://127.0.0.1:17653/v1/summary/month/
 | Pfad | Antwort |
 |------|---------|
 | `GET /v1/status` | App-Version, Gerätename, API-Version, Zeit |
-| `GET /v1/entries?from=…&to=…` | Ist-Zeiten im Zeitraum (ohne Angabe: alle), je Tag die Slots `{start, end, pause, kategorie, notiz}` (`notiz` leer ohne Notiz) |
+| `GET /v1/entries?from=…&to=…` | Ist-Zeiten im Zeitraum (ohne Angabe: alle), je Tag die Slots `{start, end, pause, kategorie, notiz}` (`notiz` leer ohne Notiz). Mit `limit=N` *(ab --VERSION--)* höchstens `N` Tage und dazu `next_from`: diesen Tag als `from` der nächsten Abfrage nehmen, bis er `null` ist |
 | `GET /v1/entries/{YYYY-MM-DD}` | ein Tag (404, wenn es keinen Eintrag gibt) |
 | `PUT /v1/entries/{YYYY-MM-DD}` | Tag **ersetzen**, Body `{"slots": [...]}`; Antwort mit `changed` (ein identischer Tag wird nicht neu geschrieben) und `warnings` (Wochenlimit, Pausenpflicht — blockieren nie) |
 | `DELETE /v1/entries/{YYYY-MM-DD}` | Tag löschen (404, wenn es keinen Eintrag gibt) |
