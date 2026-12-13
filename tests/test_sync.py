@@ -717,6 +717,35 @@ def test_merge_first_sync_device_keeps_history():
     assert merged["entries"]["D"]["slots"][0]["start"] == "08:00"
 
 
+def _resolved_day(resolved_at):
+    return {"id": "c1", "kind": "entry", "key": "D", "candidates": [], "detected_at": resolved_at,
+            "resolved": True, "resolution": {"slots": [_slot("08:00", "16:00", 30)], "deleted": False},
+            "resolved_at": resolved_at, "resolved_by": "A"}
+
+
+@pytest.mark.parametrize("entries", [
+    {"D": {"slots": [], "modified_at": "2026-05-05T00:00:00Z", "device_id": "A", "deleted": True}},
+    {"D": _e("08:00", "16:00", 30, "2026-05-04T00:00:00Z")},
+    {},
+], ids=["hier gelöscht", "anderswo gelöscht", "schon entfernt"])
+def test_merge_old_resolution_does_not_recreate_a_compacted_day(entries):
+    """Konflikt gelöst, Tag später gelöscht, anderes Gerät kompaktiert: dort fehlen Tag und
+    Konflikt. Die alte Auflösung hier darf den Tag nicht neu anlegen."""
+    local = _meta_doc(entries=entries, conflicts=[_resolved_day("2026-05-04T00:00:00Z")])
+    remote = _meta_doc(entries={}, watermark="2026-05-10T00:00:00Z")
+
+    merged = merge(local, remote, "2026-05-06T00:00:00Z")
+
+    assert merged["entries"] == {} and merged["conflicts"] == []
+
+
+def test_merge_resolution_after_the_watermark_still_creates_a_missing_day():
+    remote = _meta_doc(conflicts=[_resolved_day("2026-05-15T00:00:00Z")],
+                       watermark="2026-05-10T00:00:00Z")
+    merged = merge(_meta_doc(), remote, "2026-05-06T00:00:00Z")
+    assert merged["entries"]["D"]["slots"][0]["start"] == "08:00"
+
+
 def test_merge_keeps_fresh_offline_edit_for_excluded_device():
     """Excluded, aber Eintrag NEUER als Watermark → echter Offline-Edit, bleibt."""
     wm = "2026-05-10T00:00:00Z"
