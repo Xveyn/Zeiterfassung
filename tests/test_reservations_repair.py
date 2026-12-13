@@ -148,7 +148,7 @@ def test_a_slot_ending_before_it_begins_is_dropped_without_an_event(tmp_path, st
     store = ReservationStore(path)
 
     assert [s["start"] for s in store.get(DAY)["slots"]] == ["18:00"]
-    assert "1 Slot(s) ohne lesbare Zeiten oder mit Ende vor Beginn" in store.repair_notice.problems
+    assert "1 Slot(s) ohne lesbare Zeiten oder mit Ende nicht nach dem Beginn" in store.repair_notice.problems
     assert len(backups(tmp_path)) == 1
 
 
@@ -161,7 +161,7 @@ def test_an_overnight_slot_with_an_event_is_clipped_so_the_event_survives(tmp_pa
     events = [{"date": DAY, "start": "08:00", "end": "10:00", "kategorie": "", "modified_at": STAMP,
                "event_id": "evA"},
               {"date": DAY, "start": "22:00", "end": "23:59", "kategorie": "", "modified_at": STAMP,
-               "event_id": "evB"}]
+               "event_id": "evB", "pause": 200}]                     # der Termin trägt sie weiter
 
     store = ReservationStore(path)
     result = reservations_sync.merge_reservations(store.get_all_raw(), events, STAMP)

@@ -236,7 +236,7 @@ class ReservationStore:
         if dropped_days or dropped_slots or repaired:
             self._repair.heal(
                 f"{dropped_days} Tag(e) ohne Objektform, gültiges Datum oder lesbaren Slot verworfen, "
-                f"{dropped_slots} Slot(s) ohne lesbare Zeiten oder mit Ende vor Beginn verworfen, "
+                f"{dropped_slots} Slot(s) ohne lesbare Zeiten oder mit Ende nicht nach dem Beginn verworfen, "
                 f"{repaired} Tag(e) mit unbrauchbaren Werten repariert", self._save_to_disk)
 
     def _migrate_legacy_reservations(self) -> None:

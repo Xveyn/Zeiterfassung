@@ -559,3 +559,23 @@ def test_remote_wins_run_without_property_adopts_pause_zero_no_pingpong(tmp_path
     reservations_sync.reconcile_reservations(cal, "c", store, settings)
     assert cal.updates == 0
     assert "pause" not in cal.events_by_id["ev1"]["extendedProperties"]["private"]
+
+
+@pytest.mark.parametrize("hours", [0, 2])
+def test_a_clipped_event_with_a_pause_is_not_written_back(hours):
+    """#623: die Pause passt nicht mehr in den gekürzten Slot. Das allein ist keine Änderung in der
+    App, der Termin bleibt, wie ihn jemand in Google gezogen hat."""
+    import datetime
+
+    from src import gcal
+    body = gcal.event_payload("2026-06-01", "09:00", "17:00", "", "2026-05-20T10:00:00Z", pause=45)
+    start = datetime.datetime(2026, 6, 1, 23, 30)
+    end = start + datetime.timedelta(hours=hours)
+    event = gcal.parse_event({**body, "id": "e1", "start": {"dateTime": start.astimezone().isoformat()},
+                              "end": {"dateTime": end.astimezone().isoformat()}})
+
+    imported = merge_reservations({}, [event], "")
+    again = merge_reservations(imported["merged"], [event], "2026-05-20T10:00:00Z")
+
+    assert imported["merged"]["2026-06-01"]["slots"][0]["pause"] == 0
+    assert again["plan"] == {"create": [], "update": [], "delete": []}

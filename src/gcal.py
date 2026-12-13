@@ -91,14 +91,25 @@ def _parse_pause(raw):
     return int(raw)
 
 
+def _slot_times(start_dt, end_dt):
+    """(Beginn, Ende) eines Termins als Slot eines Tages, gekürzt über `clip_to_day` (#623).
+
+    In der doppelten Stunde der Zeitumstellung liegt das Ende auf der Wanduhr vor dem Beginn,
+    obwohl der Termin am selben Tag endet: dann zählt seine echte Dauer."""
+    if (end_dt.date() == start_dt.date() and end_dt > start_dt
+            and end_dt.time() <= start_dt.time()):
+        end_dt = end_dt.astimezone(start_dt.tzinfo)
+    return clip_to_day(start_dt.strftime("%H:%M"), end_dt.strftime("%H:%M"),
+                       next_day=end_dt.date() > start_dt.date())
+
+
 def parse_event(event):
     """Wandelt ein Calendar-API-Event in die Reservierungs-Form um.
 
     Liefert {date, start, end, kategorie, modified_at, event_id, pause} oder None, wenn das Event
     nicht den App-Marker trägt oder kein dateTime-Event ist (Ganztags-Events
     haben nur `date`). Ein Termin, den jemand im Kalender über Mitternacht gezogen
-    oder auf Dauer 0 gesetzt hat, wird auf seinen ersten Tag gekürzt
-    (`clip_to_day`); der Termin selbst bleibt, bis der Tag in der App geändert wird.
+    oder auf Dauer 0 gesetzt hat, wird auf seinen ersten Tag gekürzt (`_slot_times`).
     """
     private = (event.get("extendedProperties") or {}).get("private") or {}
     if private.get(APP_MARKER_KEY) != APP_MARKER_VALUE:
@@ -111,8 +122,7 @@ def parse_event(event):
     # zurück als gesendet — vor dem strftime auf lokale Zeit normalisieren.
     start_dt = datetime.datetime.fromisoformat(start_raw).astimezone()
     end_dt = datetime.datetime.fromisoformat(end_raw).astimezone()
-    start, end = clip_to_day(start_dt.strftime("%H:%M"), end_dt.strftime("%H:%M"),
-                             next_day=end_dt.date() > start_dt.date())
+    start, end = _slot_times(start_dt, end_dt)
     return {
         "date": start_dt.date().isoformat(),
         "start": start,

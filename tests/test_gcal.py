@@ -122,6 +122,20 @@ def test_parse_event_clips_an_event_that_is_no_slot_of_one_day(start, end, expec
     assert (parsed["date"], parsed["start"], parsed["end"]) == ("2026-06-01", *expected)
 
 
+@pytest.mark.parametrize(("start", "end", "expected"), [
+    ((2, 45, 2), (2, 15, 1), ("02:45", "03:15")),        # echte Dauer 30 Minuten
+    ((2, 30, 2), (2, 30, 1), ("02:30", "03:30")),        # eine Stunde
+    ((1, 0, 2), (5, 0, 1), ("01:00", "05:00")),          # Wanduhr stimmt: bleibt
+])
+def test_an_event_in_the_repeated_hour_keeps_its_duration(start, end, expected):
+    """Zeitumstellung im Herbst: das Ende liegt auf der Wanduhr vor dem Beginn, aber am selben Tag."""
+    def at(hour, minute, offset):
+        return datetime.datetime(2026, 10, 25, hour, minute,
+                                 tzinfo=datetime.timezone(datetime.timedelta(hours=offset)))
+
+    assert gcal._slot_times(at(*start), at(*end)) == expected
+
+
 def test_parse_event_ignores_non_app_events():
     foreign = {"id": "x", "start": {"dateTime": "2026-06-01T09:00:00+02:00"},
                "end": {"dateTime": "2026-06-01T17:00:00+02:00"}}
