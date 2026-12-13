@@ -1,6 +1,7 @@
 """Scheitert der Start vor der Mainloop, kommt eine Meldung statt eines stillen Endes (#620)."""
 
 import io
+import json
 import logging
 import os
 import sys
@@ -31,6 +32,7 @@ def _quiet_start(monkeypatch, tmp_path, calls):
     monkeypatch.setattr(main_mod, "migrate_legacy_autostart", lambda base: None)
     monkeypatch.setattr(main_mod, "_refresh_linux_integration", lambda base: None)
     monkeypatch.setattr(single_instance, "acquire", lambda base, show_requested: FakeGuard(calls))
+    monkeypatch.setattr(main_mod.time, "sleep", lambda seconds: calls.append(("sleep", seconds)))
     shown = []
     monkeypatch.setattr(main_mod, "_show_native",
                         lambda title, text, tk_factory=None: (calls.append("show"),
@@ -59,12 +61,97 @@ def test_a_store_that_cannot_be_set_aside_ends_the_start_with_a_message(tmp_path
         main_mod.main()
 
     assert exit_info.value.code == 1
-    assert calls == ["release", "show"]
+    assert calls == [("sleep", 1.5), "release", "show"]                        # ein Versuch mehr (#629)
     (title, text), = shown
     assert title == "Zeiterfassung kann nicht starten"
     assert "„zeiterfassung.json“" in text and "gesperrt" in text
     assert "/protokoll/zeiterfassung.log" in text
     assert (tmp_path / "zeiterfassung.json").read_text(encoding="utf-8") == "{kaputt"
+
+
+def _start_until_the_window(monkeypatch, tmp_path, calls):
+    """`main()` bis zum Root; der bricht mit `SystemExit` ab (läuft ohne Meldung durch)."""
+    shown = _quiet_start(monkeypatch, tmp_path, calls)
+    monkeypatch.setattr(main_mod.dpi, "init_system_scale", lambda **kwargs: 1.0)
+    monkeypatch.setattr(main_mod.dpi, "migrate_ui_scale", lambda settings: None)
+    monkeypatch.setattr(main_mod.dpi, "neutralize_xft_dpi", lambda: None)
+
+    def no_window(tk_factory=None):
+        calls.append("root")
+        raise SystemExit(0)
+
+    monkeypatch.setattr(main_mod, "_create_root", no_window)
+    with pytest.raises(SystemExit):
+        main_mod.main()
+    return shown
+
+
+def _locked_once(monkeypatch, *, src="", dst=""):
+    """`os.replace` scheitert beim ersten Mal, wenn Quelle bzw. Ziel so endet: kurze Sperre durch
+    Virenscanner, Backup oder Sync-Programm."""
+    real_replace = os.replace
+    failed = []
+
+    def replace(source, target, *args, **kwargs):
+        if not failed and os.fspath(source).endswith(src) and os.fspath(target).endswith(dst):
+            failed.append(target)
+            raise PermissionError(13, "gesperrt", os.fspath(source), None, os.fspath(target))
+        return real_replace(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+    return failed
+
+
+@pytest.mark.parametrize("name", ["zeiterfassung.json", "conflicts.json", "reservations.json",
+                                  "vacations.json", "sick.json"])
+def test_a_store_locked_for_a_moment_does_not_end_the_start(tmp_path, monkeypatch, name):
+    """#629: der zweite Versuch gelingt, und die Datei liegt genau einmal in Quarantäne."""
+    (tmp_path / name).write_text("{kaputt", encoding="utf-8")
+    failed = _locked_once(monkeypatch, src=name)
+    calls = []
+
+    shown = _start_until_the_window(monkeypatch, tmp_path, calls)
+
+    assert failed and shown == []
+    assert calls == [("sleep", 1.5), "root"]
+    (backup,) = tmp_path.glob(f"{name}.corrupt-*")
+    assert backup.read_text(encoding="utf-8") == "{kaputt"
+
+
+def test_settings_that_cannot_be_written_for_a_moment_keep_the_device_id(tmp_path, monkeypatch):
+    """Der zweite Versuch lädt neu: die Geräte-ID des ersten stand nur im Speicher und gälte sonst
+    als gespeichert."""
+    failed = _locked_once(monkeypatch, dst="settings.json")
+    used = []
+    real_storage = main_mod.Storage
+    monkeypatch.setattr(main_mod, "Storage", lambda path, device_id, lock: (
+        used.append(device_id), real_storage(path, device_id=device_id, lock=lock))[1])
+    calls = []
+
+    _start_until_the_window(monkeypatch, tmp_path, calls)
+
+    assert failed and calls == [("sleep", 1.5), "root"]
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert used == [saved["device_id"]] and saved["device_id"]
+
+
+def test_an_unlocked_start_does_not_wait(tmp_path, monkeypatch):
+    calls = []
+
+    _start_until_the_window(monkeypatch, tmp_path, calls)
+
+    assert calls == ["root"]
+
+
+def test_only_a_file_error_is_tried_again(monkeypatch):
+    """Ein Programmfehler geht beim zweiten Mal genauso schief: sofort melden."""
+    monkeypatch.setattr(main_mod.time, "sleep", lambda seconds: pytest.fail("kein zweiter Versuch"))
+
+    def broken():
+        raise ValueError("kaputt")
+
+    with pytest.raises(ValueError, match="kaputt"):
+        main_mod._retry_once(broken)
 
 
 @pytest.mark.parametrize("exc", [SystemExit(1), KeyboardInterrupt()])

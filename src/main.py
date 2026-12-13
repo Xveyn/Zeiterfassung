@@ -4,6 +4,7 @@ import os
 import platform
 import sys
 import threading
+import time
 import tkinter as tk
 import uuid
 from tkinter import messagebox
@@ -72,6 +73,33 @@ def _hold_app_mutex():
         return ctypes.windll.kernel32.CreateMutexW(None, False, _APP_MUTEX_NAME)
     except OSError:
         return None
+
+
+RETRY_DELAY_S = 1.5
+
+
+def _retry_once(open_store):
+    """`open_store()`, nach einem `OSError` und kurzer Pause genau ein zweites Mal (#629): beim Login
+    halten Virenscanner, Backup oder Sync-Programm eine Datei oft nur einen Moment fest. Der zweite
+    Fehler läuft hoch. `open_store` muss wiederholbar sein; die Stores sind es, ein `OSError` beim
+    Laden heißt, dass die Datei unverändert liegt (Lesen oder Beiseitelegen gescheitert)."""
+    try:
+        return open_store()
+    except OSError:
+        logging.getLogger(__name__).warning(
+            "Datei beim Start nicht zugänglich, neuer Versuch in %.1f s", RETRY_DELAY_S, exc_info=True)
+    time.sleep(RETRY_DELAY_S)
+    return open_store()
+
+
+def _open_settings(base, lock):
+    """Einstellungen samt Geräte-ID und -Namen. Ein Schritt, damit `_retry_once` sie neu von der
+    Platte lädt: `Settings.set` ändert den Speicher vor dem Schreiben, eine neue Geräte-ID gälte
+    nach einem gescheiterten Schreiben sonst als gespeichert."""
+    settings = Settings(os.path.join(base, "settings.json"), lock=lock)
+    settings.device_id_for_sync = _ensure_device_id(settings)
+    _ensure_device_name(settings)
+    return settings
 
 
 def _ensure_device_id(settings) -> str:
@@ -331,10 +359,8 @@ def _start(base, guard, progress):
     data_lock = threading.RLock()
     sync_guard = threading.Lock()
 
-    settings = Settings(os.path.join(base, "settings.json"), lock=data_lock)
-    device_id = _ensure_device_id(settings)
-    settings.device_id_for_sync = device_id
-    _ensure_device_name(settings)
+    settings = _retry_once(lambda: _open_settings(base, data_lock))
+    device_id = settings.device_id_for_sync
     try:
         logging.getLogger(__name__).info("%s", describe_features(settings.get))
     except Exception:
@@ -342,16 +368,16 @@ def _start(base, guard, progress):
         logging.getLogger(__name__).debug(
             "Funktionsübersicht konnte nicht gebaut werden", exc_info=True)
 
-    storage = Storage(os.path.join(base, "zeiterfassung.json"),
-                      device_id=device_id, lock=data_lock)
+    storage = _retry_once(lambda: Storage(os.path.join(base, "zeiterfassung.json"),
+                                          device_id=device_id, lock=data_lock))
 
-    conflicts_store = ConflictsStore(os.path.join(base, "conflicts.json"),
-                                     lock=data_lock)
+    conflicts_store = _retry_once(lambda: ConflictsStore(
+        os.path.join(base, "conflicts.json"), lock=data_lock))
 
     # Der Abgleich-Stand bestimmt den Stempel reparierter Tage (#622).
-    reservation_store = ReservationStore(os.path.join(base, "reservations.json"),
-                                         lock=data_lock,
-                                         calendar_watermark=settings.get("last_calendar_sync_at"))
+    reservation_store = _retry_once(lambda: ReservationStore(
+        os.path.join(base, "reservations.json"), lock=data_lock,
+        calendar_watermark=settings.get("last_calendar_sync_at")))
 
     # Urlaubsperioden. Am geteilten data_lock, weil reconcile_vacations
     # Snapshot → Apply unter demselben Lock klammert (Audit H1/H2) — anders
@@ -359,13 +385,13 @@ def _start(base, guard, progress):
     # einen eigenen anlegt. Der Store reist NICHT per Drive-Sync und ist
     # bewusst NICHT an gcal_enabled gekoppelt: Urlaub funktioniert ohne
     # Google, nur der Kalender-Push nicht.
-    vacation_store = VacationStore(os.path.join(base, "vacations.json"),
-                                   lock=data_lock)
+    vacation_store = _retry_once(lambda: VacationStore(
+        os.path.join(base, "vacations.json"), lock=data_lock))
 
     # Krankheitstage: am geteilten data_lock, weil sie im Sync-Doc reisen und
     # Snapshot → Merge → Apply unter demselben Lock klammern (Audit H1/H2).
-    sick_store = SickStore(os.path.join(base, "sick.json"), device_id=device_id,
-                           lock=data_lock)
+    sick_store = _retry_once(lambda: SickStore(
+        os.path.join(base, "sick.json"), device_id=device_id, lock=data_lock))
 
     # BEWUSST OHNE den geteilten data_lock — der Store legt sich seinen eigenen an.
     # Der geteilte Lock (Audit H1/H2) existiert, um Snapshot→Merge→Apply der
