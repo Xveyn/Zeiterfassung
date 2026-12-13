@@ -332,7 +332,7 @@ def _capture_error_dialogs(monkeypatch):
     import src.sync_orchestrator as so
     shown = []
     monkeypatch.setattr(so.messagebox, "showerror",
-                        lambda title, message: shown.append(("native", title, message)))
+                        lambda title, message, parent=None: shown.append(("native", title, message)))
     monkeypatch.setattr(so, "themed_showinfo",
                         lambda parent, title, message: shown.append(("themed", title, message)))
     return shown

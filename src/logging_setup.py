@@ -1,16 +1,18 @@
 # src/logging_setup.py
-"""Logging-Setup mit Logfile + globalem Excepthook.
+"""Logging-Setup mit Logfile + globalen Excepthooks.
 
 Single Purpose: einmal in main() aufrufen, danach landen alle uncaught
 Exceptions und alle expliziten log.*-Calls im Logfile. Tkinter-Callback-
 Crashes bekommen zusätzlich eine kurze Messagebox; der volle Traceback
-geht ins Log.
+geht ins Log. Aus Threads kommen nur Fehlertyp und Stack (s. `_thread_hook`).
 """
 
 import logging
 import os
 import sys
+import threading
 import tkinter as tk
+import traceback
 from logging.handlers import RotatingFileHandler
 
 
@@ -138,6 +140,16 @@ def _install_excepthooks() -> None:
         log.error("Uncaught exception", exc_info=(exc_type, exc, tb))
 
     sys.excepthook = _hook
+
+    def _thread_hook(args: threading.ExceptHookArgs) -> None:
+        # Ohne den Text der Ausnahme: er kann ein Geheimnis tragen (Schlüsselbund- und
+        # Relay-Threads, vgl. `relay_link._guarded`). Den Thread nennt LOG_FORMAT.
+        if issubclass(args.exc_type, SystemExit):     # gewollt beendet, wie im Standard-Hook
+            return
+        log.error("Thread unerwartet beendet: %s\n%s", args.exc_type.__name__,
+                  "".join(traceback.format_tb(args.exc_traceback)).rstrip())
+
+    threading.excepthook = _thread_hook
 
     def _tk_hook(self, exc_type, exc, tb):
         # tkinter reicht hierher alles außer SystemExit; Strg+C geht an die Mainloop

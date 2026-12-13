@@ -111,7 +111,7 @@ def _show_sync_error(parent, error, tb="", suffix=""):
     if known:
         themed_showinfo(parent, title, message)
     else:
-        messagebox.showerror(title, message)
+        messagebox.showerror(title, message, parent=parent)
 
 
 def _status_view(n_conflicts, last_pull_at, today=None):

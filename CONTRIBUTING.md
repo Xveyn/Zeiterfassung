@@ -193,7 +193,7 @@ Zeiterfassung/
 │   ├── changelog.py       # Lädt/parst den Changelog-Abschnitt einer Release-Version
 │   ├── holidays_de.py     # Feiertags-Lookup (python-holidays)
 │   ├── time_utils.py      # Zeitberechnung und Validierung
-│   ├── logging_setup.py   # File-Logging + globaler Excepthook
+│   ├── logging_setup.py   # File-Logging + globale Excepthooks
 │   ├── startup_info.py    # Die zwei Startzeilen des Logs (Build/Plattform, Schalter)
 │   ├── startup_failure.py # Text der Meldung, wenn der Start scheitert
 │   ├── platform_open.py   # os.startfile/open/xdg-open-Wrapper

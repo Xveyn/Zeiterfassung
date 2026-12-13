@@ -345,6 +345,7 @@ class App:
                 "Beim Erneuern der Gmail-Anmeldung ist ein unerwarteter "
                 f"Fehler aufgetreten:\n\n{tb}\n\n"
                 "Beim nächsten Senden fragt die App nach einer neuen Freigabe.",
+                parent=self.root,
             ),
             # Erst NACH dem Start-Refresh: beide schreiben token.json (#101).
             on_finished=lambda: self._bg.migrate_secrets(
@@ -482,6 +483,7 @@ class App:
                     f"ist aber fehlgeschlagen:\n\n{error}\n\n"
                     f"{result.get('tb', '')}\n\n"
                     "Der Abgleich wird beim nächsten Start erneut versucht.",
+                    parent=self.root,
                 )
         self._refresh()
         self._show_limit_warnings(result.get("limit_warnings"))

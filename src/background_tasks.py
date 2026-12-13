@@ -69,8 +69,7 @@ class BackgroundTaskRunner:
                 result = fn()
             except Exception:
                 # N19: Auffangnetz. Ohne dieses stirbt der Worker bei einem
-                # unerwarteten fn()-Fehler still (Daemon-Thread, kein
-                # threading.excepthook) und on_done feuert nie — ein Status-Label
+                # unerwarteten fn()-Fehler, und on_done feuert nie — ein Status-Label
                 # bliebe z.B. auf "Synchronisiere…" hängen. Die Aufrufer gaten
                 # ihre fn zwar selbst, der Runner verlässt sich aber nicht darauf.
                 log.exception("Hintergrund-Task fehlgeschlagen")
