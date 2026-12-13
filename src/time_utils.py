@@ -169,6 +169,23 @@ def validate_entry(start_str: str | None, end_str: str | None,
     return True, ""
 
 
+def clip_to_day(start: str, end: str, *, next_day: bool = False) -> tuple[str, str]:
+    """Macht aus lesbaren Zeiten, die kein Slot eines Tages sind, einen gültigen (#623).
+
+    Über Mitternacht (`next_day`, oder das Ende liegt vor dem Beginn) endet er um 23:59, ohne
+    Dauer nach einer Minute. Gültige Zeiten bleiben unverändert. Für Termine, die jemand im
+    Google Kalender verschoben hat; Eingaben lehnt `validate_entry` ab."""
+    h1, m1 = parse_time(start) or (0, 0)
+    h2, m2 = parse_time(end) or (0, 0)
+    begin, finish = h1 * 60 + m1, h2 * 60 + m2
+    if finish > begin and not next_day:
+        return start, end
+    last = 24 * 60 - 1
+    finish = last if next_day or finish < begin else min(begin + 1, last)
+    begin = min(begin, finish - 1)
+    return f"{begin // 60:02d}:{begin % 60:02d}", f"{finish // 60:02d}:{finish % 60:02d}"
+
+
 def validate_period(date_from: _DateLike, date_to: _DateLike) -> tuple[bool, str]:
     """Validiert einen Datums-Zeitraum für Bericht/Export. Liefert
     (ok, fehlermeldung). von > bis ist ungültig; von == bis ist erlaubt

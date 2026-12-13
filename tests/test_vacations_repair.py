@@ -125,6 +125,36 @@ def test_day_keys_that_are_no_date_are_dropped(tmp_path, key):
     assert VacationStore(path).day_minutes() == {DAY: 480, NEXT: 480}
 
 
+def test_days_outside_the_range_are_dropped(tmp_path):
+    """#623: sie zählten in den Summen mit, obwohl der Zeitraum sie nicht nennt."""
+    path = write(tmp_path, {PID: period(days={DAY: 480, NEXT: 480, "2030-01-20": 480})})
+
+    store = VacationStore(path)
+
+    assert store.day_minutes() == {DAY: 480, NEXT: 480}
+    assert "1 Tag(e) außerhalb des Zeitraums verworfen" in store.repair_notice.problems
+
+
+def test_missing_days_are_filled_with_zero(tmp_path):
+    """Ohne `days` war eine lebende Periode im Kalender unsichtbar, sperrte aber Überschneidungen."""
+    path = write(tmp_path, {PID: period(days={})})
+
+    store = VacationStore(path)
+
+    assert on_disk(path)[PID]["days"] == {DAY: 0, NEXT: 0}
+    assert store.period_for_date(DAY)["name"] == "Sommer"
+    assert "2 Tageswert(e) auf 0 gesetzt" in store.repair_notice.problems
+    assert VacationStore(path).repair_notice is None                           # geheilt
+
+
+def test_a_tombstone_gets_no_days(tmp_path):
+    content = json.dumps({PID: period(deleted=True, days={}, gcal_event_id="ev-1")})
+    path = write(tmp_path, content)
+
+    assert VacationStore(path).repair_notice is None
+    assert (tmp_path / "vacations.json").read_text(encoding="utf-8") == content
+
+
 @pytest.mark.parametrize(("field", "bad", "repaired"), [
     ("name", 5, ""), ("name", None, ""), ("gcal_event_id", 5, None), ("gcal_event_id", ["x"], None),
     ("deleted", "x", True), ("deleted", 1, True), ("deleted", None, False), ("deleted", 0, False),

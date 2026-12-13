@@ -12,6 +12,7 @@ from src.mail import get_scopes
 from src.oauth_utils import (
     REAUTH_REQUIRED_MSG, discard_token_for_scope_upgrade, token_lacks_scopes,
 )
+from src.time_utils import clip_to_day
 from src.token_store import load_credentials, save_credentials
 
 # Marker in extendedProperties.private — über diesen findet der Pull "seine"
@@ -95,7 +96,9 @@ def parse_event(event):
 
     Liefert {date, start, end, kategorie, modified_at, event_id, pause} oder None, wenn das Event
     nicht den App-Marker trägt oder kein dateTime-Event ist (Ganztags-Events
-    haben nur `date`).
+    haben nur `date`). Ein Termin, den jemand im Kalender über Mitternacht gezogen
+    oder auf Dauer 0 gesetzt hat, wird auf seinen ersten Tag gekürzt
+    (`clip_to_day`); der Termin selbst bleibt, bis der Tag in der App geändert wird.
     """
     private = (event.get("extendedProperties") or {}).get("private") or {}
     if private.get(APP_MARKER_KEY) != APP_MARKER_VALUE:
@@ -108,10 +111,12 @@ def parse_event(event):
     # zurück als gesendet — vor dem strftime auf lokale Zeit normalisieren.
     start_dt = datetime.datetime.fromisoformat(start_raw).astimezone()
     end_dt = datetime.datetime.fromisoformat(end_raw).astimezone()
+    start, end = clip_to_day(start_dt.strftime("%H:%M"), end_dt.strftime("%H:%M"),
+                             next_day=end_dt.date() > start_dt.date())
     return {
         "date": start_dt.date().isoformat(),
-        "start": start_dt.strftime("%H:%M"),
-        "end": end_dt.strftime("%H:%M"),
+        "start": start,
+        "end": end,
         "kategorie": private.get("kategorie", ""),
         "modified_at": private.get("modified_at", ""),
         "event_id": event.get("id", ""),

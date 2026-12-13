@@ -137,32 +137,38 @@ def _day_value(value: Any) -> int:
     return value if 0 <= value <= _MAX_DAY_MINUTES else 0
 
 
-def _repaired_period(period: Vacation, now: str) -> tuple[Vacation | None, int]:
+def _repaired_period(period: Vacation, now: str) -> tuple[Vacation | None, int, int]:
     """(Periode, an der kein Leser mehr scheitert, oder `None`; Zahl der auf 0 gesetzten
-    Tageswerte). Sie entfällt ohne gültigen Zeitraum (`from` ≤ `to`, Jahre 2000–2100),
-    lebend auch ohne `days` als Objekt; ihren Termin räumt `plan_vacation_sync` ab, das
+    Tageswerte; Zahl der Tage außerhalb des Zeitraums). Sie entfällt ohne gültigen Zeitraum
+    (`from` ≤ `to`, Jahre 2000–2100), lebend auch ohne `days` als Objekt; ihren Termin räumt `plan_vacation_sync` ab, das
     jedes App-Event ohne lebende Periode löscht. Tage ohne Datum entfallen, unbrauchbare
-    Minuten werden 0. `deleted` behält seine Bedeutung (ein wahrer Wert löschte schon
-    vorher); `modified_at` ohne gültigen Stempel wird `now`, fehlende Pflichtfelder
+    Minuten werden 0; lebend deckt `days` danach genau `from`–`to` ab (#623). `deleted`
+    behält seine Bedeutung (ein wahrer Wert löschte schon vorher); `modified_at` ohne gültigen Stempel wird `now`, fehlende Pflichtfelder
     werden gefüllt."""
     out = scrub_surrogates(period)
     out["deleted"] = bool(out.get("deleted"))
     date_from, date_to, days = out.get("from"), out.get("to"), out.get("days")
     if not (is_app_day(date_from) and is_app_day(date_to) and date_from <= date_to):
-        return None, 0
+        return None, 0, 0
     if not isinstance(days, dict):
         if not out["deleted"]:
-            return None, 0
+            return None, 0, 0
         days = {}
-    out["days"] = {d: _day_value(m) for d, m in days.items() if is_app_day(d)}
-    zeroed = sum(1 for d, m in days.items() if is_app_day(d) and _day_value(m) == 0 and m != 0)
+    days = {d: m for d, m in days.items() if is_app_day(d)}
+    outside = 0
+    if not out["deleted"]:
+        span = [d.isoformat() for d in date_range(date_from, date_to)]
+        outside = len(days.keys() - set(span))
+        days = {d: days.get(d) for d in span}           # fehlt einer: None, wird unten 0
+    out["days"] = {d: _day_value(m) for d, m in days.items()}
+    zeroed = sum(1 for d, m in days.items() if out["days"][d] == 0 and m != 0)
     if not isinstance(out.get("name"), str):
         out["name"] = ""
     if not isinstance(out.get("gcal_event_id"), str):
         out["gcal_event_id"] = None
     if not is_utc_stamp(out.get("modified_at")):
         out["modified_at"] = now
-    return out, zeroed
+    return out, zeroed, outside
 
 
 class VacationStore:
@@ -191,19 +197,22 @@ class VacationStore:
             return
         now = utc_now_iso()
         self._data = {}
-        dropped = repaired = zeroed = 0
+        dropped = repaired = zeroed = outside = 0
         for pid, period in data.items():
-            clean, lost = (_repaired_period(period, now)
-                           if isinstance(period, dict) and not has_surrogate(pid) else (None, 0))
+            clean, lost, extra = (_repaired_period(period, now)
+                                  if isinstance(period, dict) and not has_surrogate(pid)
+                                  else (None, 0, 0))
             if clean is None:
                 dropped += 1
                 continue
             self._data[pid] = clean
             zeroed += lost
+            outside += extra
             repaired += not same_json(clean, period)
         if dropped or repaired:
             self._repair.heal(f"{dropped} Urlaub(e) ohne Objektform oder gültigen Zeitraum verworfen, "
                               f"{zeroed} Tageswert(e) auf 0 gesetzt, "
+                              f"{outside} Tag(e) außerhalb des Zeitraums verworfen, "
                               f"{repaired} Urlaub(e) mit unbrauchbaren Werten repariert",
                               self._save_to_disk)
 

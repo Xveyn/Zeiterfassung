@@ -1,3 +1,4 @@
+import datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -98,6 +99,27 @@ def test_parse_event_missing_kategorie_defaults_empty():
         }},
     }
     assert gcal.parse_event(body)["kategorie"] == ""
+
+
+def _moved_event(start, end):
+    """App-Termin, wie ihn Google liefert, nachdem jemand ihn dort verschoben hat."""
+    body = gcal.event_payload("2026-06-01", "09:00", "17:00", "", "x")
+    return {**body, "id": "e", "start": {"dateTime": start.astimezone().isoformat()},
+            "end": {"dateTime": end.astimezone().isoformat()}}
+
+
+@pytest.mark.parametrize(("start", "end", "expected"), [
+    (datetime.datetime(2026, 6, 1, 22), datetime.datetime(2026, 6, 2, 2), ("22:00", "23:59")),
+    (datetime.datetime(2026, 6, 1, 22), datetime.datetime(2026, 6, 2, 0), ("22:00", "23:59")),
+    (datetime.datetime(2026, 6, 1, 10), datetime.datetime(2026, 6, 3, 12), ("10:00", "23:59")),
+    (datetime.datetime(2026, 6, 1, 10), datetime.datetime(2026, 6, 1, 10), ("10:00", "10:01")),
+])
+def test_parse_event_clips_an_event_that_is_no_slot_of_one_day(start, end, expected):
+    """#623: in Google lässt sich ein Termin über Mitternacht ziehen; als Slot 22:00–02:00
+    scheiterte der nächste Push des Tages."""
+    parsed = gcal.parse_event(_moved_event(start, end))
+
+    assert (parsed["date"], parsed["start"], parsed["end"]) == ("2026-06-01", *expected)
 
 
 def test_parse_event_ignores_non_app_events():
