@@ -580,8 +580,7 @@ def apply_merged_doc(merged_doc: Doc, storage: Storage, settings: Settings,
     updates = {"gc_watermark": (merged_doc.get("meta") or {}).get("gc_watermark") or ""}
     # Die Registry nur schreiben, wenn das Doc sie überhaupt führt, sonst
     # räumte sie ein Doc ohne den Key leer. Aus `merge` kommt er immer mit —
-    # der Fall greift für ein Journal, das ein älterer Stand hinterlassen hat
-    # (`sync_journal.recover_pending_apply`), und für direkte Aufrufer.
+    # der Fall greift für direkte Aufrufer.
     if "devices" in merged_doc:
         updates["known_devices"] = sanitize_registry(merged_doc.get("devices"))
     settings.set_many(updates)

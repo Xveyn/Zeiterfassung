@@ -165,10 +165,14 @@ def _sweep_orphan_tombstones(storage, reservation_store, settings, base,
     die dauerhafte Gegenprobe: ist er gesetzt, unterbleibt der jeweilige Sweep
     auch nach einem Settings-Reset (Fail-safe: im Zweifel behalten).
 
+    Liegt noch ein Sync-Apply-Journal, bleiben die Storage-Tombstones ebenfalls: ohne sie
+    brächte es einen gelöschten Tag beim nächsten Start zurück (#638).
+
     Liefert die Gesamtzahl verworfener Tombstones (für Tests/Logging)."""
-    from src import reservations_sync, sync
+    from src import reservations_sync, sync, sync_journal
     dropped = 0
-    if not sync_history.ever_synced(base):
+    if not (sync_history.ever_synced(base)
+            or os.path.exists(os.path.join(base, sync_journal.JOURNAL_FILENAME))):
         dropped += sync.drop_orphan_tombstones(storage, settings,
                                                sick_store=sick_store)
     if not sync_history.ever_reconciled(base):
@@ -420,14 +424,19 @@ def _start(base, guard, progress):
     mobile_box_store = MobileBoxStore(os.path.join(base, "mobile_box.json"))
     mobile_box_cursor = MobileBoxCursor(os.path.join(base, "mobile_box_cursor.json"))
 
-    # M6: Ein unvollständig gebliebener Sync-Apply eines vorherigen Laufs
-    # (Crash zwischen den Store-Writes) wird jetzt idempotent nachgeholt —
-    # bevor irgendein Sync-Thread startet, hier noch single-threaded (kein
-    # data_lock nötig). Kein Journal → No-op.
+    # M6: einen abgebrochenen Sync-Apply nachholen, bevor irgendein Sync-Thread startet (noch
+    # single-threaded, kein data_lock nötig). Kein Journal → No-op. Bleibt es oder ein Store
+    # gesperrt, startet die App trotzdem: das Journal überschreibt nichts (#638) und wartet auf
+    # den nächsten Start oder Abgleich.
     from src import sync_journal
-    sync_journal.recover_pending_apply(
-        os.path.join(base, sync_journal.JOURNAL_FILENAME),
-        storage, settings, conflicts_store, sick_store=sick_store)
+    try:
+        _retry_once(lambda: sync_journal.recover_pending_apply(
+            os.path.join(base, sync_journal.JOURNAL_FILENAME),
+            storage, settings, conflicts_store, sick_store=sick_store))
+    except OSError:
+        logging.getLogger(__name__).warning(
+            "Sync-Apply-Journal nicht nachgeholt — es bleibt für den nächsten Start liegen",
+            exc_info=True)
 
     # Temp-Reste abgestürzter Schreibvorgänge (#572): sie tragen den ganzen Stand und blieben sonst
     # bis zum Entfernen liegen. Das Journal selbst passt auf kein Muster. Nicht-fatal.
