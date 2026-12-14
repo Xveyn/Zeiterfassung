@@ -218,6 +218,13 @@ const MAX_SICK_PER_REQUEST = 400;              // Gegenstück zu `MAX_SICK_DAYS`
 const FUTURE_LIMIT_MS = 14 * 60 * 1000;
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isDirty = (record) => record.dirty_version > record.synced_version;
+/** Ist `record` noch genau die Fassung, die der Abgleich gesendet hat? Die Versionsnummer allein reicht nicht: ein
+ *  zweiter Tab zählt auf seinem eigenen Stand und kommt während der Anfrage auf dieselbe Nummer (#584).
+ *  @param {{ dirty_version: number, entry: { modified_at: string } }} record
+ *  @param {number | undefined} version
+ *  @param {{ modified_at: string } | undefined} sent */
+const sentUnchanged = (record, version, sent) => version !== undefined && version === record.dirty_version
+  && sent?.modified_at === record.entry.modified_at;
 const editDirty = (edit) => Boolean(edit) && edit.dirty_version > edit.synced_version;
 
 /** Die lesbaren Krankheitstage einer gespeicherten Meta; Unbrauchbares entfällt (wie bei den Tagen). */
@@ -1106,13 +1113,13 @@ export class Store {
     if (parsed.reservations === null || parsed.reservations === undefined) return;
     const remote = new Map(Object.entries(parsed.reservations));
     const horizon = addDays(today, RESERVATION_HORIZON_DAYS);
-    const sentVersions = snapshot.reservationVersions ?? {};
+    const unchanged = (date, record) => sentUnchanged(record, snapshot.reservationVersions?.[date],
+      snapshot.reservations?.[date]);
 
     for (const [date, entry] of remote) {
       if (!isIsoDate(date)) continue;
       const record = this._reservations.get(date);
-      const sent = sentVersions[date];
-      if (record && isDirty(record) && !(sent !== undefined && sent === record.dirty_version)) continue;
+      if (record && isDirty(record) && !unchanged(date, record)) continue;
       // Ein Tag vom Desktop ist ihm bekannt: Version ab 1, denn `synced_version` 0 heißt „nie bestätigt“. Einen
       // solchen Tag verwirft eine ältere PWA (offener Tab, Rollback von Pages) beim Löschen nur lokal, der nächste
       // Abgleich brächte ihn zurück; und `_reservationStamp` begrenzte seinen Stempel. Ein gespeicherter Desktop-Tag
@@ -1129,8 +1136,7 @@ export class Store {
     }
     for (const [date, record] of [...this._reservations]) {
       if (remote.has(date)) continue;
-      const sent = sentVersions[date];
-      const dropSent = isDirty(record) && sent !== undefined && sent === record.dirty_version;
+      const dropSent = isDirty(record) && unchanged(date, record);
       const dropClean = !isDirty(record) && date <= horizon;
       if (dropSent || dropClean) {
         this._reservations.delete(date);
@@ -1365,9 +1371,9 @@ export class Store {
     for (const [date, entry] of remote) {
       if (!isIsoDate(date)) continue;
       const record = this._days.get(date);
-      const sent = snapshot.versions[date];
-      if (record && isDirty(record) && !(sent !== undefined && sent === record.dirty_version)) {
-        this._forgetStaleNotes(record, entry, parsed, date, ops, snapshot.entries?.[date]);
+      const sent = snapshot.entries?.[date];
+      if (record && isDirty(record) && !sentUnchanged(record, snapshot.versions[date], sent)) {
+        this._forgetStaleNotes(record, entry, parsed, date, ops, sent);
         continue;
       }
       const next = {
@@ -1389,14 +1395,13 @@ export class Store {
         }
         continue;
       }
-      const sent = snapshot.versions[date];
       if (isDirty(record)) {
         // Bei `excluded` verwirft der Desktop gesendete Tage per Self-Heal (Handy länger
         // offline als die letzte Kompaktierung). Das Handy schickt aber nur Tage, die es
         // seit dem letzten Abgleich geändert hat: das ist Arbeit, keine Wiederbelebung.
         // Sie bleibt liegen; der nächste Abgleich (last_pull_at liegt dann hinter dem
         // Watermark) nimmt sie an.
-        if (sent !== undefined && sent === record.dirty_version && !parsed.excluded) {
+        if (sentUnchanged(record, snapshot.versions[date], snapshot.entries?.[date]) && !parsed.excluded) {
           this._drop(date, ops);
         }
       } else if ((date >= innerFrom && date <= innerTo) || date < pruneBefore || date > pruneAfter) {

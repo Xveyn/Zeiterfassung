@@ -2318,16 +2318,19 @@ function bothModes(name, fn) {
 const tabAdapter = (backend, keys) => (keys
   ? createVaultAdapter(createMemoryAdapter(backend), { keys, encrypt: true }) : createMemoryAdapter(backend));
 
-/** `n` Tabs über einem gemeinsamen Speicher, alle geladen; mit `keys` verschlüsselt (Vault). */
+/** `n` Tabs über einem gemeinsamen Speicher, alle geladen, je mit eigener Uhr; mit `keys` verschlüsselt (Vault). */
 async function tabs(n = 2, { keys = activeKeys } = {}) {
   const backend = createMemoryBackend();
   const stores = [];
+  const clocks = [];
   for (let i = 0; i < n; i += 1) {
-    const store = new Store(tabAdapter(backend, keys), clock());
+    const now = clock();
+    const store = new Store(tabAdapter(backend, keys), now);
     await store.load();
     stores.push(store);
+    clocks.push(now);
   }
-  return { stores, backend };
+  return { stores, backend, clocks };
 }
 
 /** Schreibt die Meta am Store vorbei in die Datenbank, wie ein Tab mit der alten PWA (ganzer Datensatz). */
@@ -2375,6 +2378,40 @@ bothModes('two tabs reporting sick days at once keep both', async () => {
   assert.deepEqual(Object.keys((await fresh(backend)).sickDays()).sort(), ['2026-10-01', '2026-10-05']);
   assert.deepEqual(Object.keys(b.sickDays()).sort(), ['2026-10-01', '2026-10-05']);
 });
+
+for (const listed of [true, false]) {
+  const how = listed ? 'listed' : 'not listed';
+  bothModes(`a day another tab saved with the same version during the request survives, ${how} (#584)`, async () => {
+    const { stores: [a, b], backend, clocks } = await tabs();
+    await a.saveDay('2026-10-07', [SLOT]);
+    const snapshot = a.snapshotDirty();
+    clocks[1].advance(5000);
+    await b.saveDay('2026-10-07', [OTHER]);                  // b kennt den Stand von a nicht: gleiche Versionsnummer
+
+    await a.applyResponse(parsedResponse(listed ? { entries: { '2026-10-07': remoteDay([SLOT]) } } : {}), snapshot, TODAY);
+
+    for (const store of [a, await fresh(backend)]) {
+      assert.deepEqual(store.getDay('2026-10-07')?.slots, [OTHER]);
+      assert.equal(store.getDay('2026-10-07').dirty, true);
+    }
+  });
+
+  bothModes(`a reservation another tab saved with the same version during the request survives, ${how} (#584)`, async () => {
+    const { stores: [a, b], backend, clocks } = await tabs();
+    await a.saveReservation('2026-10-20', [RES]);
+    const snapshot = emptySnapshot(a.snapshotReservations());
+    clocks[1].advance(5000);
+    await b.saveReservation('2026-10-20', [RES_LATE]);
+
+    const days = listed ? { '2026-10-20': { slots: [RES], modified_at: '2026-10-08T12:00:00Z' } } : {};
+    await a.applyResponse(parsedWith(days), snapshot, RES_TODAY);
+
+    for (const store of [a, await fresh(backend)]) {
+      assert.equal(store.getReservation('2026-10-20')?.slots[0].start, RES_LATE.start);
+      assert.equal(store.getReservation('2026-10-20').dirty, true);
+    }
+  });
+}
 
 bothModes('clearing and rejecting sick days build on the stored days', async () => {
   const { stores: [a, b], backend } = await tabs();
