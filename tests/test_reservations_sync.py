@@ -68,6 +68,15 @@ def test_remote_only_multiple_events_become_multiple_slots():
     assert res["plan"] == {"create": [], "update": [], "delete": []}
 
 
+def test_a_tombstone_one_second_above_a_future_event_deletes_the_event():
+    # Beide Stempel liegen vor der Uhr: am Abgleich mit dem Kalender ändert das nichts.
+    res = merge_reservations(
+        {"2026-06-01": _local(slots=[], modified_at="2026-05-20T12:00:01Z", deleted=True)},
+        [_remote(modified_at="2026-05-20T12:00:00Z")], "2026-05-20T10:00:00Z")
+    assert res["merged"] == {}
+    assert res["plan"] == {"create": [], "update": [], "delete": [{"event_id": "ev1"}]}
+
+
 def test_local_wins_updates_matched_slot():
     res = merge_reservations(
         {"2026-06-01": _local(slots=[_lslot(start="08:00", event_id="ev1")],

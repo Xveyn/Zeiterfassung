@@ -554,7 +554,9 @@ Minuten ist kein Inhalt).
   Der Merge ist `ReservationStore.merge_phone` im selben `data_lock` wie die Ist-Zeiten: LWW, Kalender-Ids und
   Sende-Erinnerung bleiben per Index erhalten. **Zwei Uhren:** der Stempel des Handys wird auf `last_pull_at + 1 s` angehoben
   (wie `_phone_doc`), und ein gewonnener Tag bekommt mindestens den Empfangszeitpunkt — der Kalender-Abgleich
-  (`reservations_sync._merge_one_date`, Fall 4) verwirft lokale Tage ohne Event, deren Stempel nicht über seinem Watermark liegt. Die Antwort trägt
+  (`reservations_sync._merge_one_date`, Fall 4) verwirft lokale Tage ohne Event, deren Stempel nicht über seinem Watermark liegt. Trägt ein **gelöschter** Tag einen Stempel
+  hinter `ceiling` (Empfangszeit + 15 Minuten), gewinnt eine neue Reservierung des Handys trotzdem: die Antwort nennt
+  gelöschte Tage nicht, das Handy kann den Stempel also nicht überbieten (#565). Die Antwort trägt
   `reservations` (aktive Tage heute…+365) **nur** bei eingeschalteten Reservierungen — daran erkennt die PWA die Funktion.
   Die PWA sendet und liest `reservations` seit PR 3 (`pwa/CLAUDE.md`, „Reservierungen“).
   `SyncReport.reservations_changed` löst nach Freigabe aller Sperren `MobileContext.on_reservations_change` aus (`App`
