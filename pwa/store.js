@@ -1027,6 +1027,8 @@ export class Store {
     if (old && !old.entry.deleted && reservationSignature(old.entry.slots) === reservationSignature(normalized)) {
       if (old.error) {                                             // erneut speichern = erneut versuchen
         old.error = null;
+        // Nie bestätigt: abgelehnt wurde vielleicht der Stempel dieses Handys, dessen Uhr seither gestellt sein kann.
+        if (old.synced_version === 0) old.entry.modified_at = this._reservationStamp(old);
         await this._commit([{ store: 'reservations', op: 'put', key: date, value: old }]);
       }
       return;
@@ -1053,18 +1055,21 @@ export class Store {
   }
 
   /** Markiert eine Reservierung als abgelehnt, nur in der gesendeten Version (wie `markDayError`). Eine abgelehnte
-   *  Löschung entfällt dagegen: die Oberfläche zeigt gelöschte Tage nicht, sie hinge unsichtbar fest. Der nächste
-   *  Abgleich bringt den Stand des Desktops zurück, und man kann erneut löschen (#565). */
+   *  Löschung gilt dagegen als erledigt: die Oberfläche zeigt gelöschte Tage nicht, sie hinge unsichtbar fest. Der
+   *  nächste Abgleich bringt den Stand des Desktops zurück, und man kann erneut löschen (#565). Kennt der Desktop den
+   *  Tag, bleibt der Tombstone bis dahin liegen: eine inzwischen neu angelegte Reservierung braucht seinen Stempel,
+   *  sonst verlöre sie still gegen den des Desktops. */
   async markReservationError(date, message, version) {
     const record = this._reservations.get(date);
     if (!record) return;
     if (version !== undefined && record.dirty_version !== version) return;
-    if (record.entry.deleted) {
+    if (record.entry.deleted && record.synced_version === 0) {
       this._reservations.delete(date);
       await this._commit([{ store: 'reservations', op: 'delete', key: date }]);
       return;
     }
-    record.error = String(message);
+    if (record.entry.deleted) record.synced_version = record.dirty_version;
+    else record.error = String(message);
     await this._commit([{ store: 'reservations', op: 'put', key: date, value: record }]);
   }
 

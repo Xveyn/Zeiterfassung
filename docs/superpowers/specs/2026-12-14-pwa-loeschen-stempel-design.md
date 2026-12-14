@@ -53,6 +53,8 @@ gesehen hat, es gewinnt also nie blind.
   dieser PWA mehr auslöst.
 - **Eine abgelehnte Löschung wird verworfen** statt als „abgelehnt“ behalten (`markReservationError`, `markSickError`).
   Der Abgleich meldet den Grund wie heute, der nächste zeigt wieder den Stand des Desktops, und man kann erneut löschen.
+  Bei einer Reservierung, die der Desktop bestätigt hat, bleibt der Tombstone bis dahin als erledigt liegen: Wer den Tag
+  gleich neu anlegt, verlöre sonst still gegen den Stempel des Desktops (im Review gefunden).
 - Schon festhängende abgelehnte Löschungen räumt die nächste angewandte Antwort auf.
 
 ### 3. Regel am Desktop (`src/mobile_reservations.py`, #565)

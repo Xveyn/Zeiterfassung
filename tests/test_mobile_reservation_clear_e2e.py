@@ -188,8 +188,47 @@ def test_a_desktop_before_the_release_rejects_visibly_and_nothing_stays_stuck(wo
         answer(world, T2, sent, T2, old_desktop=True)
 
     state = world.phone.call("reject", date=DAY, message=rejected.value.message)
-    assert (state["reservations"], state["dirty_count"]) == ({}, 0)
+    assert (state["reservations"][DAY]["deleted"], state["dirty_count"]) == (True, 0)
+    assert request(world, T2)["reservations"] == {}                    # die abgelehnte Löschung geht nicht erneut hinaus
 
     state = sync(world, T3, T3, old_desktop=True)
     assert state["reservations"][DAY]["deleted"] is False
     assert desk_day(world)["deleted"] is False
+
+
+@pytest.mark.parametrize("old_desktop", [True, False], ids=["bis-1.31.0", "neuer"])
+def test_new_times_after_a_rejected_clearing_are_never_lost_silently(world, old_desktop):
+    desk_from_the_future(world)
+    world.phone.call("clock", now=T2)
+    world.phone.call("clear", date=DAY)
+    sent = request(world, T2)
+    with pytest.raises(mobile_sync.SyncError) as rejected:
+        answer(world, T2, sent, T2, old_desktop=True)
+    world.phone.call("reject", date=DAY, message=rejected.value.message)
+
+    world.phone.call("save", date=DAY, slots=R2)
+
+    if old_desktop:
+        with pytest.raises(mobile_sync.SyncError, match="modified_at liegt in der Zukunft"):
+            sync(world, T3, T3, old_desktop=True)                      # sichtbar abgelehnt statt still verloren
+    else:
+        state = sync(world, T3, T3)                                    # der Desktop wurde inzwischen aktualisiert
+        assert starts(desk_day(world)["slots"]) == ["13:00"]
+        assert starts(state["reservations"][DAY]["slots"]) == ["13:00"]
+        assert state["dirty_count"] == 0
+
+
+def test_an_own_reservation_rejected_for_a_fast_clock_goes_through_once_the_clock_is_right(world):
+    world.phone.call("clock", now="2026-10-08T14:00:00Z")
+    world.phone.call("save", date=DAY, slots=R1)
+    sent = request(world, "2026-10-08T14:00:00Z")
+    with pytest.raises(mobile_sync.SyncError, match="modified_at liegt in der Zukunft") as rejected:
+        answer(world, T1, sent, T1)
+    world.phone.call("reject", date=DAY, message=rejected.value.message)
+
+    world.phone.call("clock", now=T2)
+    world.phone.call("save", date=DAY, slots=R1)
+    state = sync(world, T2, T2)
+
+    assert starts(desk_day(world)["slots"]) == ["09:00"]
+    assert (state["reservations"][DAY]["dirty"], state["dirty_count"]) == (False, 0)
