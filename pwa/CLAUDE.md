@@ -355,12 +355,18 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
   frühere Fassung wurde angenommen. Lokal verworfen, brächte die Antwort ihn zurück, und ein neu angelegter Tag
   begänne wieder bei der gesendeten Version und würde durch den Stand des Desktops ersetzt. Einen Tombstone für einen
   unbekannten Tag verwirft der Desktop (`merge_phone`), die Antwort nennt den Tag nicht, die PWA räumt ihn auf; bis
-  dahin zählt er als „nicht übertragen“.
-  **Ausnahme:** ein abgelehnter, nie bestätigter Tag wird nur lokal verworfen. Abgelehnte Tage gehen nicht hinaus, und
-  ein Tombstone erbte Datum und Stempel (Horizont, Stempel in der Zukunft), lehnte der Desktop also wieder ab und stünde
-  bis zum Ablauf des Tages als „abgelehnt“ (Grenze dazu: `docs/known-limitations.md`). Ein Tag aus einer Antwort trägt
-  Version ≥ 1 (`_applyReservations`, auch ein gespeicherter Desktop-Tag mit 0): die Ausnahme und eine ältere PWA
-  (offener Tab, Rollback von Pages), die jeden Tag mit 0 nur lokal verwirft, ließen ihn sonst zurückkommen.
+  dahin zählt er als „nicht übertragen“. Das gilt auch für einen abgelehnten Tag (#610).
+  **Eine abgelehnte Löschung verwirft die PWA** (`markReservationError`): gelöschte Tage zeigt sie nicht, der Tombstone
+  hinge unsichtbar als „abgelehnt“ fest. Der nächste Abgleich bringt den Stand des Desktops zurück, man kann erneut
+  löschen (Grenze: `docs/known-limitations.md`).
+  Ein Tag aus einer Antwort trägt Version ≥ 1 (`_applyReservations`, auch ein gespeicherter Desktop-Tag mit 0): eine
+  ältere PWA (offener Tab, Rollback von Pages) verwirft jeden Tag mit 0 nur lokal, er käme zurück, und die Regel für den
+  Stempel (nächster Punkt) liest daran ab, wessen Stempel es ist.
+- **Stempel** (`_reservationStamp`, #565). Eine Änderung an einer Reservierung, die der Desktop bestätigt hat, trägt immer
+  mindestens den bisherigen Stempel + 1 s, auch wenn der in der Zukunft liegt (eine Uhr ging vor): der Desktop nimmt sie
+  an oder lehnt sie sichtbar ab. Begrenzt verlöre sie gegen seinen Stand still, einen Konflikt gibt es bei Reservierungen
+  nicht. Nie bestätigt (`synced_version` 0) stammt der Stempel von diesem Handy: läge er mehr als 14 Minuten voraus, gilt
+  die aktuelle Zeit.
 - **Ablehnung je Tag.** Der Desktop nennt den Tag vorn in der Meldung
   (`Reservierung <Datum>: …`); `SyncError.dayKind` unterscheidet das von einem
   Ist-Tag, und nur dieser Tag wird als abgelehnt markiert.

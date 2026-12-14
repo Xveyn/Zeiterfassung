@@ -735,19 +735,97 @@ test('clearing a reservation the desktop never confirmed leaves a tombstone; an 
   assert.equal(store.pendingCount(), 0);
 });
 
-test('clearing a rejected reservation the desktop never confirmed just drops it', async () => {
-  // Ein Tombstone erbte Datum und Stempel und würde wieder abgelehnt (Horizont, Stempel in der Zukunft): er stünde
-  // als „abgelehnt“ und „nicht übertragen“, bis der Tag vergangen ist.
+test('clearing a rejected reservation the desktop never confirmed sends a tombstone (#610)', async () => {
+  // Er kann eine frühere Fassung kennen: lokal verworfen, käme sie mit der nächsten Antwort zurück.
   const { store } = await make();
   await store.setMeta({ reservations_enabled: true });
   await store.saveReservation('2026-10-20', [RES]);
-  await store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: modified_at liegt in der Zukunft.');
+  await store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: abgelehnt');
 
   await store.clearReservation('2026-10-20');
+
+  assert.equal(store.snapshotReservations().reservations['2026-10-20']?.deleted, true);
+  assert.equal(store.errorCount(), 0);
+});
+
+/** Ein Store, dessen Reservierung vom 20.10. der Desktop mit einem Stempel zwei Stunden vor der Uhr kennt. */
+async function withFarReservation() {
+  const made = await make();
+  await made.store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-08T14:00:00Z' } }),
+    emptySnapshot(), TODAY);
+  return made;
+}
+
+test('a desktop reservation stamped in the future is always outbid by one second (#565)', async () => {
+  // Begrenzt verlöre die Änderung still; so nimmt der Desktop sie an oder lehnt sie sichtbar ab.
+  const { store: changed } = await withFarReservation();
+  await changed.saveReservation('2026-10-20', [RES_LATE]);
+  assert.equal(changed.snapshotReservations().reservations['2026-10-20'].modified_at, '2026-10-08T14:00:01Z');
+
+  const { store: cleared } = await withFarReservation();
+  await cleared.clearReservation('2026-10-20');
+  assert.equal(cleared.snapshotReservations().reservations['2026-10-20'].modified_at, '2026-10-08T14:00:01Z');
+});
+
+for (const [name, change] of [
+  ['saved again', (store) => store.saveReservation('2026-10-20', [RES_LATE])],
+  ['cleared', (store) => store.clearReservation('2026-10-20')],
+]) {
+  test(`an own reservation saved with a fast clock and ${name} once the clock is right carries the time of now`, async () => {
+    const { store, now } = await make({ now: clock('2026-10-08T14:00:00Z') });
+    await store.saveReservation('2026-10-20', [RES]);
+    now.set('2026-10-08T12:00:00Z');
+
+    await change(store);
+
+    assert.equal(store.snapshotReservations().reservations['2026-10-20'].modified_at, '2026-10-08T12:00:00Z');
+  });
+}
+
+test('a rejected tombstone is dropped, the next response shows the desktop day again (#565)', async () => {
+  const { store } = await withFarReservation();
+  await store.clearReservation('2026-10-20');
+  const { reservationVersions } = store.snapshotReservations();
+
+  await store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: abgelehnt', reservationVersions['2026-10-20']);
 
   assert.deepEqual(store.reservationDates(), []);
   assert.equal(store.errorCount(), 0);
   assert.equal(store.pendingCount(), 0);
+
+  await store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-08T14:00:00Z' } }),
+    emptySnapshot(store.snapshotReservations()), TODAY);
+  const day = store.getReservation('2026-10-20');
+  assert.deepEqual([day.deleted, day.dirty], [false, false]);
+});
+
+test('a rejected tombstone is only dropped in the version that was sent', async () => {
+  const { store } = await withFarReservation();
+  await store.clearReservation('2026-10-20');
+  const { reservationVersions } = store.snapshotReservations();
+  await store.saveReservation('2026-10-20', [RES_LATE]);               // während der Anfrage neu angelegt
+  await store.clearReservation('2026-10-20');
+
+  await store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: abgelehnt', reservationVersions['2026-10-20']);
+
+  assert.equal(store.snapshotReservations().reservations['2026-10-20']?.deleted, true);
+});
+
+test('a tombstone stored as rejected by an older version is cleaned up by the next response', async () => {
+  const stuck = { entry: { slots: [], modified_at: '2026-10-08T14:00:01Z', deleted: true },
+    dirty_version: 2, synced_version: 1, error: 'abgelehnt' };
+  for (const known of [true, false]) {
+    const adapter = createMemoryAdapter();
+    await adapter.batch([{ store: 'reservations', op: 'put', key: '2026-10-20', value: structuredClone(stuck) }]);
+    const { store } = await make({ adapter });
+
+    const days = known ? { '2026-10-20': { slots: [RES], modified_at: '2026-10-08T14:00:00Z' } } : {};
+    await store.applyResponse(parsedWith(days), emptySnapshot(store.snapshotReservations()), TODAY);
+
+    const day = store.getReservation('2026-10-20');
+    assert.deepEqual(day && [day.deleted, day.dirty], known ? [false, false] : null);
+    assert.equal(store.errorCount(), 0);
+  }
 });
 
 test('a rejected change to a reservation from the desktop still goes out as a tombstone when cleared', async () => {
@@ -1046,12 +1124,13 @@ test('a write still on its way when load() starts is kept', async () => {
   await saving;
 });
 
-test('a rejected, never confirmed reservation dropped while load() reads stays gone', async () => {
+test('a rejected tombstone dropped while load() reads stays gone', async () => {
   const { store, holdAt } = await gatedStore();
   await store.saveReservation('2026-10-20', [RES]);
-  await store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: abgelehnt');
+  await store.clearReservation('2026-10-20');
 
-  await writeWhileLoading(store, holdAt, 'meta', () => store.clearReservation('2026-10-20'));   // löscht den Datensatz
+  await writeWhileLoading(store, holdAt, 'meta',                        // löscht den Datensatz
+    () => store.markReservationError('2026-10-20', 'Reservierung 2026-10-20: abgelehnt'));
 
   assert.equal(store.getReservation('2026-10-20'), null);
 });
@@ -1912,7 +1991,7 @@ test('a stamp after a desktop stamp ahead of the phone clock stays within what t
   await store.applyResponse(sickResponse({ '2026-10-01': desktopSick(450, { modified_at: '2026-10-08T13:00:00Z' }) }),
     sickSnapshot(store), SICK_TODAY);
   await store.markSick('2026-10-01', '2026-10-01');
-  assert.equal(store.sickDays()['2026-10-01'].modified_at, '2026-10-08T12:14:00Z');
+  assert.equal(store.sickDays()['2026-10-01'].modified_at, '2026-10-08T12:00:00Z');
 });
 
 test('clearing a sick day the desktop never knew drops it locally', async () => {
