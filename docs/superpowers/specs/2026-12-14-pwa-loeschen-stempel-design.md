@@ -22,20 +22,29 @@ Beispiel: Es ist 10:00 Uhr, die Reservierung des Desktops trägt 12:00, weil sei
 - **A: nur eine Grenze für den Stempel am Handy.** Die Änderung wird angenommen, verliert aber gegen 12:00. Die Eingabe
   geht still verloren, bis die echte Zeit den Stempel eingeholt hat. Kleinste Lösung.
 - **B: A und ein Hinweis am Handy.** Ehrlich, aber ändern muss man die Reservierung weiter am Desktop.
-- **C: A und eine Regel am Desktop.** Liegt sein eigener Stempel mehr als 15 Minuten in der Zukunft, ist er sicher falsch,
-  und die Änderung des Handys gewinnt. Wirkt erst mit dem nächsten Desktop-Release.
+- **C: eine Regel am Desktop.** Der Desktop nimmt die Änderung an, wenn sein eigener Stempel in der Zukunft liegt. Wirkt
+  erst mit dem nächsten Desktop-Release.
 
 **Entschieden: C**, abgesichert mit Tests. Es behebt die Ursache und braucht am Desktop nur wenige Zeilen.
+
+**Ohne die Grenze aus A.** Die PWA ist mit dem Merge live, der Desktop erst mit dem Release, und viele Desktops hängen
+länger zurück. Mit der Grenze gingen Änderungen in dieser Zeit still verloren; heute werden sie sichtbar abgelehnt. Das
+Handy sendet deshalb weiter „alter Stempel + 1 s“. Ein älterer Desktop lehnt das sichtbar ab wie bisher, ein neuer nimmt
+es an. Nebenbei entfällt ein Nachteil der ersten Fassung: Der Stempel belegt, dass das Handy den Stand des Desktops
+gesehen hat, es gewinnt also nie blind.
 
 ## Lösung
 
 ### 1. Stempel am Handy (`pwa/store.js`, #565)
 
-- Reservierungen nutzen dieselbe Grenze wie Krankheitstage und fremde Ist-Tage (`_stampAfter(previous, true)`), beim
-  Speichern und beim Löschen.
-- Läge der neue Stempel mehr als 14 Minuten vor der Uhr des Handys, gilt künftig **die aktuelle Zeit** statt „jetzt +
-  14 Minuten“. „Jetzt + 14“ gewinnt gegen den fernen Stempel ohnehin nie, wird aber abgelehnt, sobald die Handy-Uhr
-  gut eine Minute vorgeht. Das gilt für alle drei Arten von Datensätzen, weil sie den Helfer teilen.
+- **Reservierung, die der Desktop bestätigt hat** (`synced_version` ≥ 1): unverändert alter Stempel + 1 s, ohne Grenze.
+- **Reservierung, die er nie bestätigt hat** (`synced_version` 0): Der Stempel stammt von diesem Handy. Hier gilt die
+  Grenze der Krankheitstage (`_stampAfter(previous, true)`). Wer mit vorgehender Handy-Uhr gespeichert hat, kann nach
+  dem Stellen der Uhr neu speichern oder löschen, und der Desktop nimmt es an.
+- **Wert an der Grenze:** Läge der neue Stempel mehr als 14 Minuten vor der Uhr des Handys, gilt künftig die aktuelle
+  Zeit statt „jetzt + 14 Minuten“. Der spätere Stempel gewinnt gegen einen fernen ohnehin nie, wird aber abgelehnt,
+  sobald die Handy-Uhr gut eine Minute vorgeht. Das gilt auch für Krankheitstage und Ist-Zeiten anderer Geräte, weil
+  sie den Helfer teilen.
 
 ### 2. Löschen geht immer hinaus (`pwa/store.js`, #566, #610)
 
@@ -46,16 +55,16 @@ Beispiel: Es ist 10:00 Uhr, die Reservierung des Desktops trägt 12:00, weil sei
   Der Abgleich meldet den Grund wie heute, der nächste zeigt wieder den Stand des Desktops, und man kann erneut löschen.
 - Schon festhängende abgelehnte Löschungen räumt die nächste angewandte Antwort auf.
 
-### 3. Regel am Desktop (`src/reservations.py::merge_phone`, #565)
+### 3. Regel am Desktop (`src/mobile_reservations.py`, #565)
 
-- Neuer Parameter `ceiling`, das Gegenstück zu `floor`: der späteste glaubwürdige Stempel, Empfangszeit plus
-  `CLOCK_SKEW_LIMIT` (15 Minuten). `perform_sync` übergibt ihn.
-- Liegt der gespeicherte Stempel dahinter, gewinnt die Änderung des Handys, sofern sich der Inhalt unterscheidet. Bei
-  gleichem Inhalt passiert nichts; dieselbe Anfrage zweimal bleibt damit wirkungslos.
-- Der übernommene Tag bekommt den alten Stempel plus eine Sekunde. Mit der Empfangszeit hielte der Abgleich mit dem
-  Google-Kalender den Termin (Stempel 12:00) für neuer und holte eine gelöschte Reservierung zurück (nachgestellt).
-- **Preis:** Hatte das Handy den Stand des Desktops noch nicht gesehen, gewinnt es trotzdem. Reservierungen kennen
-  keinen Konflikt, und der Stempel sagt in diesem Fall nichts über die Reihenfolge.
+- Die Prüfung „modified_at liegt in der Zukunft“ misst nicht mehr nur gegen die Uhr, sondern gegen den späteren Wert aus
+  **Uhr und gespeichertem Stempel des Tages**. Die Toleranz bleibt 15 Minuten.
+- `parse_reservations` und `parse_request` bekommen dafür die gespeicherten Stempel (`stored_stamps`, Vorgabe leer, dann
+  gilt die bisherige Regel). Die Route liest sie aus dem `ReservationStore`.
+- `merge_phone` bleibt unverändert: „Alter Stempel + 1 s“ gewinnt dort schon, der Tag behält diesen Stempel, dieselbe
+  Anfrage zweimal ändert nichts, und der Abgleich mit dem Google-Kalender löscht den Termin, statt die Reservierung
+  zurückzuholen (alles nachgestellt).
+- Ein Stempel weit in der Zukunft bleibt verboten, wenn der Desktop für den Tag einen normalen oder keinen trägt.
 
 ### 4. Krankheits-Löschung für unbekannte Tage (`src/mobile_sick.py::phone_records`, Folge von #566)
 
@@ -74,19 +83,23 @@ eine Kollision innerhalb derselben Sekunde.
 
 Die PWA ist mit dem Merge live, der Desktop erst mit dem nächsten Release.
 
+Nur #565 braucht den neuen Desktop ganz. #610 und #584 wirken sofort, #566 ebenso.
+
 | Desktop | Verhalten mit der neuen PWA |
 |---|---|
-| ohne Teil 3 | Änderung gegen einen Stempel in der Zukunft verliert still (Möglichkeit A), hängt aber nicht mehr fest |
+| ohne Teil 3, Änderung | wird sichtbar abgelehnt, wie heute |
+| ohne Teil 3, Löschung | wird sichtbar abgelehnt, hängt aber nicht mehr fest: der nächste Abgleich zeigt die Reservierung wieder, löschen lässt sie sich am Desktop |
 | ohne Teil 4 | legt für unbekannte Krankheitstage einen Tombstone an, bis zur nächsten Kompaktierung |
 
-Eine noch gecachte alte PWA gegen einen neuen Desktop verhält sich wie heute.
+Eine noch gecachte alte PWA profitiert von Teil 3 sofort: Sie sendet schon „alter Stempel + 1 s“.
 
 ## Tests
 
 Jeder Test muss ohne die zugehörige Änderung rot sein.
 
 **PWA (`pwa/test/store.test.js`)**
-- Speichern und Löschen einer Reservierung mit Desktop-Stempel zwei Stunden in der Zukunft senden die aktuelle Zeit.
+- Reservierung mit Desktop-Stempel zwei Stunden in der Zukunft: Speichern und Löschen senden „alter Stempel + 1 s“.
+- Nie bestätigte Reservierung mit eigenem Stempel in der Zukunft: Speichern und Löschen senden die aktuelle Zeit.
 - Löschen einer abgelehnten, nie bestätigten Reservierung sendet einen Tombstone (ersetzt den Test, der das lokale
   Verwerfen festhält).
 - Eine abgelehnte Löschung verschwindet lokal, zählt weder als „abgelehnt“ noch als „nicht übertragen“, und die
@@ -97,16 +110,20 @@ Jeder Test muss ohne die zugehörige Änderung rot sein.
 - #584 mit zwei Tabs über einem gemeinsamen Backend, für einen Tag und eine Reservierung: Der Stand des zweiten Tabs
   bleibt und gilt als „nicht übertragen“.
 
-**Desktop (`tests/test_reservations.py`, `tests/test_mobile_sick.py`)**
-- `merge_phone` mit Stempel hinter `ceiling`: Ändern und Löschen gewinnen, Stempel ist der alte plus eine Sekunde.
-- Dieselbe Anfrage ein zweites Mal ändert nichts und schreibt nicht.
-- Stempel genau auf `ceiling`: die bisherige Regel gilt.
+**Desktop (`tests/test_mobile_reservations.py`, `tests/test_reservations.py`, `tests/test_mobile_sick.py`)**
+- `parse_reservations` mit gespeichertem Stempel in der Zukunft: alter Stempel + 1 s wird angenommen, mehr als 15
+  Minuten darüber abgelehnt.
+- Gespeicherter Stempel normal, fehlend oder unlesbar: bisherige Regel, auch genau an der Grenze.
+- `merge_phone` danach: Ändern und Löschen gewinnen, dieselbe Anfrage ein zweites Mal ändert nichts.
 - Eine so gelöschte Reservierung übersteht `merge_reservations`, der Termin steht zum Löschen an.
+- Die Route reicht die gespeicherten Stempel durch (verschlüsselter Abgleich in `tests/test_mobile_routes.py`).
 - Tombstone für einen unbekannten Krankheitstag wird verworfen, für einen bekannten übernommen.
 
 **Ende zu Ende (echte PWA-Logik gegen `perform_sync`)**
-- `tests/test_mobile_reservation_clear_e2e.py`: Reservierung mit Stempel in der Zukunft am Handy löschen; nach einem
-  Abgleich ist sie auf beiden Seiten weg, nach einem zweiten auch.
+- `tests/test_mobile_reservation_clear_e2e.py`, **neuer Desktop**: Reservierung mit Stempel in der Zukunft am Handy
+  löschen und ändern; nach einem Abgleich stimmen beide Seiten überein, nach einem zweiten auch.
+- Ebenda, **Desktop vor dem Release** (ohne `stored_stamps`): Die Löschung wird abgelehnt, danach ist nichts „nicht
+  übertragen“, und der nächste Abgleich zeigt die Reservierung wieder.
 - `tests/test_mobile_sick_e2e.py`: entfernter Krankheitstag nach verlorener Antwort bleibt entfernt.
 
 ## Doku
@@ -115,7 +132,7 @@ Jeder Test muss ohne die zugehörige Änderung rot sein.
   Krankheitstag kommt zurück). Neu: Krankheitstage mit Stempel in der Zukunft (s. unten).
 - `pwa/CLAUDE.md`: „Löschen“ bei Reservierungen, „Version ab 1“ und „Bekannte Grenze“ bei Krankheitstagen, der Satz zu
   `dirty_version` unter „Mehrere Tabs“.
-- `src/CLAUDE.md`: `merge_phone` (`ceiling`) und `phone_records`.
+- `src/CLAUDE.md`: Zukunftsprüfung der Reservierungen (`stored_stamps`) und `phone_records`.
 
 ## Nicht Teil
 
