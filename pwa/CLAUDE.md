@@ -394,12 +394,14 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
 - **Die Antwort gilt für gesendete Tage.** Der Desktop darf seinen unveränderten Datensatz behalten, der Stempel in der
   Antwort kann deshalb älter sein als der gesendete.
 - **Fehler** mit Präfix „Krankheit YYYY-MM-DD:“ ordnet die PWA dem Tag mit `dayKind 'sick'` zu.
-- **Version ab 1.** Vom Desktop stammende Reservierungen und Krankheitstage tragen `synced_version` ≥ 1, ein nie
-  abgeglichener lokaler Datensatz `synced_version` 0. Deshalb sendet das Entfernen eines abgeglichenen Krankheitstags
-  einen Tombstone, ein nie abgeglichener wird nur lokal verworfen. Reservierungen schreiben beim Löschen immer einen
-  Tombstone, außer abgelehnt und nie bestätigt (s. „Reservierungen“, Punkt „Löschen“).
-- **Bekannte Grenze.** Geht die Antwort verloren, kann ein entfernter Tag einmal zurückkommen: `synced_version 0` beweist
-  nicht, dass der Desktop ihn nie kannte. Erneutes Entfernen hält (`docs/known-limitations.md`).
+- **Entfernen schreibt immer einen Tombstone** (#566), wie bei den Reservierungen (dort Punkt „Löschen“), auch für einen nie
+  bestätigten Tag: `synced_version` 0 beweist nicht, dass der Desktop ihn nicht kennt (Antwort verloren, Anfrage
+  unterwegs). Einen unbekannten Tag verwirft der Desktop (`phone_records`), ein abgelehntes Entfernen die PWA
+  (`markSickError`).
+- **Version ab 1.** Vom Desktop stammende Reservierungen und Krankheitstage tragen `synced_version` ≥ 1: eine ältere PWA
+  verwirft einen Datensatz mit 0 beim Löschen nur lokal.
+- **Bekannte Grenze.** Trägt ein Krankheitstag am Desktop einen Stempel in der Zukunft, verliert eine Änderung am Handy
+  still, bis die Zeit ihn eingeholt hat (`docs/known-limitations.md`).
 - **Außerhalb des Lesefensters gesperrt** wie die Arbeitszeit (#273), siehe „Krank melden“ unten.
 - **Kein Krankheitsdatum im Debug-Protokoll** (s. „Datenschutz“ unten).
 - **Ende-zu-Ende geprüft** in `tests/test_mobile_sick_e2e.py` über `tests/mobile_sick_probe.mjs`: die echte PWA-Logik gegen

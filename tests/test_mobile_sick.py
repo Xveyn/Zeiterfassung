@@ -301,20 +301,20 @@ def test_phone_records_follow_the_rules_for_minutes_stamps_and_device():
     }
 
 
-def test_a_phone_tombstone_over_a_desktop_tombstone_is_no_change():
+def test_a_phone_tombstone_over_a_desktop_tombstone_or_an_unknown_day_is_no_change():
     parsed = parse({"2026-10-02": tomb(), "2026-10-03": tomb()})
 
     records = mobile_sick.phone_records(
         parsed, desktop_raw={"2026-10-02": _rec(0, deleted=True)}, computed={},
         device_id="phone-0001", floor="2026-10-08T09:00:01Z")
 
-    assert list(records) == ["2026-10-03"]               # unbekannter Tag: geht durch wie bisher
+    assert records == {}
 
 
 def test_a_tombstone_from_the_phone_carries_zero_minutes_even_if_it_sent_some():
     parsed = parse({"2026-10-02": {"modified_at": STAMP, "deleted": True, "minutes": 300}})
 
-    records = mobile_sick.phone_records(parsed, desktop_raw={}, computed={},
+    records = mobile_sick.phone_records(parsed, desktop_raw={"2026-10-02": _rec(300)}, computed={},
                                         device_id="phone-0001", floor="")
 
     assert records["2026-10-02"]["minutes"] == 0 and records["2026-10-02"]["deleted"] is True

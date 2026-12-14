@@ -160,7 +160,8 @@ def phone_records(parsed: Mapping[str, Mapping[str, Any]], *,
     denselben Minuten lebend hat (auch ohne `minutes`), und ein Tombstone über einem
     Desktop-Tombstone. Der Desktop-Datensatz behält so Stempel und Gerät; ein neuer Stempel
     ohne Änderung schlüge im LWW eine gleichzeitige Änderung auf einem anderen Gerät
-    (`SickStore._put_days`/`delete_days`). Der Stempel wird auf `floor` angehoben
+    (`SickStore._put_days`/`delete_days`). Ebenso ein Tombstone für einen unbekannten Tag: es gibt
+    nichts zu löschen, und er reiste als Gesundheitsdatum mit dem Drive-Sync weiter. Der Stempel wird auf `floor` angehoben
     (`last_pull_at + 1 s`, zwei Uhren: Begründung in `mobile_sync._phone_doc`), `device_id`
     kommt aus dem Token. Bei `excluded` ist `floor` leer, weil `perform_sync` der ganzen Anfrage
     eine Untergrenze gibt und die Einträge den Stempel dort für den Self-Heal brauchen;
@@ -171,7 +172,7 @@ def phone_records(parsed: Mapping[str, Mapping[str, Any]], *,
         deleted = bool(day["deleted"])
         current = clean_record(desktop_raw.get(date))
         if deleted:
-            if current is not None and current["deleted"]:
+            if current is None or current["deleted"]:
                 continue
             minutes = 0
         else:

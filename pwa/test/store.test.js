@@ -1994,16 +1994,64 @@ test('a stamp after a desktop stamp ahead of the phone clock stays within what t
   assert.equal(store.sickDays()['2026-10-01'].modified_at, '2026-10-08T12:00:00Z');
 });
 
-test('clearing a sick day the desktop never knew drops it locally', async () => {
+test('clearing a sick day the desktop never confirmed sends a tombstone (#566)', async () => {
+  // `synced_version` 0 beweist nicht, dass der Desktop ihn nie kannte: die Antwort kann verloren gegangen sein.
   const { store, adapter } = await makeSick();
   await store.markSick('2026-10-01', '2026-10-02');
   await store.clearSick(['2026-10-01']);
 
-  assert.deepEqual(Object.keys(store.sickDays()), ['2026-10-02']);
-  assert.deepEqual(Object.keys(store.snapshotSick().sick), ['2026-10-02']);
   const again = new Store(adapter, clock());
   await again.load();
-  assert.deepEqual(Object.keys(again.sickDays()), ['2026-10-02']);
+  for (const one of [store, again]) {
+    const { sick } = one.snapshotSick();
+    assert.equal(sick['2026-10-01']?.deleted, true);
+    assert.equal(sick['2026-10-02'].deleted, false);
+  }
+});
+
+test('a sick day reported again in flight and then removed does not come back (#566)', async () => {
+  const { store } = await makeSick();
+  await store.markSick('2026-10-01', '2026-10-01');
+  const first = sickSnapshot(store);
+  await store.markSick('2026-10-01', '2026-10-01');                  // während der Anfrage erneut gemeldet
+  await store.applyResponse(sickResponse({ '2026-10-01': desktopSick(450) }), first, SICK_TODAY);
+  await store.clearSick(['2026-10-01']);
+
+  const second = sickSnapshot(store);
+  assert.equal(second.sick['2026-10-01']?.deleted, true);
+  await store.applyResponse(sickResponse({}), second, SICK_TODAY);
+  assert.deepEqual(store.sickDays(), {});
+  assert.equal(store.pendingCount(), 0);
+});
+
+test('a sick day removed and reported again before the sync goes out alive', async () => {
+  const { store } = await makeSick();
+  await store.applyResponse(sickResponse({ '2026-10-01': desktopSick(450) }), sickSnapshot(store), SICK_TODAY);
+  await store.clearSick(['2026-10-01']);
+  await store.markSick('2026-10-01', '2026-10-01');
+
+  assert.equal(store.snapshotSick().sick['2026-10-01'].deleted, false);
+  assert.equal(store.sickDays()['2026-10-01'].minutes, null);        // die alten Minuten gelten nicht mehr
+});
+
+test('a rejected sick tombstone is dropped, also one stored by an older version', async () => {
+  const known = { '2026-10-01': desktopSick(450) };
+  const { store } = await makeSick();
+  await store.applyResponse(sickResponse(known), sickSnapshot(store), SICK_TODAY);
+  await store.clearSick(['2026-10-01']);
+  const { sickVersions } = store.snapshotSick();
+  await store.markSickError('2026-10-01', 'Krankheit 2026-10-01: abgelehnt', sickVersions['2026-10-01']);
+
+  assert.deepEqual(store.sickDays(), {});
+  assert.deepEqual([store.errorCount(), store.pendingCount()], [0, 0]);
+
+  for (const remote of [known, {}]) {
+    await store.setMeta({ sick: { '2026-10-01': { minutes: 0, modified_at: '2026-10-08T12:00:00Z', deleted: true,
+      dirty_version: 2, synced_version: 1, error: 'abgelehnt' } } });
+    await store.applyResponse(sickResponse(remote), sickSnapshot(store), SICK_TODAY);
+    assert.deepEqual(Object.values(store.sickDays()).map((day) => day.deleted), Object.keys(remote).map(() => false));
+    assert.deepEqual([store.errorCount(), store.pendingCount()], [0, 0]);
+  }
 });
 
 test('clearing a sick day from the desktop makes a dirty tombstone; clearing again is a no-op', async () => {
@@ -2100,14 +2148,14 @@ test('a sick day dropped while the request was in flight, but taken by the deskt
   const { store } = await makeSick();
   await store.markSick('2026-10-01', '2026-10-01');
   const inFlight = sickSnapshot(store);
-  await store.clearSick(['2026-10-01']);                              // nie bestätigt: nur lokal verworfen
-  assert.deepEqual(store.sickDays(), {});
+  await store.clearSick(['2026-10-01']);
+  const cleared = store.sickDays()['2026-10-01'];
+  assert.equal(cleared?.deleted, true);
 
-  await store.applyResponse(sickResponse({ '2026-10-01': desktopSick(450, { modified_at: '2026-10-08T12:00:01Z' }) }),
-    inFlight, SICK_TODAY);
+  await store.applyResponse(sickResponse({ '2026-10-01': desktopSick(450) }), inFlight, SICK_TODAY);
 
-  assert.equal(store.sickDays()['2026-10-01'].deleted, true);
-  assert.deepEqual(store.snapshotSick().sick, { '2026-10-01': { modified_at: '2026-10-08T12:00:02Z', deleted: true } });
+  assert.deepEqual(store.sickDays()['2026-10-01'], cleared);
+  assert.deepEqual(store.snapshotSick().sick, { '2026-10-01': { modified_at: '2026-10-08T12:00:01Z', deleted: true } });
 });
 
 test('a clean sick day the answer no longer lists goes inside the window and far outside, not at its edge', async () => {
@@ -2189,7 +2237,7 @@ test('a rejected sick day before the window is cleaned up; an unsent one there a
 
 test('without the capability clearing sick days is refused and deletes nothing locally', async () => {
   const { store } = await makeSick();
-  await store.markSick('2026-10-01', '2026-10-02');                 // nie bestätigt: würde lokal verworfen
+  await store.markSick('2026-10-01', '2026-10-02');
   await store.applyResponse(sickResponse({ '2026-09-20': desktopSick(480) }), { entries: {}, versions: {} }, SICK_TODAY);
   await store.setMeta({ sick_capable: false });
   const before = store.sickDays();
@@ -2339,7 +2387,8 @@ bothModes('clearing and rejecting sick days build on the stored days', async () 
   await a.markSickError('2026-10-02', 'Krankheit 2026-10-02: kaputt', 1);
 
   const days = (await fresh(backend)).sickDays();
-  assert.deepEqual(Object.keys(days).sort(), ['2026-10-02', '2026-10-05']);
+  assert.deepEqual(Object.entries(days).sort().map(([date, day]) => [date, day.deleted]),
+    [['2026-10-01', true], ['2026-10-02', false], ['2026-10-05', false]]);
   assert.equal(days['2026-10-02'].error, 'Krankheit 2026-10-02: kaputt');
 });
 

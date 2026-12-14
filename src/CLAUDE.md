@@ -594,7 +594,8 @@ Minuten ist kein Inhalt).
   bestimmt die Minuten noch), `today` als lokales Datum des Desktops. Schickt das
   Handy `minutes` doch, gelten sie (das Protokoll erlaubt es, die PWA tut es nicht). **Unveränderte Tage bleiben weg**
   (`phone_records`): ein lebender Tag, den der Desktop mit denselben Minuten lebend hat (auch ohne `minutes`), und ein
-  Tombstone über einem Desktop-Tombstone; der Desktop-Datensatz behält Stempel und Gerät, sonst schlüge eine wiederholte
+  Tombstone über einem Desktop-Tombstone oder für einen unbekannten Tag (nichts zu löschen, er reiste sonst als
+  Gesundheitsdatum mit dem Drive-Sync weiter); der Desktop-Datensatz behält Stempel und Gerät, sonst schlüge eine wiederholte
   Anfrage eine gleichzeitige Änderung auf einem anderen Gerät (wie `SickStore._put_days`/`delete_days`). `_phone_doc` setzt
   den Bereich `sick` nur mit Tagen, die Stempel wie bei den Einträgen auf `last_pull_at + 1 s` angehoben (außer bei
   `excluded`); der Merge ist `sync.merge` (LWW je Tag, keine Konflikte, kein Self-Heal), `build_local_doc` **und**

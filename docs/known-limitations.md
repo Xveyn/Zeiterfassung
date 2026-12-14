@@ -996,9 +996,10 @@ Die Slots eines Tages stehen chronologisch, nach Kategorie oder in einer eigenen
   kommt nur ihr Tombstone an: der Tag wird aus der Standardzeit bzw. dem Durchschnitt vorbelegt, nicht aus der
   Reservierung. Eine Reservierung, die das Handy lebend mitschickt, zählt dagegen schon, ebenso die Ist-Zeiten derselben
   Anfrage.
-- **Nach einer verlorenen Antwort kann ein am Handy entfernter Krankheitstag einmal zurückkommen.** Die Web-App verwirft
-  einen nie abgeglichenen Tag nur lokal; `synced_version 0` beweist aber nicht, dass der Desktop ihn nie kannte, wenn
-  die Antwort auf den Abgleich verloren ging. Erneutes Entfernen hält.
+- **Ein Krankheitstag mit einem Stempel in der Zukunft lässt sich am Handy vorerst nicht ändern oder entfernen.** Trägt er
+  am Desktop einen solchen Stempel (die Uhr eines Geräts ging beim Speichern vor), verliert die Änderung am Handy beim
+  Abgleich ohne Hinweis, und der Tag steht wieder da, bis die Uhrzeit den Stempel eingeholt hat. Am Desktop lässt er
+  sich ändern; mit Drive-Sync kann ihn dort ein anderes Gerät aus demselben Grund zurückbringen.
 - **„Krankheit entfernen“ in der Web-App entfernt nur die Tage, die das Handy kennt.** Das Handy hält Krankheitstage nur
   in seinem Lesefenster (standardmäßig die letzten 90 Tage, dazu 14 Tage voraus). Beginnt ein Block vor dem Fenster
   (oder endet er dahinter), entfernt das Handy nur den Teil darin; die Tage davor bzw. danach bleiben am Desktop krank

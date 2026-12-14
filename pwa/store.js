@@ -1183,9 +1183,11 @@ export class Store {
     });
   }
 
-  /** „Krankheit entfernen“: ein Tombstone je lebendem Tag aus `dates`, den der nächste Abgleich überträgt. Einen
-   *  Tag, den der Desktop nie bestätigt hat (`synced_version` 0), verwirft das Handy nur lokal. Wirft ohne Fähigkeit
-   *  des Desktops: lokal Gespeichertes wird dann nie gelöscht. Gerechnet wird auf den gespeicherten Krankheitstagen. */
+  /** „Krankheit entfernen“: ein Tombstone je lebendem Tag aus `dates`, den der nächste Abgleich überträgt, auch für
+   *  einen nie bestätigten Tag: der Desktop kann ihn trotzdem kennen (Antwort verloren, oder die Anfrage ist
+   *  unterwegs), lokal verworfen käme er zurück (#566). Einen Tombstone für einen unbekannten Tag verwirft der
+   *  Desktop. Wirft ohne Fähigkeit des Desktops: lokal Gespeichertes wird dann nie gelöscht. Gerechnet wird auf den
+   *  gespeicherten Krankheitstagen. */
   async clearSick(dates) {
     await this.updateMeta((fresh) => {
       if (!fresh.sick_capable) {
@@ -1197,10 +1199,6 @@ export class Store {
         const old = Object.hasOwn(sick, date) ? sick[date] : null;
         if (!old || old.deleted) continue;
         changed = true;
-        if (old.synced_version === 0) {
-          delete sick[date];
-          continue;
-        }
         sick[date] = {
           minutes: 0, modified_at: this._sickStamp(old.modified_at), deleted: true,
           dirty_version: old.dirty_version + 1, synced_version: old.synced_version, error: null,
@@ -1228,13 +1226,17 @@ export class Store {
     return { sick, sickVersions };
   }
 
-  /** Markiert einen Krankheitstag als abgelehnt, nur in der gesendeten Version (wie `markDayError`). */
+  /** Markiert einen Krankheitstag als abgelehnt, nur in der gesendeten Version (wie `markDayError`). Ein abgelehntes
+   *  Entfernen entfällt dagegen, aus demselben Grund wie bei `markReservationError`. */
   async markSickError(date, message, version) {
     await this.updateMeta((fresh) => {
       const record = Object.hasOwn(fresh.sick, date) ? fresh.sick[date] : null;
       if (!record) return null;
       if (version !== undefined && record.dirty_version !== version) return null;
-      return { sick: { ...fresh.sick, [date]: { ...record, error: String(message) } } };
+      const sick = { ...fresh.sick };
+      if (record.deleted) delete sick[date];
+      else sick[date] = { ...record, error: String(message) };
+      return { sick };
     });
   }
 
@@ -1242,11 +1244,13 @@ export class Store {
    *  bleibt alles, wie es ist: nichts bestätigt, nichts gelöscht. Sonst gelten die Regeln der Tage: ein gesendeter,
    *  unveränderter Tag wird vom Stand des Desktops ersetzt (samt Minuten), ein seither geänderter bleibt; ein
    *  sauberer Tag, den die Antwort nicht nennt, entfällt im inneren Fenster und weit außerhalb; ein gesendeter,
-   *  unveränderter ohne Antwort ist erledigt. Ein Tag vom Desktop beginnt bei Version 1, damit `synced_version` 0
-   *  nur „nie bestätigt“ heißt (`clearSick`). */
+   *  unveränderter ohne Antwort ist erledigt. Ein Tag vom Desktop beginnt bei Version 1: einen mit `synced_version` 0
+   *  verwirft eine ältere PWA (offener Tab, Rollback von Pages) beim Entfernen nur lokal, er käme zurück. */
   _applySick(parsed, snapshot, { innerFrom, innerTo, pruneBefore, pruneAfter }) {
-    const current = this._meta.sick;
-    if (parsed.sick_days !== true || !isObject(parsed.sick)) return current;
+    if (parsed.sick_days !== true || !isObject(parsed.sick)) return this._meta.sick;
+    // Ein abgelehntes Entfernen, das eine ältere PWA noch als solches gespeichert hat, ginge nie wieder hinaus.
+    const current = Object.fromEntries(Object.entries(this._meta.sick)
+      .filter(([, record]) => !(record.error && record.deleted)));
     const remote = parsed.sick;
     const sentVersions = snapshot.sickVersions ?? {};
     const next = { ...current };
@@ -1254,14 +1258,6 @@ export class Store {
       const record = Object.hasOwn(current, date) ? current[date] : null;
       const sent = sentVersions[date];
       if (record && isDirty(record) && sent !== record.dirty_version) continue;
-      if (!record && sent !== undefined && !entry.deleted) {
-        // Während der Anfrage lokal verworfen (`clearSick`, nie bestätigt), der Desktop hat ihn aber angenommen:
-        // ohne Tombstone käme der Tag als lebend zurück. Das greift auch, wenn der Desktop den Tag schon vorher lebend
-        // hatte: das Verwerfen ist die letzte Handlung des Nutzers und gilt als seine Absicht.
-        next[date] = { minutes: 0, modified_at: this._sickStamp(entry.modified_at), deleted: true,
-          dirty_version: sent + 1, synced_version: sent, error: null };
-        continue;
-      }
       const version = record ? record.dirty_version : 1;
       next[date] = { minutes: entry.minutes, modified_at: entry.modified_at, deleted: entry.deleted,
         dirty_version: version, synced_version: version, error: null };
