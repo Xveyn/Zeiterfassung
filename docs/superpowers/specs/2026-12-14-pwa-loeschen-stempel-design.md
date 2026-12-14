@@ -1,0 +1,126 @@
+# PWA: Löschen und Ändern kommen sicher am Desktop an (#566, #565, #610, #584)
+
+## Ziel
+
+Wer am Handy eine Reservierung oder einen Krankheitstag löscht oder ändert, soll sich darauf verlassen können: Die
+Eingabe kommt am Desktop an und bleibt, oder das Handy zeigt, dass sie nicht angenommen wurde. Heute gibt es vier Wege,
+auf denen das nicht stimmt:
+
+| Issue | Was passiert |
+|---|---|
+| #566 | Ein entfernter Krankheitstag kommt zurück, wenn der Desktop ihn schon kannte, das Handy aber nie eine Bestätigung bekam. |
+| #565 | Trägt die Reservierung des Desktops einen Stempel in der Zukunft, wird jede Änderung am Handy abgelehnt. Eine abgelehnte Löschung hängt unsichtbar fest, bis der Tag vergangen ist. |
+| #610 | Eine abgelehnte, nie bestätigte Reservierung verwirft das Handy beim Löschen nur lokal; kannte der Desktop eine frühere Fassung, kommt sie zurück. |
+| #584 | Speichert ein zweiter Tab denselben Tag während eines Abgleichs mit derselben Versionsnummer, ersetzt die Antwort diesen Stand. |
+
+**Nicht Ziel:** neue Oberfläche, ein Feld auf dem Draht (`PROTOCOL` bleibt 2) oder eine Änderung am Ablauf des Abgleichs.
+
+## Möglichkeiten für #565
+
+Beispiel: Es ist 10:00 Uhr, die Reservierung des Desktops trägt 12:00, weil seine Uhr beim Speichern vorging.
+
+- **A: nur eine Grenze für den Stempel am Handy.** Die Änderung wird angenommen, verliert aber gegen 12:00. Die Eingabe
+  geht still verloren, bis die echte Zeit den Stempel eingeholt hat. Kleinste Lösung.
+- **B: A und ein Hinweis am Handy.** Ehrlich, aber ändern muss man die Reservierung weiter am Desktop.
+- **C: A und eine Regel am Desktop.** Liegt sein eigener Stempel mehr als 15 Minuten in der Zukunft, ist er sicher falsch,
+  und die Änderung des Handys gewinnt. Wirkt erst mit dem nächsten Desktop-Release.
+
+**Entschieden: C**, abgesichert mit Tests. Es behebt die Ursache und braucht am Desktop nur wenige Zeilen.
+
+## Lösung
+
+### 1. Stempel am Handy (`pwa/store.js`, #565)
+
+- Reservierungen nutzen dieselbe Grenze wie Krankheitstage und fremde Ist-Tage (`_stampAfter(previous, true)`), beim
+  Speichern und beim Löschen.
+- Läge der neue Stempel mehr als 14 Minuten vor der Uhr des Handys, gilt künftig **die aktuelle Zeit** statt „jetzt +
+  14 Minuten“. „Jetzt + 14“ gewinnt gegen den fernen Stempel ohnehin nie, wird aber abgelehnt, sobald die Handy-Uhr
+  gut eine Minute vorgeht. Das gilt für alle drei Arten von Datensätzen, weil sie den Helfer teilen.
+
+### 2. Löschen geht immer hinaus (`pwa/store.js`, #566, #610)
+
+- `clearReservation` und `clearSick` schreiben immer einen Tombstone. Die beiden Ausnahmen („abgelehnt und nie
+  bestätigt“, „nie bestätigt“) entfallen, ebenso der Zweig „unterwegs entfernt“ in `_applySick`, den danach kein Weg
+  dieser PWA mehr auslöst.
+- **Eine abgelehnte Löschung wird verworfen** statt als „abgelehnt“ behalten (`markReservationError`, `markSickError`).
+  Der Abgleich meldet den Grund wie heute, der nächste zeigt wieder den Stand des Desktops, und man kann erneut löschen.
+- Schon festhängende abgelehnte Löschungen räumt die nächste angewandte Antwort auf.
+
+### 3. Regel am Desktop (`src/reservations.py::merge_phone`, #565)
+
+- Neuer Parameter `ceiling`, das Gegenstück zu `floor`: der späteste glaubwürdige Stempel, Empfangszeit plus
+  `CLOCK_SKEW_LIMIT` (15 Minuten). `perform_sync` übergibt ihn.
+- Liegt der gespeicherte Stempel dahinter, gewinnt die Änderung des Handys, sofern sich der Inhalt unterscheidet. Bei
+  gleichem Inhalt passiert nichts; dieselbe Anfrage zweimal bleibt damit wirkungslos.
+- Der übernommene Tag bekommt den alten Stempel plus eine Sekunde. Mit der Empfangszeit hielte der Abgleich mit dem
+  Google-Kalender den Termin (Stempel 12:00) für neuer und holte eine gelöschte Reservierung zurück (nachgestellt).
+- **Preis:** Hatte das Handy den Stand des Desktops noch nicht gesehen, gewinnt es trotzdem. Reservierungen kennen
+  keinen Konflikt, und der Stempel sagt in diesem Fall nichts über die Reihenfolge.
+
+### 4. Krankheits-Löschung für unbekannte Tage (`src/mobile_sick.py::phone_records`, Folge von #566)
+
+Der Desktop verwirft eine Löschung für einen Tag, den er nicht kennt, wie bei den Reservierungen. Heute legte er dafür
+einen Tombstone an. Mit Teil 2 entstünde der auch für einen Tag, der am Handy nur versehentlich krank gemeldet und vor
+dem ersten Abgleich wieder entfernt wurde, und er ginge mit dem Drive-Sync weiter. Das sind Gesundheitsdaten ohne Zweck.
+
+### 5. „Gesendet und unverändert“ (`pwa/store.js`, #584)
+
+Ein gesendeter Tag gilt nur dann als unverändert, wenn Versionsnummer **und** `modified_at` dem gesendeten Stand
+entsprechen. Das betrifft alle vier Stellen in `_responseOps` und `_applyReservations` (Antwort nennt den Tag, Antwort
+nennt ihn nicht). Bei einer Abweichung bleibt der lokale Stand und geht mit dem nächsten Abgleich hinaus. Übrig bleibt
+eine Kollision innerhalb derselben Sekunde.
+
+## Alte und neue Stände nebeneinander
+
+Die PWA ist mit dem Merge live, der Desktop erst mit dem nächsten Release.
+
+| Desktop | Verhalten mit der neuen PWA |
+|---|---|
+| ohne Teil 3 | Änderung gegen einen Stempel in der Zukunft verliert still (Möglichkeit A), hängt aber nicht mehr fest |
+| ohne Teil 4 | legt für unbekannte Krankheitstage einen Tombstone an, bis zur nächsten Kompaktierung |
+
+Eine noch gecachte alte PWA gegen einen neuen Desktop verhält sich wie heute.
+
+## Tests
+
+Jeder Test muss ohne die zugehörige Änderung rot sein.
+
+**PWA (`pwa/test/store.test.js`)**
+- Speichern und Löschen einer Reservierung mit Desktop-Stempel zwei Stunden in der Zukunft senden die aktuelle Zeit.
+- Löschen einer abgelehnten, nie bestätigten Reservierung sendet einen Tombstone (ersetzt den Test, der das lokale
+  Verwerfen festhält).
+- Eine abgelehnte Löschung verschwindet lokal, zählt weder als „abgelehnt“ noch als „nicht übertragen“, und die
+  nächste Antwort bringt den Stand des Desktops; für Reservierung und Krankheitstag.
+- Ein bereits gespeicherter abgelehnter Tombstone wird mit der nächsten Antwort aufgeräumt.
+- Krankheitstag: gemeldet, während der Anfrage erneut gemeldet, danach entfernt; er kommt nicht zurück (Ablauf aus
+  #566). Ebenso nach einer verlorenen Antwort.
+- #584 mit zwei Tabs über einem gemeinsamen Backend, für einen Tag und eine Reservierung: Der Stand des zweiten Tabs
+  bleibt und gilt als „nicht übertragen“.
+
+**Desktop (`tests/test_reservations.py`, `tests/test_mobile_sick.py`)**
+- `merge_phone` mit Stempel hinter `ceiling`: Ändern und Löschen gewinnen, Stempel ist der alte plus eine Sekunde.
+- Dieselbe Anfrage ein zweites Mal ändert nichts und schreibt nicht.
+- Stempel genau auf `ceiling`: die bisherige Regel gilt.
+- Eine so gelöschte Reservierung übersteht `merge_reservations`, der Termin steht zum Löschen an.
+- Tombstone für einen unbekannten Krankheitstag wird verworfen, für einen bekannten übernommen.
+
+**Ende zu Ende (echte PWA-Logik gegen `perform_sync`)**
+- `tests/test_mobile_reservation_clear_e2e.py`: Reservierung mit Stempel in der Zukunft am Handy löschen; nach einem
+  Abgleich ist sie auf beiden Seiten weg, nach einem zweiten auch.
+- `tests/test_mobile_sick_e2e.py`: entfernter Krankheitstag nach verlorener Antwort bleibt entfernt.
+
+## Doku
+
+- `docs/known-limitations.md`: die beiden behobenen Grenzen entfallen (abgelehnte Reservierung kommt zurück, entfernter
+  Krankheitstag kommt zurück). Neu: Krankheitstage mit Stempel in der Zukunft (s. unten).
+- `pwa/CLAUDE.md`: „Löschen“ bei Reservierungen, „Version ab 1“ und „Bekannte Grenze“ bei Krankheitstagen, der Satz zu
+  `dirty_version` unter „Mehrere Tabs“.
+- `src/CLAUDE.md`: `merge_phone` (`ceiling`) und `phone_records`.
+
+## Nicht Teil
+
+- **Krankheitstage mit einem Desktop-Stempel in der Zukunft.** Dort verliert eine Änderung des Handys weiter still. Sie
+  laufen über `sync.merge`, das auch der Drive-Sync nutzt.
+- **Löschen am Desktop selbst.** `ReservationStore.delete` und `save` stempeln mit der aktuellen Zeit. Trägt der
+  Kalendertermin eine spätere, holt ihn der Kalender-Abgleich zurück. Gleiche Ursache, eigenes Issue.
+- **Unbedingte Schreibwege veralteter Tabs** bleiben, wie in #549 entschieden.
