@@ -547,7 +547,10 @@ Minuten ist kein Inhalt).
   `accept_reservations` (die Route übergibt `reservations_active`; bei ausgeschaltetem Schalter werden sie ignoriert, nicht
   abgelehnt) und prüft sie über `mobile_reservations.parse_reservations` (Tage vor heute entfallen still — sie würden sonst
   mit der Zeit jeden Abgleich sperren —, hinter heute + 365 ist `422 invalid_entry` und lehnt die ganze Anfrage ab; Slot-Regeln
-  der Ist-Zeiten, nie `gcal_event_id`/`send_reminder_minutes`).
+  der Ist-Zeiten, nie `gcal_event_id`/`send_reminder_minutes`). Ein Stempel darf höchstens 15 Minuten in der Zukunft
+  liegen, gemessen am späteren Wert aus der Uhr des Desktops und dem **gespeicherten Stempel des Tages** (`stored_stamps`,
+  von der Route über `mobile_reservations.day_stamps` übergeben): ging eine Uhr beim Speichern vor, kann das Handy den
+  Stempel nur überbieten, und jede Änderung wäre sonst abgelehnt (#565).
   Der Merge ist `ReservationStore.merge_phone` im selben `data_lock` wie die Ist-Zeiten: LWW, Kalender-Ids und
   Sende-Erinnerung bleiben per Index erhalten. **Zwei Uhren:** der Stempel des Handys wird auf `last_pull_at + 1 s` angehoben
   (wie `_phone_doc`), und ein gewonnener Tag bekommt mindestens den Empfangszeitpunkt — der Kalender-Abgleich
