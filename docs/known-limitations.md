@@ -676,6 +676,10 @@ Augenhöhe mit den anderen beiden Plattformen.
   eines Geräts ging beim Speichern vor, #565). Neue Zeiten markiert die Web-App als abgelehnt. Eine abgelehnte Löschung
   verwirft sie: die Reservierung erscheint nach dem nächsten Abgleich wieder und lässt sich am Desktop löschen. Ein
   neuerer Desktop nimmt beides an.
+- **Am Desktop gelöschte oder geänderte Reservierung mit Google-Kalender kann zurückkommen, wenn ihr Termin einen Stempel
+  in der Zukunft trägt.** Der Desktop stempelt die Änderung mit der aktuellen Zeit; der Kalender-Abgleich hält den Termin
+  dann für neuer und holt den alten Stand zurück, bis die Uhrzeit den Stempel eingeholt hat. Am Handy geändert oder
+  gelöscht passiert das nicht, dort überbietet die Änderung den Stempel (#565).
 
 ## Handy trennen (#499): bekannte Grenzen
 
