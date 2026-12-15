@@ -9,6 +9,14 @@
 - [ ] Verhaltensänderung ist durch einen Test abgedeckt (bei Bugfixes: der Test reproduziert den Fehler)
 - [ ] Doku mitgezogen, falls nötig (README, `CLAUDE.md`, `src/CLAUDE.md`)
 
+## Im Pre-Release prüfen
+
+<!-- Was CI und lokale Tests nicht abdecken und vor dem Release am gebauten
+Programm geprüft werden muss, je Plattform (Windows, Linux mit Desktop-Umgebung,
+macOS, Handy). „Nichts“, wenn die Tests alles abdecken. Daraus entsteht die
+Checkliste des Release-Issues. Unabhängig vom Abschnitt „Plattform“ unten,
+der einen Pre-Release schon vor dem Merge verlangt. -->
+
 ## Plattform
 
 - [ ] Die Änderung wirkt sich **nur** auf macOS und/oder Linux aus

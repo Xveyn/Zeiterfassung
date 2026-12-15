@@ -367,7 +367,7 @@ bewährt hat:
   PR lokal durch; „sollte funktionieren“ zählt nicht.
 - **Nichts behaupten, was nicht geprüft ist.** Was sich nicht verifizieren ließ
   (andere Plattform, UI ohne automatisierten Test), steht im PR unter
-  „Hinweise“. Betrifft die Änderung nur macOS oder Linux, wird vor dem Merge
+  „Im Pre-Release prüfen“. Betrifft die Änderung nur macOS oder Linux, wird vor dem Merge
   ein Pre-Release dafür vorgeschlagen (siehe [`CLAUDE.md`](CLAUDE.md#plattformspezifische-prs--pre-release-vorschlagen)).
   Das Gleiche gilt für Zahlen, Pfade und Funktionsnamen in Doku und PR-Text:
   gegen den Code prüfen, nicht aus dem Gedächtnis übernehmen.

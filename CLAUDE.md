@@ -23,25 +23,80 @@ Die App muss als Modul gestartet werden (`python -m src.main`), nicht als Script
 Releases werden automatisch von `.github/workflows/release.yml` erzeugt, sobald ein PR nach `master` gemerged wird, der ein `release:major`, `release:minor` oder `release:patch` Label trägt.
 
 Ablauf vor dem Merge:
-1. `src/version.py` im PR auf die neue Version setzen (z.B. `VERSION = "1.5.0"`).
+1. Release-Issue aus der Vorlage anlegen, sobald das Release ansteht (s.
+   „Release-Issue“), und den Pre-Release bauen und prüfen, solange
+   `src/version.py` noch die Version des letzten Releases trägt (sonst bricht
+   der `pre-check` ab, s. „Pre-Releases“). Der Release-PR trägt danach nur
+   Version, CHANGELOG, README und Screenshots, damit der geprüfte Stand der
+   veröffentlichte ist.
+2. `src/version.py` im PR auf die neue Version setzen (z.B. `VERSION = "1.5.0"`).
    Die Handy-PWA hat keine eigene Versionsnummer, hier ist nichts zu bumpen: ihre
    Build-Kennung ist `N/X.Y.Z (sha)` (N = Commits unter `pwa/` seit dem letzten
    echten Release, X.Y.Z = dessen Version), und ein Release setzt N zurück.
    Nach dem Release stößt der `publish`-Job `pages.yml` neu an, damit die
    Kennung sofort stimmt (der Release-PR deployt beim Merge noch mit altem Anker,
    und ein mit `GITHUB_TOKEN` gepushter Tag löst selbst nichts aus).
-2. `CHANGELOG.md` im PR aktualisieren. **Pflicht, nicht Kür:** dieser Abschnitt
+3. `CHANGELOG.md` im PR aktualisieren. **Pflicht, nicht Kür:** dieser Abschnitt
    *ist* der Body des GitHub-Releases (s. „Release-Body = CHANGELOG-Abschnitt"),
    der `pre-check`-Job bricht ohne ihn ab.
-3. `python scripts/resolve_readme_version.py` laufen lassen — ersetzt die
+4. `python scripts/resolve_readme_version.py` laufen lassen — ersetzt die
    README-Platzhalter `--VERSION--` durch die eben gesetzte Version (s.
    „README-Zeilen für Unveröffentlichtes markieren") und benennt Screenshots
    mit Platzhalter im Namen um (`docs/screenshots/README.md`). Vergisst man es, hält
    der `readme-version`-Check den PR an.
-4. Passendes `release:*` Label am PR setzen (Label steuert nur den Trigger, nicht die Versionsnummer).
-5. PR mergen — Workflow liest die Version aus `src/version.py`, bricht ab falls der Tag `vX.Y.Z` bereits existiert, baut das Installer-Exe und veröffentlicht das Release.
+5. Passendes `release:*` Label am PR setzen (Label steuert nur den Trigger, nicht die Versionsnummer).
+6. PR mergen — der PR-Text trägt `Closes #<Release-Issue>`. Der Workflow liest die Version aus `src/version.py`, bricht ab falls der Tag `vX.Y.Z` bereits existiert, baut das Installer-Exe und veröffentlicht das Release.
 
 Der Workflow pusht **nichts** nach `master`. Versionsbump gehört in den PR.
+
+### Release-Issue
+
+Jedes echte Release hat ein Issue als Checkliste, aus der Vorlage
+`.github/ISSUE_TEMPLATE/release.md`. Claude legt es an, sobald ein Release
+zeitnah ansteht; der Release-PR schließt es. Pre-Releases bekommen keines, sie
+sind Teil der Prüfung.
+
+- **Woraus:** alle PRs seit dem letzten echten Release-Tag. Zuerst ihr
+  Abschnitt „Im Pre-Release prüfen“ (PR-Template), dazu die Plattform-Labels
+  und PR-Kommentare; bei PRs ohne diesen Abschnitt die freien Überschriften
+  wie „Ungeprüft“, „Offen, manuell“, „Nach dem Merge“ oder „Für den nächsten
+  Release-PR“. Geprüft wird **nur, was ein PR anfasst** — kein fester
+  Grundstock. Jeder Punkt nennt seinen PR, Abschnitte ohne Punkte entfallen.
+- **Jeder PR trägt den Abschnitt „Im Pre-Release prüfen“**, notfalls mit
+  „Nichts“ — auch wenn er per `gh pr create --body` entsteht, wo das
+  PR-Template nicht greift.
+- **Nachtragen:** Wird nach dem Anlegen ein weiterer PR gemergt, trägt Claude
+  seine Punkte nach. Ändert er, was im Build landet (`src/`, `assets/`,
+  `requirements.txt`, `scripts/build.py`, `installer.iss`, `docs/datenschutz.md`),
+  braucht es einen neuen Pre-Release, und der erste Punkt unter „Pre-Release“
+  nennt dessen Tag und Commit. PWA- und Relay-PRs sind mit dem Merge live und
+  brauchen keinen; Doku- und Template-PRs auch nicht. Abgehakte Punkte gelten
+  weiter; neu zu prüfen ist, was der nachgetragene PR anfasst, auch wenn ein
+  Punkt dazu schon abgehakt ist.
+- **Häkchen** setzt, wer geprüft hat: der Maintainer bei den Prüfungen an den
+  Geräten, Claude bei dem, was es selbst geprüft hat (CI, Smoke-Test).
+- **Nach dem Release:** Das Issue endet mit dem Merge des Release-PRs. Was erst
+  danach fällig wird, bekommt beim Anlegen ein eigenes Issue, auf das „Nach dem
+  Release fällig“ verweist. Die Aufräum-PRs der CI (CHANGELOG-Archiv,
+  README-Marker) brauchen keinen Punkt, sie stehen in der PR-Liste.
+- **Spiegel:** Die Punkte unter „Release-PR“ in der Vorlage folgen der Liste
+  „Ablauf vor dem Merge“ oben. Wer die Liste ändert, zieht die Vorlage nach.
+
+Aus dem, was ein PR anfasst, folgt die Prüfung im Pre-Release:
+
+| Bereich | Prüfung im Pre-Release |
+|---|---|
+| Drive-Sync | zwei Geräte mit dem Pre-Release: Eintrag auf einem erscheint auf dem anderen, nichts geht verloren |
+| Schema-Wechsel (Store-Dateien, Sync-Doc, Settings) | Pre-Release über die Vorversion mit echten Daten installieren (vorher sichern), Start, Daten vollständig; bei einem Sprung von `SCHEMA_VERSION` Drive-Sync dabei aus, sonst pausieren ältere Geräte (`remote_is_newer`) |
+| Tray | je Plattform bzw. Desktop-Umgebung: ins Tray, zurückholen, Menü, Beenden |
+| Start (`main.py`) | normaler Start und `--minimized` (wie Autostart) |
+| Abhängigkeiten, Build (`requirements.txt`, `scripts/build.py`) | je Plattform: Start, PDF erzeugen, Feiertage im Kalender sichtbar (s. „Build“) |
+| Installer (`installer.iss`) | Windows: Installation über die Vorversion, Deinstallation in einer Sandbox |
+| Selbst-Update (Update-Code: `self_update`, `auto_update`, `updater`) | den geänderten Code führt der **alte** Build aus: von einem Pre-Release, der die Änderung schon enthält, auf einen danach gebauten updaten (notfalls einen zweiten bauen), Vorabversionen an (Windows, Linux) |
+| Selbst-Update (Installer, Build, Assets) | vom letzten Release oder vorigen Pre-Release auf den neuen updaten, Vorabversionen an (Windows, Linux) |
+| Handy-Abgleich, Relay | echtes Handy, im LAN und über den Relay |
+| Google Kalender | Abgleich mit echtem Konto: nichts gelöscht, nichts doppelt |
+| Skalierung, Fenster, Dialoge | an der betroffenen Plattform von Hand |
 
 ### Release-Body = CHANGELOG-Abschnitt
 

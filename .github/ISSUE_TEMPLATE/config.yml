@@ -1,5 +1,6 @@
 # Leere Issues bleiben bewusst erlaubt: der Maintainer legt seine eigenen
-# Aufgaben-Issues formlos an — die Formulare oben sind für Meldungen von außen.
+# Aufgaben-Issues formlos an. Die beiden Formulare sind für Meldungen von außen,
+# release.md ist die Checkliste des Maintainers je Release.
 blank_issues_enabled: true
 contact_links:
   - name: Sicherheitslücke melden
