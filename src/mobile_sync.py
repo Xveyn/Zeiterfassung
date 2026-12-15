@@ -171,11 +171,13 @@ def _parse_entry(date: str, raw: object, now_dt: datetime.datetime) -> dict[str,
 
 
 def parse_request(body: bytes, *, now: str, today: datetime.date | None = None,
-                  accept_reservations: bool = True) -> SyncRequest:
+                  accept_reservations: bool = True,
+                  stored_stamps: Mapping[str, object] | None = None) -> SyncRequest:
     """Body → geprüfte Einträge. `now` ist die Desktop-Zeit (UTC-Text), `today` sein lokales
     Datum (Standard: das UTC-Datum von `now`). Mit `accept_reservations=False` wird das Feld
     `reservations` gar nicht gelesen — ein Desktop mit ausgeschalteten Reservierungen ignoriert
-    es, statt es abzulehnen. `settings` darf nur `categories`/`category_times` enthalten;
+    es, statt es abzulehnen. `stored_stamps`: die Stempel der gespeicherten Reservierungen
+    (`mobile_reservations.day_stamps`). `settings` darf nur `categories`/`category_times` enthalten;
     `sick` wird immer geprüft. Wirft `SyncError`."""
     try:
         data = load_json_body(body)
@@ -208,7 +210,7 @@ def parse_request(body: bytes, *, now: str, today: datetime.date | None = None,
         try:
             reservations = mobile_reservations.parse_reservations(
                 data["reservations"], today=today or now_dt.date(), now_dt=now_dt,
-                parse_utc=_parse_utc, skew_limit=CLOCK_SKEW_LIMIT)
+                parse_utc=_parse_utc, skew_limit=CLOCK_SKEW_LIMIT, stored_stamps=stored_stamps)
         except mobile_reservations.ReservationError as error:
             raise SyncError(422, "invalid_entry", error.message) from None
     settings: dict[str, dict[str, Any]] = {}
@@ -649,8 +651,9 @@ def perform_sync(request: SyncRequest, *, device_id: str, device_name: str,
                 if request.reservations:
                     floor = (mobile_pairing.shift(last_pull_at, datetime.timedelta(seconds=1))
                              if last_pull_at else "")
-                    changed = reservation_store.merge_phone(request.reservations,
-                                                            floor=floor, now=now)
+                    changed = reservation_store.merge_phone(
+                        request.reservations, floor=floor, now=now,
+                        ceiling=mobile_pairing.shift(now, CLOCK_SKEW_LIMIT))
                     if report is not None:
                         report.reservations_changed = changed
         reservations = (mobile_reservations.build_reservations(

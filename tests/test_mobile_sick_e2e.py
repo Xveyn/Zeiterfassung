@@ -73,9 +73,10 @@ def world(tmp_path, monkeypatch):
     phone.close()
 
 
-def sync(world, now, *, capable=True):
+def sync(world, now, *, capable=True, lost=False):
     """Ein Abgleich: Anfrage der PWA → echter Desktop → Antwort in die PWA. Ohne `capable` läuft der Desktop
-    ohne Krankheits-Store: er beachtet `sick` nicht und antwortet ohne `sick_days` und `sick`."""
+    ohne Krankheits-Store: er beachtet `sick` nicht und antwortet ohne `sick_days` und `sick`. Mit `lost` kommt die
+    Antwort nicht beim Handy an."""
     world.clock["now"] = now
     world.phone.call("clock", now=now)
     sent = world.phone.call("request")
@@ -89,7 +90,7 @@ def sync(world, now, *, capable=True):
         categories=["P"], storage=world.storage, settings=world.settings, conflicts_store=world.conflicts,
         base=world.base, now=now, today=TODAY, desktop=DESKTOP, reservation_store=world.reservations,
         sick_store=world.sick if capable else None, vacation_store=world.vacations)))
-    state = world.phone.call("apply", response=response)
+    state = world.phone.call("state") if lost else world.phone.call("apply", response=response)
     return types.SimpleNamespace(sent=sent, response=response, state=state)
 
 
@@ -187,6 +188,36 @@ def test_c_a_sick_day_from_the_desktop_removed_on_the_phone_goes_out_as_tombston
     assert result.sent["sick"] == {TUE: {"modified_at": "2026-10-08T12:15:00Z", "deleted": True}}
     assert desktop_live(world) == {}
     assert result.state["pending"] == 0
+
+
+def remove(world, now, date):
+    world.phone.call("clock", now=now)
+    return world.phone.call("remove", date=date)
+
+
+def test_e_a_day_removed_after_a_lost_answer_stays_removed(world):
+    sync(world, T1)
+    report(world, "2026-10-08T12:05:00Z", THU, THU)
+    sync(world, T2, lost=True)
+    assert list(desktop_live(world)) == [THU]                         # der Desktop kennt ihn, das Handy weiß es nicht
+    remove(world, "2026-10-08T12:15:00Z", THU)
+
+    for now in (T3, T4):
+        result = sync(world, now)
+        assert desktop_live(world) == {}
+        assert result.state["pending"] == 0
+        assert all(day["deleted"] for day in result.state["sick"].values())
+
+
+def test_e_a_day_reported_and_removed_before_the_sync_leaves_no_trace(world):
+    sync(world, T1)
+    report(world, "2026-10-08T12:05:00Z", THU, THU)
+    remove(world, "2026-10-08T12:06:00Z", THU)
+
+    result = sync(world, T2)
+
+    assert world.sick.get_all_raw() == {}
+    assert (result.state["sick"], result.state["pending"]) == ({}, 0)
 
 
 def test_d_without_the_capability_local_sick_days_stay_and_nothing_is_sent(world):

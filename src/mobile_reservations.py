@@ -50,7 +50,7 @@ def _label(date: object) -> str:
 
 def _parse_day(date: str, raw: object, *, today: datetime.date, now_dt: datetime.datetime,
                parse_utc: Callable[[object], datetime.datetime | None],
-               skew_limit: datetime.timedelta) -> dict[str, Any]:
+               skew_limit: datetime.timedelta, stored: object) -> dict[str, Any]:
     label = _label(date)
 
     def bad(reason: str) -> ReservationError:
@@ -72,7 +72,10 @@ def _parse_day(date: str, raw: object, *, today: datetime.date, now_dt: datetime
     modified = parse_utc(raw.get("modified_at"))
     if modified is None:
         raise bad("modified_at muss YYYY-MM-DDTHH:MM:SSZ sein.")
-    if modified - now_dt > skew_limit:
+    # Ein gespeicherter Stempel in der Zukunft stammt von einer Uhr, die vorging. Das Handy kann ihn
+    # nur überbieten: gegen die Uhr gemessen, wäre jede Änderung an dem Tag abgelehnt (#565).
+    latest = max(now_dt, parse_utc(stored) or now_dt)
+    if modified - latest > skew_limit:
         raise bad("modified_at liegt in der Zukunft.")
     slots_raw = raw.get("slots")
     if not isinstance(slots_raw, list):
@@ -99,19 +102,26 @@ def _parse_day(date: str, raw: object, *, today: datetime.date, now_dt: datetime
     return {"slots": slots, "modified_at": str(raw["modified_at"]), "deleted": deleted}
 
 
+def day_stamps(stored: Mapping[str, Mapping[str, Any]]) -> dict[str, object]:
+    """Der gespeicherte `modified_at` je Tag (`ReservationStore.get_all_raw`), ungeprüft."""
+    return {date: day.get("modified_at") for date, day in stored.items()}
+
+
 def parse_reservations(raw: object, *, today: datetime.date, now_dt: datetime.datetime,
                        parse_utc: Callable[[object], datetime.datetime | None],
-                       skew_limit: datetime.timedelta) -> dict[str, dict[str, Any]]:
+                       skew_limit: datetime.timedelta,
+                       stored_stamps: Mapping[str, object] | None = None) -> dict[str, dict[str, Any]]:
     """`reservations` der Anfrage → geprüfte Tage `{ISO: {slots, modified_at, deleted}}`.
     Wirft `ReservationError`; dann wurde nichts angewendet. `today` ist das lokale Datum
-    des Desktops, `now_dt` seine UTC-Zeit."""
+    des Desktops, `now_dt` seine UTC-Zeit. `stored_stamps` (`day_stamps`) hebt die Grenze für
+    Stempel in der Zukunft an Tagen, deren gespeicherter Stempel selbst dort liegt."""
     if not isinstance(raw, dict):
         raise ReservationError("reservations muss ein Objekt sein.")
     if len(raw) > MAX_RESERVATIONS:
         raise ReservationError(f"Höchstens {MAX_RESERVATIONS} Reservierungstage je Anfrage.")
     # Unbekannte Felder am Tag (z. B. `device_id`) entfallen still, wie bei Ist-Zeiten.
     parsed = {date: _parse_day(date, entry, today=today, now_dt=now_dt, parse_utc=parse_utc,
-                               skew_limit=skew_limit)
+                               skew_limit=skew_limit, stored=(stored_stamps or {}).get(date))
               for date, entry in raw.items()}
     # Vergangene Tage sind nicht mehr bearbeitbar. Sie lehnen die Anfrage nicht ab (Handy-Uhr,
     # Tagesgrenze, Offline-Nacht: ein schmutziger Tag von gestern würde sonst jeden Abgleich

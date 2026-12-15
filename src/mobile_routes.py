@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from src import mobile_crypto as mc
-from src import mobile_pairing, mobile_sync
+from src import mobile_pairing, mobile_reservations, mobile_sync
 from src.api_auth import SCOPE_MOBILE, Denied, Principal, TokenVerifier, require_scope
 from src.api_entry_write import WriteError, load_json_body
 from src.api_routes import ApiRequest, ApiResponse, error_response
@@ -372,9 +372,10 @@ def _sync(request: ApiRequest, ctx: MobileContext, principal: Principal) -> ApiR
         seen = mobile_pairing.with_seq(record, seq)
         report = mobile_sync.SyncReport()
         try:
+            store = ctx.reservation_store if reservations_active(ctx.reservation_store, ctx.settings) else None
             parsed = mobile_sync.parse_request(
-                plain, now=now, today=ctx.today(),
-                accept_reservations=reservations_active(ctx.reservation_store, ctx.settings))
+                plain, now=now, today=ctx.today(), accept_reservations=store is not None,
+                stored_stamps=None if store is None else mobile_reservations.day_stamps(store.get_all_raw()))
             response = mobile_sync.perform_sync(
                 parsed, device_id=record["id"], device_name=record["name"],
                 last_pull_at=record["last_pull_at"],

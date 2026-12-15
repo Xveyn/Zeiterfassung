@@ -672,12 +672,14 @@ Augenhöhe mit den anderen beiden Plattformen.
   - **Ohne Kategorie keine Verknüpfung**, und eine andere Kategorie erledigt nichts.
   - **Ein Slot je Ist-Slot:** bei zwei Reservierungen derselben Kategorie und einer Ist-Zeit bleibt die
     spätere offen. Künftige Tage zählen nie, dort steht die Reservierung, bis der Tag heute ist.
-- **Eine am Handy gelöschte, vom Desktop abgelehnte Reservierung kann einmal zurückkommen.** Eine abgelehnte
-  Reservierung, die der Desktop nie bestätigt hat, verwirft die Web-App beim Löschen nur lokal: ein Tombstone erbte das
-  Datum und den Stempel, an denen die Ablehnung hing, und würde wieder abgelehnt. Hatte der Desktop eine frühere Fassung
-  desselben Tages angenommen (die Antwort ging verloren, oder die Fassung wurde während des Abgleichs geändert), steht
-  sie nach dem nächsten Abgleich wieder da. Erneutes Löschen hält. Jede andere gelöschte Reservierung geht als Tombstone
-  hinaus (#551).
+- **Ein Desktop bis 1.31.0 lehnt Änderungen an einer Reservierung ab, deren Stempel in der Zukunft liegt** (die Uhr
+  eines Geräts ging beim Speichern vor, #565). Neue Zeiten markiert die Web-App als abgelehnt. Eine abgelehnte Löschung
+  verwirft sie: die Reservierung erscheint nach dem nächsten Abgleich wieder und lässt sich am Desktop löschen. Ein
+  neuerer Desktop nimmt beides an.
+- **Am Desktop gelöschte oder geänderte Reservierung mit Google-Kalender kann zurückkommen, wenn ihr Termin einen Stempel
+  in der Zukunft trägt.** Der Desktop stempelt die Änderung mit der aktuellen Zeit; der Kalender-Abgleich hält den Termin
+  dann für neuer und holt den alten Stand zurück, bis die Uhrzeit den Stempel eingeholt hat. Am Handy geändert oder
+  gelöscht passiert das nicht, dort überbietet die Änderung den Stempel (#565).
 
 ## Handy trennen (#499): bekannte Grenzen
 
@@ -998,9 +1000,10 @@ Die Slots eines Tages stehen chronologisch, nach Kategorie oder in einer eigenen
   kommt nur ihr Tombstone an: der Tag wird aus der Standardzeit bzw. dem Durchschnitt vorbelegt, nicht aus der
   Reservierung. Eine Reservierung, die das Handy lebend mitschickt, zählt dagegen schon, ebenso die Ist-Zeiten derselben
   Anfrage.
-- **Nach einer verlorenen Antwort kann ein am Handy entfernter Krankheitstag einmal zurückkommen.** Die Web-App verwirft
-  einen nie abgeglichenen Tag nur lokal; `synced_version 0` beweist aber nicht, dass der Desktop ihn nie kannte, wenn
-  die Antwort auf den Abgleich verloren ging. Erneutes Entfernen hält.
+- **Ein Krankheitstag mit einem Stempel in der Zukunft lässt sich am Handy vorerst nicht ändern oder entfernen.** Trägt er
+  am Desktop einen solchen Stempel (die Uhr eines Geräts ging beim Speichern vor), verliert die Änderung am Handy beim
+  Abgleich ohne Hinweis, und der Tag steht wieder da, bis die Uhrzeit den Stempel eingeholt hat. Am Desktop lässt er
+  sich ändern; mit Drive-Sync kann ihn dort ein anderes Gerät aus demselben Grund zurückbringen.
 - **„Krankheit entfernen“ in der Web-App entfernt nur die Tage, die das Handy kennt.** Das Handy hält Krankheitstage nur
   in seinem Lesefenster (standardmäßig die letzten 90 Tage, dazu 14 Tage voraus). Beginnt ein Block vor dem Fenster
   (oder endet er dahinter), entfernt das Handy nur den Teil darin; die Tage davor bzw. danach bleiben am Desktop krank

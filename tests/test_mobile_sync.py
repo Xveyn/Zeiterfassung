@@ -697,6 +697,20 @@ def test_perform_sync_repeating_the_same_request_reports_no_change(env, res_stor
     assert report.reservations_changed is False
 
 
+@pytest.mark.parametrize("stamp, taken", [
+    ("2026-10-08T14:00:00Z", True),
+    ("2026-10-08T12:15:00Z", False),                                  # noch in der Toleranz: gewöhnliches LWW
+])
+def test_a_new_reservation_over_a_desktop_tombstone_from_the_future_is_taken(env, res_store, stamp, taken):
+    env.settings.set_many({"reservations_enabled": True})
+    res_store.apply_reconciled({"2026-10-20": {"slots": [], "modified_at": stamp, "deleted": True}})
+
+    response = run_res(env, res_store, {"2026-10-20": res_day()})
+
+    assert ("2026-10-20" in response["reservations"]) is taken
+    assert res_store.get_all_raw()["2026-10-20"]["deleted"] is not taken
+
+
 def test_perform_sync_leaves_reservations_alone_when_the_feature_is_off(env, res_store):
     report = mobile_sync.SyncReport()
 

@@ -369,7 +369,7 @@ class ReservationStore:
                              sort_keys=True, ensure_ascii=False)
         return (str(entry.get("modified_at") or ""), content)
 
-    def merge_phone(self, days: dict[str, Reservation], *, floor: str = "",
+    def merge_phone(self, days: dict[str, Reservation], *, floor: str = "", ceiling: str = "",
                     now: str | None = None) -> bool:
         """Übernimmt vom Handy gesendete Tage per LWW. `days` ist bereits geprüft
         (`mobile_reservations.parse_reservations`). Ein Tag gewinnt nur mit einem
@@ -385,6 +385,11 @@ class ReservationStore:
         ohne Event, deren Stempel nicht über seinem Watermark liegt
         (`reservations_sync._merge_one_date`, Fall 4), und ein offline erfasster Tag
         käme sonst mit altem Stempel und ginge dort verloren.
+
+        Ein **gelöschter** Tag mit einem Stempel hinter `ceiling` (Empfangszeit plus Toleranz;
+        eine Uhr ging vor) sperrt den Tag nicht: eine neue Reservierung überbietet ihn um eine
+        Sekunde. Die Antwort nennt gelöschte Tage nicht, das Handy kennt den Stempel also nicht
+        und verlöre sonst still (#565). Einen lebenden Tag kennt es und überbietet ihn selbst.
 
         Slots erben `gcal_event_id` und `send_reminder_minutes` per Index (wie
         `save`); `pause` erbt ein Slot ohne `pause`-Schlüssel nur bei gleichem
@@ -405,6 +410,11 @@ class ReservationStore:
                         (current or {}).get("slots", []), incoming["slots"])
                 if incoming.get("deleted") is True and current is None:
                     continue
+                if (ceiling and current is not None and current.get("deleted") is True
+                        and incoming.get("deleted") is not True
+                        and is_utc_stamp(current["modified_at"]) and current["modified_at"] > ceiling):
+                    outbid = bump_stamp(current["modified_at"])
+                    incoming["modified_at"] = max(incoming["modified_at"], outbid or "")
                 if current is not None and self._phone_key(incoming) <= self._phone_key(current):
                     continue
                 if incoming.get("deleted") is True:

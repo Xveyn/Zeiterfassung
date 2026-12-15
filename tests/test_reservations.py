@@ -501,6 +501,37 @@ def _store_with_pause(tmp_path, pause):
     return store
 
 
+CEILING = "2026-10-13T10:15:00Z"
+
+
+def _with_day(tmp_path, stamp, *, deleted):
+    store = _phone_store(tmp_path)
+    store.apply_reconciled({"2026-10-20": {
+        "slots": [] if deleted else [dict(PHONE_SLOT, start="08:00")], "modified_at": stamp, "deleted": deleted}})
+    return store
+
+
+def test_merge_phone_new_day_wins_over_a_tombstone_stamped_in_the_future(tmp_path):
+    store = _with_day(tmp_path, "2026-10-13T12:00:00Z", deleted=True)
+    sent = {"2026-10-20": _phone(PHONE_SLOT)}                  # Stempel 10:00
+
+    assert store.merge_phone(sent, ceiling=CEILING, now="2026-10-13T10:00:00Z") is True
+    day = store.get_all_raw()["2026-10-20"]
+    assert (day["deleted"], day["modified_at"]) == (False, "2026-10-13T12:00:01Z")
+    assert store.merge_phone(sent, ceiling=CEILING, now="2026-10-13T10:05:00Z") is False
+
+
+@pytest.mark.parametrize("stamp, deleted", [
+    (CEILING, True),                                           # genau auf der Grenze: glaubwürdig
+    ("2026-10-13T12:00:00Z", False),                           # lebend: das Handy kennt den Tag
+])
+def test_merge_phone_keeps_the_old_rule_otherwise(tmp_path, stamp, deleted):
+    store = _with_day(tmp_path, stamp, deleted=deleted)
+    sent = {"2026-10-20": _phone(PHONE_SLOT)}
+
+    assert store.merge_phone(sent, ceiling=CEILING, now="2026-10-13T10:00:00Z") is False
+
+
 def test_merge_phone_inherits_pause_when_absent(tmp_path):
     store = _store_with_pause(tmp_path, 30)
     changed = store.merge_phone({"2026-10-20": _phone(

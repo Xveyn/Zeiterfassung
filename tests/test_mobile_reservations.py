@@ -18,9 +18,9 @@ def parse_utc(text):
         return None
 
 
-def parse(raw):
+def parse(raw, stored=None):
     return mr.parse_reservations(raw, today=TODAY, now_dt=NOW, parse_utc=parse_utc,
-                                 skew_limit=datetime.timedelta(minutes=15))
+                                 skew_limit=datetime.timedelta(minutes=15), stored_stamps=stored)
 
 
 def day(*slots, modified_at=STAMP, deleted=False, **extra):
@@ -96,6 +96,41 @@ def test_a_day_before_today_is_dropped_not_rejected():
 def test_a_bad_day_is_rejected(entry):
     with pytest.raises(mr.ReservationError):
         parse({"2026-10-20": entry})
+
+
+FAR = "2026-10-13T14:00:00Z"                           # zwei Stunden vor der Uhr des Desktops
+
+
+@pytest.mark.parametrize("entry", [
+    day(SLOT, modified_at="2026-10-13T14:00:01Z"),
+    day(modified_at="2026-10-13T14:00:01Z", deleted=True),
+    day(SLOT, modified_at="2026-10-13T14:15:00Z"),     # Toleranz über dem gespeicherten Stempel
+])
+def test_a_stored_stamp_in_the_future_lets_the_next_change_through(entry):
+    parsed = parse({"2026-10-20": entry}, {"2026-10-20": FAR})
+    assert parsed["2026-10-20"]["modified_at"] == entry["modified_at"]
+
+
+@pytest.mark.parametrize("stored", [
+    None, {}, {"2026-10-20": "2026-10-01T08:00:00Z"}, {"2026-10-20": "gestern"}, {"2026-10-20": None},
+    {"2026-10-21": FAR},                                # ein anderer Tag
+])
+def test_without_a_stored_stamp_in_the_future_the_clock_decides(stored):
+    assert "2026-10-20" in parse({"2026-10-20": day(SLOT, modified_at="2026-10-13T12:15:00Z")}, stored)
+    with pytest.raises(mr.ReservationError, match="modified_at liegt in der Zukunft"):
+        parse({"2026-10-20": day(SLOT, modified_at="2026-10-13T12:15:01Z")}, stored)
+
+
+def test_more_than_the_tolerance_above_the_stored_stamp_is_rejected():
+    with pytest.raises(mr.ReservationError, match="modified_at liegt in der Zukunft"):
+        parse({"2026-10-20": day(SLOT, modified_at="2026-10-13T14:15:01Z")}, {"2026-10-20": FAR})
+
+
+def test_day_stamps_names_the_stored_stamp_of_every_day():
+    stored = {"2026-10-20": {"slots": [], "modified_at": FAR, "deleted": True},
+              "2026-10-21": {"slots": [SLOT], "modified_at": STAMP, "deleted": False},
+              "2026-10-22": {"slots": []}}
+    assert mr.day_stamps(stored) == {"2026-10-20": FAR, "2026-10-21": STAMP, "2026-10-22": None}
 
 
 def test_a_tombstone_carries_no_slots():

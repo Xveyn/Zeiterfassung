@@ -547,11 +547,16 @@ Minuten ist kein Inhalt).
   `accept_reservations` (die Route übergibt `reservations_active`; bei ausgeschaltetem Schalter werden sie ignoriert, nicht
   abgelehnt) und prüft sie über `mobile_reservations.parse_reservations` (Tage vor heute entfallen still — sie würden sonst
   mit der Zeit jeden Abgleich sperren —, hinter heute + 365 ist `422 invalid_entry` und lehnt die ganze Anfrage ab; Slot-Regeln
-  der Ist-Zeiten, nie `gcal_event_id`/`send_reminder_minutes`).
+  der Ist-Zeiten, nie `gcal_event_id`/`send_reminder_minutes`). Ein Stempel darf höchstens 15 Minuten in der Zukunft
+  liegen, gemessen am späteren Wert aus der Uhr des Desktops und dem **gespeicherten Stempel des Tages** (`stored_stamps`,
+  von der Route über `mobile_reservations.day_stamps` übergeben): ging eine Uhr beim Speichern vor, kann das Handy den
+  Stempel nur überbieten, und jede Änderung wäre sonst abgelehnt (#565).
   Der Merge ist `ReservationStore.merge_phone` im selben `data_lock` wie die Ist-Zeiten: LWW, Kalender-Ids und
   Sende-Erinnerung bleiben per Index erhalten. **Zwei Uhren:** der Stempel des Handys wird auf `last_pull_at + 1 s` angehoben
   (wie `_phone_doc`), und ein gewonnener Tag bekommt mindestens den Empfangszeitpunkt — der Kalender-Abgleich
-  (`reservations_sync._merge_one_date`, Fall 4) verwirft lokale Tage ohne Event, deren Stempel nicht über seinem Watermark liegt. Die Antwort trägt
+  (`reservations_sync._merge_one_date`, Fall 4) verwirft lokale Tage ohne Event, deren Stempel nicht über seinem Watermark liegt. Trägt ein **gelöschter** Tag einen Stempel
+  hinter `ceiling` (Empfangszeit + 15 Minuten), gewinnt eine neue Reservierung des Handys trotzdem: die Antwort nennt
+  gelöschte Tage nicht, das Handy kann den Stempel also nicht überbieten (#565). Die Antwort trägt
   `reservations` (aktive Tage heute…+365) **nur** bei eingeschalteten Reservierungen — daran erkennt die PWA die Funktion.
   Die PWA sendet und liest `reservations` seit PR 3 (`pwa/CLAUDE.md`, „Reservierungen“).
   `SyncReport.reservations_changed` löst nach Freigabe aller Sperren `MobileContext.on_reservations_change` aus (`App`
@@ -589,7 +594,8 @@ Minuten ist kein Inhalt).
   bestimmt die Minuten noch), `today` als lokales Datum des Desktops. Schickt das
   Handy `minutes` doch, gelten sie (das Protokoll erlaubt es, die PWA tut es nicht). **Unveränderte Tage bleiben weg**
   (`phone_records`): ein lebender Tag, den der Desktop mit denselben Minuten lebend hat (auch ohne `minutes`), und ein
-  Tombstone über einem Desktop-Tombstone; der Desktop-Datensatz behält Stempel und Gerät, sonst schlüge eine wiederholte
+  Tombstone über einem Desktop-Tombstone oder für einen unbekannten Tag (nichts zu löschen, er reiste sonst als
+  Gesundheitsdatum mit dem Drive-Sync weiter); der Desktop-Datensatz behält Stempel und Gerät, sonst schlüge eine wiederholte
   Anfrage eine gleichzeitige Änderung auf einem anderen Gerät (wie `SickStore._put_days`/`delete_days`). `_phone_doc` setzt
   den Bereich `sick` nur mit Tagen, die Stempel wie bei den Einträgen auf `last_pull_at + 1 s` angehoben (außer bei
   `excluded`); der Merge ist `sync.merge` (LWW je Tag, keine Konflikte, kein Self-Heal), `build_local_doc` **und**

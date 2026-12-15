@@ -6,6 +6,7 @@
 //   clear {date}                     Reservierung löschen („Reservierung löschen“ im Editor)
 //   request {}                       -> {reservations, last_pull_at}: was der nächste Abgleich sendet
 //   apply {response}                 die Antwort des Desktops zum letzten `request` anwenden
+//   reject {date, message}           der Desktop hat den Tag aus dem letzten `request` abgelehnt
 //   state {}                         -> {reservations: {date: {slots, dirty}}, dirty_count, flag, ...}
 import { createInterface } from 'node:readline';
 import { Store } from '../pwa/store.js';
@@ -41,6 +42,10 @@ const handlers = {
     const today = clock.toISOString().slice(0, 10);
     const parsed = parseSyncResponse({ ...response, token: 'T1'.padEnd(43, 'x'), expires_at: '2026-11-07T12:00:00Z' });
     await store.applyResponse(parsed, snapshot, today);
+    return state();
+  },
+  async reject({ date, message }) {
+    await store.markReservationError(date, message, snapshot.reservationVersions[date]);
     return state();
   },
   async state() { return state(); },

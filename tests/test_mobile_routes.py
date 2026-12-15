@@ -930,6 +930,19 @@ def test_a_rejected_reservation_is_an_encrypted_422_and_changes_nothing(env, tmp
     assert "2026-10-07" not in env.ctx.storage.get_all_raw()
 
 
+def test_a_reservation_with_a_stored_stamp_in_the_future_can_be_cleared_from_the_phone(env, tmp_path):
+    _record, token = add_device(env)
+    store, calls = with_reservations(env, tmp_path)
+    store.apply_reconciled({"2026-10-20": {**RES_DAY, "modified_at": "2026-10-08T14:00:00Z"}})
+    cleared = {"slots": [], "modified_at": "2026-10-08T14:00:01Z", "deleted": True}
+
+    response = sync(env, token, reservations={"2026-10-20": cleared})
+
+    assert response.status == 200 and "2026-10-20" not in response.body["reservations"]
+    assert store.get_all_raw()["2026-10-20"] == cleared
+    assert calls == [1]
+
+
 def test_reservations_are_ignored_when_the_feature_is_off(env, tmp_path):
     _record, token = add_device(env)
     store, calls = with_reservations(env, tmp_path, enabled=False)

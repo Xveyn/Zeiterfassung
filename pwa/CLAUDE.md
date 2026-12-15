@@ -355,12 +355,20 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
   frühere Fassung wurde angenommen. Lokal verworfen, brächte die Antwort ihn zurück, und ein neu angelegter Tag
   begänne wieder bei der gesendeten Version und würde durch den Stand des Desktops ersetzt. Einen Tombstone für einen
   unbekannten Tag verwirft der Desktop (`merge_phone`), die Antwort nennt den Tag nicht, die PWA räumt ihn auf; bis
-  dahin zählt er als „nicht übertragen“.
-  **Ausnahme:** ein abgelehnter, nie bestätigter Tag wird nur lokal verworfen. Abgelehnte Tage gehen nicht hinaus, und
-  ein Tombstone erbte Datum und Stempel (Horizont, Stempel in der Zukunft), lehnte der Desktop also wieder ab und stünde
-  bis zum Ablauf des Tages als „abgelehnt“ (Grenze dazu: `docs/known-limitations.md`). Ein Tag aus einer Antwort trägt
-  Version ≥ 1 (`_applyReservations`, auch ein gespeicherter Desktop-Tag mit 0): die Ausnahme und eine ältere PWA
-  (offener Tab, Rollback von Pages), die jeden Tag mit 0 nur lokal verwirft, ließen ihn sonst zurückkommen.
+  dahin zählt er als „nicht übertragen“. Das gilt auch für einen abgelehnten Tag (#610).
+  **Eine abgelehnte Löschung gilt als erledigt** (`markReservationError`): gelöschte Tage zeigt die PWA nicht, der
+  Tombstone hinge unsichtbar als „abgelehnt“ fest. Der nächste Abgleich bringt den Stand des Desktops zurück, man kann
+  erneut löschen (Grenze: `docs/known-limitations.md`). Bis dahin bleibt der Tombstone eines bestätigten Tags sauber
+  liegen: legt man den Tag neu an, überbietet die Reservierung so weiter den Stempel des Desktops und wird angenommen
+  oder sichtbar abgelehnt, statt still zu verlieren. Ein nie bestätigter entfällt ganz.
+  Ein Tag aus einer Antwort trägt Version ≥ 1 (`_applyReservations`, auch ein gespeicherter Desktop-Tag mit 0): eine
+  ältere PWA (offener Tab, Rollback von Pages) verwirft jeden Tag mit 0 nur lokal, er käme zurück, und die Regel für den
+  Stempel (nächster Punkt) liest daran ab, wessen Stempel es ist.
+- **Stempel** (`_reservationStamp`, #565). Eine Änderung an einer Reservierung, die der Desktop bestätigt hat, trägt immer
+  mindestens den bisherigen Stempel + 1 s, auch wenn der in der Zukunft liegt (eine Uhr ging vor): der Desktop nimmt sie
+  an oder lehnt sie sichtbar ab. Begrenzt verlöre sie gegen seinen Stand still, einen Konflikt gibt es bei Reservierungen
+  nicht. Nie bestätigt (`synced_version` 0) stammt der Stempel von diesem Handy: läge er mehr als 14 Minuten voraus, gilt
+  die aktuelle Zeit. Das gilt auch, wenn eine abgelehnte Reservierung unverändert erneut gespeichert wird.
 - **Ablehnung je Tag.** Der Desktop nennt den Tag vorn in der Meldung
   (`Reservierung <Datum>: …`); `SyncError.dayKind` unterscheidet das von einem
   Ist-Tag, und nur dieser Tag wird als abgelehnt markiert.
@@ -388,12 +396,14 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
 - **Die Antwort gilt für gesendete Tage.** Der Desktop darf seinen unveränderten Datensatz behalten, der Stempel in der
   Antwort kann deshalb älter sein als der gesendete.
 - **Fehler** mit Präfix „Krankheit YYYY-MM-DD:“ ordnet die PWA dem Tag mit `dayKind 'sick'` zu.
-- **Version ab 1.** Vom Desktop stammende Reservierungen und Krankheitstage tragen `synced_version` ≥ 1, ein nie
-  abgeglichener lokaler Datensatz `synced_version` 0. Deshalb sendet das Entfernen eines abgeglichenen Krankheitstags
-  einen Tombstone, ein nie abgeglichener wird nur lokal verworfen. Reservierungen schreiben beim Löschen immer einen
-  Tombstone, außer abgelehnt und nie bestätigt (s. „Reservierungen“, Punkt „Löschen“).
-- **Bekannte Grenze.** Geht die Antwort verloren, kann ein entfernter Tag einmal zurückkommen: `synced_version 0` beweist
-  nicht, dass der Desktop ihn nie kannte. Erneutes Entfernen hält (`docs/known-limitations.md`).
+- **Entfernen schreibt immer einen Tombstone** (#566), wie bei den Reservierungen (dort Punkt „Löschen“), auch für einen nie
+  bestätigten Tag: `synced_version` 0 beweist nicht, dass der Desktop ihn nicht kennt (Antwort verloren, Anfrage
+  unterwegs). Einen unbekannten Tag verwirft der Desktop (`phone_records`), ein abgelehntes Entfernen die PWA
+  (`markSickError`).
+- **Version ab 1.** Vom Desktop stammende Reservierungen und Krankheitstage tragen `synced_version` ≥ 1: eine ältere PWA
+  verwirft einen Datensatz mit 0 beim Löschen nur lokal.
+- **Bekannte Grenze.** Trägt ein Krankheitstag am Desktop einen Stempel in der Zukunft, verliert eine Änderung am Handy
+  still, bis die Zeit ihn eingeholt hat (`docs/known-limitations.md`).
 - **Außerhalb des Lesefensters gesperrt** wie die Arbeitszeit (#273), siehe „Krank melden“ unten.
 - **Kein Krankheitsdatum im Debug-Protokoll** (s. „Datenschutz“ unten).
 - **Ende-zu-Ende geprüft** in `tests/test_mobile_sick_e2e.py` über `tests/mobile_sick_probe.mjs`: die echte PWA-Logik gegen
@@ -1459,10 +1469,11 @@ niedrigerem Zähler zurückgeschrieben hat). Der Zähler der Anfrage kommt aus d
 `applyResponse` wartet, bis kein Meta-Schreiben dieses Tabs läuft, und schreibt jeden Datensatz, den es berührt, bedingt;
 bei Abweichung `_settle()`, `load()`, neu rechnen (höchstens fünfmal), dann der Fehler. Liegt eine andere Kopplung im
 Speicher, wird die Antwort verworfen (`false`); ein eingefrorener Store schreibt nichts.
-„Gesendet und unverändert“ erkennt `applyResponse` nur an `dirty_version`: speichert ein veralteter Tab während der
-Anfrage denselben Tag (oder dieselbe Reservierung) mit derselben Versionsnummer über einen unbedingten Schreibweg,
-ersetzt der Abgleich nach dem Neuladen dessen Stand durch den des Desktops. Das betrifft nur die ausgenommenen
-Schreibwege eines veralteten Tabs; Krankheitstage und Kategorien laufen über `updateMeta` und sind nicht betroffen. Die Bezugspunkte des Adapters bewegt nur `Store.load()`; ein `getAll`
+„Gesendet und unverändert“ erkennt `applyResponse` bei Tagen und Reservierungen an `dirty_version` **und** `modified_at`
+(`sentUnchanged`, #584): ein veralteter Tab, der denselben Tag während der Anfrage speichert, kommt auf dieselbe
+Versionsnummer, trägt aber einen anderen Stempel, und sein Stand bleibt. Übrig sind gleiche Stempel: beide speichern in
+derselben Sekunde, oder der bisherige Stempel liegt vor der Uhr des Handys (dann rechnen beide „bisheriger + 1 s“).
+Krankheitstage und Kategorien laufen über `updateMeta` und sind nicht betroffen. Die Bezugspunkte des Adapters bewegt nur `Store.load()`; ein `getAll`
 am Adapter des Stores außerhalb davon (heute `vault.migrate()`) verschöbe sie, ohne den Speicher zu erneuern, und schaltete
 den Schutz von `applyResponse` still ab.
 Offen: die übrigen Schreibwege eines veralteten Tabs für Tage und Reservierungen (Tag speichern, leeren, Reservierung

@@ -218,6 +218,13 @@ const MAX_SICK_PER_REQUEST = 400;              // Gegenstück zu `MAX_SICK_DAYS`
 const FUTURE_LIMIT_MS = 14 * 60 * 1000;
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isDirty = (record) => record.dirty_version > record.synced_version;
+/** Ist `record` noch genau die Fassung, die der Abgleich gesendet hat? Die Versionsnummer allein reicht nicht: ein
+ *  zweiter Tab zählt auf seinem eigenen Stand und kommt während der Anfrage auf dieselbe Nummer (#584).
+ *  @param {{ dirty_version: number, entry: { modified_at: string } }} record
+ *  @param {number | undefined} version
+ *  @param {{ modified_at: string } | undefined} sent */
+const sentUnchanged = (record, version, sent) => version !== undefined && version === record.dirty_version
+  && sent?.modified_at === record.entry.modified_at;
 const editDirty = (edit) => Boolean(edit) && edit.dirty_version > edit.synced_version;
 
 /** Die lesbaren Krankheitstage einer gespeicherten Meta; Unbrauchbares entfällt (wie bei den Tagen). */
@@ -639,21 +646,19 @@ export class Store {
     await this._queueMeta(() => this._writeMeta(() => own.patch, own));
   }
 
-  _stampAfter(previous, foreign = false) {
+  _stampAfter(previous, limited = false) {
     const now = this._now();
     let stamp = utcStamp(now);
     const before = Date.parse(previous);
     if (!Number.isNaN(before) && stamp <= previous) {
-      // Mindestens eine Sekunde nach dem bisherigen Stempel — aber nie mehr als
-      // FUTURE_LIMIT_MS vor der Uhr: der Server lehnt Stempel mehr als 15 Minuten in der
-      // Zukunft ab, und ein vorauslaufender Stempel vom Desktop (Gerät mit falscher Uhr)
-      // machte sonst jede Änderung daran zu einem dauerhaften 422. Verliert die Änderung
-      // dann gegen den Desktop-Stand, meldet der Abgleich einen Konflikt statt zu klemmen.
-      // Nur für Stempel eines ANDEREN Geräts: ein eigener früherer Stempel (Uhr
-      // inzwischen zurückgestellt) muss überboten werden, sonst verlöre die Änderung in LWW
-      // gegen den eigenen älteren Eintrag.
+      // Mindestens eine Sekunde nach dem bisherigen Stempel, sonst verlöre die Änderung in LWW gegen ihn.
+      // Mit `limited` gilt stattdessen die Uhr, sobald das mehr als FUTURE_LIMIT_MS vor ihr läge: der Server
+      // lehnt Stempel mehr als 15 Minuten in der Zukunft ab, und ein vorauslaufender Stempel (Gerät mit
+      // falscher Uhr) machte sonst jede Änderung daran zu einem dauerhaften 422. Gegen einen so fernen Stempel
+      // gewänne auch ein Wert an der Grenze nicht, er würde nur abgelehnt, sobald diese Uhr etwas vorgeht.
+      // Verliert die Änderung an einem Ist-Tag dann gegen den Desktop, meldet der Abgleich einen Konflikt.
       const wanted = before + 1000;
-      stamp = utcStamp(new Date(foreign ? Math.min(wanted, now.getTime() + FUTURE_LIMIT_MS) : wanted));
+      stamp = limited && wanted > now.getTime() + FUTURE_LIMIT_MS ? stamp : utcStamp(new Date(wanted));
     }
     return stamp;
   }
@@ -1001,6 +1006,13 @@ export class Store {
     });
   }
 
+  /** Stempel einer geänderten Reservierung. Einen Stand, den der Desktop bestätigt hat, überbietet sie immer, auch
+   *  einen mit Stempel in der Zukunft: er nimmt sie an oder lehnt sie sichtbar ab, begrenzt verlöre sie still (#565).
+   *  Nie bestätigt (`synced_version` 0) stammt der Stempel von diesem Handy, dessen Uhr seither gestellt sein kann. */
+  _reservationStamp(old) {
+    return this._stampAfter(old?.entry.modified_at, old?.synced_version === 0);
+  }
+
   /** Speichert die Reservierung eines Tages. Wirft bei ungültigen Slots oder Datum. */
   async saveReservation(date, slots) {
     if (!isIsoDate(date)) throw new Error(`Ungültiges Datum: ${date}`);
@@ -1015,13 +1027,15 @@ export class Store {
     if (old && !old.entry.deleted && reservationSignature(old.entry.slots) === reservationSignature(normalized)) {
       if (old.error) {                                             // erneut speichern = erneut versuchen
         old.error = null;
+        // Nie bestätigt: abgelehnt wurde vielleicht der Stempel dieses Handys, dessen Uhr seither gestellt sein kann.
+        if (old.synced_version === 0) old.entry.modified_at = this._reservationStamp(old);
         await this._commit([{ store: 'reservations', op: 'put', key: date, value: old }]);
       }
       return;
     }
     const ops = [];
     this._putIn(this._reservations, 'reservations', date, {
-      slots: normalized, modified_at: this._stampAfter(old?.entry.modified_at), deleted: false,
+      slots: normalized, modified_at: this._reservationStamp(old), deleted: false,
     }, ops);
     await this._commit(ops);
   }
@@ -1029,29 +1043,33 @@ export class Store {
   /** „Tag leeren“ für die Reservierung: ein Tombstone, den der nächste Abgleich überträgt, auch wenn der Desktop
    *  den Tag nie bestätigt hat. Er kann ihn trotzdem kennen (die Anfrage ist unterwegs, oder eine frühere Fassung
    *  wurde angenommen), und nur so verschwindet ein Datensatz nie, während eine Anfrage ihn trägt (#551). Einen
-   *  Tombstone für einen unbekannten Tag verwirft der Desktop. Ausnahme: ein abgelehnter, nie bestätigter Tag wird
-   *  nur lokal verworfen. Abgelehnte Tage gehen nicht hinaus, und ein Tombstone erbte Datum und Stempel, die der
-   *  Desktop wieder ablehnte. */
+   *  Tombstone für einen unbekannten Tag verwirft der Desktop. */
   async clearReservation(date) {
     const old = this._reservations.get(date);
     if (!old || old.entry.deleted) return;
-    if (old.error && old.synced_version === 0) {
-      this._reservations.delete(date);
-      await this._commit([{ store: 'reservations', op: 'delete', key: date }]);
-      return;
-    }
     const ops = [];
     this._putIn(this._reservations, 'reservations', date, {
-      slots: [], modified_at: this._stampAfter(old.entry.modified_at), deleted: true,
+      slots: [], modified_at: this._reservationStamp(old), deleted: true,
     }, ops);
     await this._commit(ops);
   }
 
+  /** Markiert eine Reservierung als abgelehnt, nur in der gesendeten Version (wie `markDayError`). Eine abgelehnte
+   *  Löschung gilt dagegen als erledigt: die Oberfläche zeigt gelöschte Tage nicht, sie hinge unsichtbar fest. Der
+   *  nächste Abgleich bringt den Stand des Desktops zurück, und man kann erneut löschen (#565). Kennt der Desktop den
+   *  Tag, bleibt der Tombstone bis dahin liegen: eine inzwischen neu angelegte Reservierung braucht seinen Stempel,
+   *  sonst verlöre sie still gegen den des Desktops. */
   async markReservationError(date, message, version) {
     const record = this._reservations.get(date);
     if (!record) return;
     if (version !== undefined && record.dirty_version !== version) return;
-    record.error = String(message);
+    if (record.entry.deleted && record.synced_version === 0) {
+      this._reservations.delete(date);
+      await this._commit([{ store: 'reservations', op: 'delete', key: date }]);
+      return;
+    }
+    if (record.entry.deleted) record.synced_version = record.dirty_version;
+    else record.error = String(message);
     await this._commit([{ store: 'reservations', op: 'put', key: date, value: record }]);
   }
 
@@ -1090,8 +1108,9 @@ export class Store {
   _applyReservations(parsed, snapshot, today, ops) {
     // Ein abgelehnter Tag, der inzwischen vergangen ist, lässt sich nicht mehr bearbeiten und würde
     // nie wieder gesendet: aufräumen, sonst bliebe er als „abgelehnt“ und „nicht übertragen“ stehen.
+    // Ebenso eine abgelehnte Löschung, die eine ältere PWA noch als solche gespeichert hat.
     for (const [date, record] of [...this._reservations]) {
-      if (record.error && date < today) {
+      if (record.error && (date < today || record.entry.deleted)) {
         this._reservations.delete(date);
         ops.push({ store: 'reservations', op: 'delete', key: date });
       }
@@ -1099,17 +1118,17 @@ export class Store {
     if (parsed.reservations === null || parsed.reservations === undefined) return;
     const remote = new Map(Object.entries(parsed.reservations));
     const horizon = addDays(today, RESERVATION_HORIZON_DAYS);
-    const sentVersions = snapshot.reservationVersions ?? {};
+    const unchanged = (date, record) => sentUnchanged(record, snapshot.reservationVersions?.[date],
+      snapshot.reservations?.[date]);
 
     for (const [date, entry] of remote) {
       if (!isIsoDate(date)) continue;
       const record = this._reservations.get(date);
-      const sent = sentVersions[date];
-      if (record && isDirty(record) && !(sent !== undefined && sent === record.dirty_version)) continue;
+      if (record && isDirty(record) && !unchanged(date, record)) continue;
       // Ein Tag vom Desktop ist ihm bekannt: Version ab 1, denn `synced_version` 0 heißt „nie bestätigt“. Einen
-      // abgelehnten Tag mit Version 0 verwirft `clearReservation` nur lokal, eine ältere PWA (offener Tab, Rollback
-      // von Pages) jeden; der nächste Abgleich brächte ihn zurück. Ein gespeicherter Desktop-Tag mit Version 0
-      // rückt hier ebenso auf 1.
+      // solchen Tag verwirft eine ältere PWA (offener Tab, Rollback von Pages) beim Löschen nur lokal, der nächste
+      // Abgleich brächte ihn zurück; und `_reservationStamp` begrenzte seinen Stempel. Ein gespeicherter Desktop-Tag
+      // mit Version 0 rückt hier ebenso auf 1.
       const version = Math.max(record ? record.dirty_version : 0, 1);
       const next = {
         entry: { slots: structuredClone(entry.slots), modified_at: entry.modified_at, deleted: false },
@@ -1122,8 +1141,7 @@ export class Store {
     }
     for (const [date, record] of [...this._reservations]) {
       if (remote.has(date)) continue;
-      const sent = sentVersions[date];
-      const dropSent = isDirty(record) && sent !== undefined && sent === record.dirty_version;
+      const dropSent = isDirty(record) && unchanged(date, record);
       const dropClean = !isDirty(record) && date <= horizon;
       if (dropSent || dropClean) {
         this._reservations.delete(date);
@@ -1176,9 +1194,11 @@ export class Store {
     });
   }
 
-  /** „Krankheit entfernen“: ein Tombstone je lebendem Tag aus `dates`, den der nächste Abgleich überträgt. Einen
-   *  Tag, den der Desktop nie bestätigt hat (`synced_version` 0), verwirft das Handy nur lokal. Wirft ohne Fähigkeit
-   *  des Desktops: lokal Gespeichertes wird dann nie gelöscht. Gerechnet wird auf den gespeicherten Krankheitstagen. */
+  /** „Krankheit entfernen“: ein Tombstone je lebendem Tag aus `dates`, den der nächste Abgleich überträgt, auch für
+   *  einen nie bestätigten Tag: der Desktop kann ihn trotzdem kennen (Antwort verloren, oder die Anfrage ist
+   *  unterwegs), lokal verworfen käme er zurück (#566). Einen Tombstone für einen unbekannten Tag verwirft der
+   *  Desktop. Wirft ohne Fähigkeit des Desktops: lokal Gespeichertes wird dann nie gelöscht. Gerechnet wird auf den
+   *  gespeicherten Krankheitstagen. */
   async clearSick(dates) {
     await this.updateMeta((fresh) => {
       if (!fresh.sick_capable) {
@@ -1190,10 +1210,6 @@ export class Store {
         const old = Object.hasOwn(sick, date) ? sick[date] : null;
         if (!old || old.deleted) continue;
         changed = true;
-        if (old.synced_version === 0) {
-          delete sick[date];
-          continue;
-        }
         sick[date] = {
           minutes: 0, modified_at: this._sickStamp(old.modified_at), deleted: true,
           dirty_version: old.dirty_version + 1, synced_version: old.synced_version, error: null,
@@ -1221,13 +1237,17 @@ export class Store {
     return { sick, sickVersions };
   }
 
-  /** Markiert einen Krankheitstag als abgelehnt, nur in der gesendeten Version (wie `markDayError`). */
+  /** Markiert einen Krankheitstag als abgelehnt, nur in der gesendeten Version (wie `markDayError`). Ein abgelehntes
+   *  Entfernen entfällt dagegen, aus demselben Grund wie bei `markReservationError`. */
   async markSickError(date, message, version) {
     await this.updateMeta((fresh) => {
       const record = Object.hasOwn(fresh.sick, date) ? fresh.sick[date] : null;
       if (!record) return null;
       if (version !== undefined && record.dirty_version !== version) return null;
-      return { sick: { ...fresh.sick, [date]: { ...record, error: String(message) } } };
+      const sick = { ...fresh.sick };
+      if (record.deleted) delete sick[date];
+      else sick[date] = { ...record, error: String(message) };
+      return { sick };
     });
   }
 
@@ -1235,11 +1255,13 @@ export class Store {
    *  bleibt alles, wie es ist: nichts bestätigt, nichts gelöscht. Sonst gelten die Regeln der Tage: ein gesendeter,
    *  unveränderter Tag wird vom Stand des Desktops ersetzt (samt Minuten), ein seither geänderter bleibt; ein
    *  sauberer Tag, den die Antwort nicht nennt, entfällt im inneren Fenster und weit außerhalb; ein gesendeter,
-   *  unveränderter ohne Antwort ist erledigt. Ein Tag vom Desktop beginnt bei Version 1, damit `synced_version` 0
-   *  nur „nie bestätigt“ heißt (`clearSick`). */
+   *  unveränderter ohne Antwort ist erledigt. Ein Tag vom Desktop beginnt bei Version 1: einen mit `synced_version` 0
+   *  verwirft eine ältere PWA (offener Tab, Rollback von Pages) beim Entfernen nur lokal, er käme zurück. */
   _applySick(parsed, snapshot, { innerFrom, innerTo, pruneBefore, pruneAfter }) {
-    const current = this._meta.sick;
-    if (parsed.sick_days !== true || !isObject(parsed.sick)) return current;
+    if (parsed.sick_days !== true || !isObject(parsed.sick)) return this._meta.sick;
+    // Ein abgelehntes Entfernen, das eine ältere PWA noch als solches gespeichert hat, ginge nie wieder hinaus.
+    const current = Object.fromEntries(Object.entries(this._meta.sick)
+      .filter(([, record]) => !(record.error && record.deleted)));
     const remote = parsed.sick;
     const sentVersions = snapshot.sickVersions ?? {};
     const next = { ...current };
@@ -1247,14 +1269,6 @@ export class Store {
       const record = Object.hasOwn(current, date) ? current[date] : null;
       const sent = sentVersions[date];
       if (record && isDirty(record) && sent !== record.dirty_version) continue;
-      if (!record && sent !== undefined && !entry.deleted) {
-        // Während der Anfrage lokal verworfen (`clearSick`, nie bestätigt), der Desktop hat ihn aber angenommen:
-        // ohne Tombstone käme der Tag als lebend zurück. Das greift auch, wenn der Desktop den Tag schon vorher lebend
-        // hatte: das Verwerfen ist die letzte Handlung des Nutzers und gilt als seine Absicht.
-        next[date] = { minutes: 0, modified_at: this._sickStamp(entry.modified_at), deleted: true,
-          dirty_version: sent + 1, synced_version: sent, error: null };
-        continue;
-      }
       const version = record ? record.dirty_version : 1;
       next[date] = { minutes: entry.minutes, modified_at: entry.modified_at, deleted: entry.deleted,
         dirty_version: version, synced_version: version, error: null };
@@ -1362,9 +1376,9 @@ export class Store {
     for (const [date, entry] of remote) {
       if (!isIsoDate(date)) continue;
       const record = this._days.get(date);
-      const sent = snapshot.versions[date];
-      if (record && isDirty(record) && !(sent !== undefined && sent === record.dirty_version)) {
-        this._forgetStaleNotes(record, entry, parsed, date, ops, snapshot.entries?.[date]);
+      const sent = snapshot.entries?.[date];
+      if (record && isDirty(record) && !sentUnchanged(record, snapshot.versions[date], sent)) {
+        this._forgetStaleNotes(record, entry, parsed, date, ops, sent);
         continue;
       }
       const next = {
@@ -1386,14 +1400,13 @@ export class Store {
         }
         continue;
       }
-      const sent = snapshot.versions[date];
       if (isDirty(record)) {
         // Bei `excluded` verwirft der Desktop gesendete Tage per Self-Heal (Handy länger
         // offline als die letzte Kompaktierung). Das Handy schickt aber nur Tage, die es
         // seit dem letzten Abgleich geändert hat: das ist Arbeit, keine Wiederbelebung.
         // Sie bleibt liegen; der nächste Abgleich (last_pull_at liegt dann hinter dem
         // Watermark) nimmt sie an.
-        if (sent !== undefined && sent === record.dirty_version && !parsed.excluded) {
+        if (sentUnchanged(record, snapshot.versions[date], snapshot.entries?.[date]) && !parsed.excluded) {
           this._drop(date, ops);
         }
       } else if ((date >= innerFrom && date <= innerTo) || date < pruneBefore || date > pruneAfter) {
