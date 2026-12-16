@@ -383,7 +383,8 @@ bewährt hat:
   die Helfer in `src/time_utils.py` (`format_iso_date` / `format_iso_datetime`) — nicht
   roh `isoformat()`/`str()` ausgeben.
 - **Sichtbare Fehler:** Fehler im Sendepfad (Gmail, PDF) müssen per
-  `messagebox.showerror` mit `traceback.format_exc()` angezeigt werden — `--noconsole`
+  `messagebox.showerror(…, parent=<Fenster>)` mit `traceback.format_exc()` angezeigt
+  werden (ein Test verlangt `parent=` an jedem nativen Dialog) — `--noconsole`
   im Build unterdrückt sonst jede Spur.
 - **README-Zeilen für Unveröffentlichtes markieren:** Die README beschreibt den
   Stand von `master`, nicht den des letzten Releases. Wer ein Feature dort

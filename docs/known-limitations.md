@@ -104,8 +104,9 @@ Schließt er, bekommt der Vorgänger den Grab zurück, auch wenn dazwischen ein
 Dialog außer der Reihe geschlossen wurde (#602) oder der Vorgänger gerade im
 Tray oder minimiert ist (dann bei seinem nächsten Anzeigen, #603). Wird die
 App aus dem Tray zurückgeholt, bekommt der Dialog mit dem Grab auch den
-Tastaturfokus (#630). Unter X11 nachgeprüft (Xvfb mit openbox), den Fokus auch
-unter Windows; unter macOS ungeprüft.
+Tastaturfokus (#630). Unter X11 nachgeprüft (Xvfb mit openbox), unter Windows
+der Grab nach dem Minimieren und der Fokus, unter KDE Plasma (Wayland) der Fokus
+nach dem Tray; unter macOS ungeprüft.
 
 - **Native Dialoge unter X11 merken sich ihren Halter selbst.** Jede native
   Meldung (`tkinter.messagebox`, etwa bei einem unerwarteten Fehler) und der
@@ -387,12 +388,12 @@ ihnen stammen die Schlüssel. Antwortet der Schlüsselbund nicht, greift pro
 Eintrag der 30-Sekunden-Watchdog, und die Zeiten summieren sich (Token, jeder
 Webhook, jedes SMTP-Konto und jeder Geräteschlüssel eines Handys
 `mobile:<id>` im Schlüsselbund) — die Deinstallation steht dann
-entsprechend lange ohne sichtbaren Fortschritt. Dazu löscht `--forget-secrets`
+entsprechend lange ohne sichtbaren Fortschritt, läuft danach aber normal weiter;
+die betroffenen Einträge bleiben stehen. Dazu löscht `--forget-secrets`
 die Relay-Boxen und die Push-Geräte der Handys (#606); ist der Relay nicht
 erreichbar, wartet es dafür einmal bis zu 10 Sekunden und versucht die übrigen
 nicht mehr (sie verfallen am Relay von selbst). Ein Handy, das danach noch einen
 Zeitplan sendet, legt sein Push-Objekt neu an.
-Sie läuft danach normal weiter, die betroffenen Einträge bleiben stehen.
 
 ### macOS/Linux haben keinen Uninstaller
 
@@ -652,6 +653,9 @@ Augenhöhe mit den anderen beiden Plattformen.
   weiter (alle Module sind statisch importiert) und lädt erst beim nächsten Öffnen neu. Das
   ist nicht automatisiert getestet. Der Editor warnt, wenn sich ein Tag seit dem Öffnen
   geändert hat (Abgleich im Hintergrund oder anderer Tab): erst das zweite Speichern überschreibt.
+  Trägt ein Tag einen Stempel, der der Uhr des Handys voraus ist, und speichern zwei Tabs ihn kurz
+  nacheinander, bekommen beide denselben Stempel; die Antwort auf den Abgleich des einen kann dann den
+  Stand des anderen ersetzen (#642).
 - **Keine Sperre bei Fehlversuchen.** Der Kopplungscode hat ≈139 Bit und gilt fünf Minuten und
   einmal; Gerätetoken und Geräteschlüssel haben 256 Bit. Eine Sperre schützte vor nichts und
   wäre nur ein Hebel, mit dem jemand im selben WLAN die Kopplung dauerhaft verhindern könnte.
@@ -672,10 +676,20 @@ Augenhöhe mit den anderen beiden Plattformen.
   - **Ohne Kategorie keine Verknüpfung**, und eine andere Kategorie erledigt nichts.
   - **Ein Slot je Ist-Slot:** bei zwei Reservierungen derselben Kategorie und einer Ist-Zeit bleibt die
     spätere offen. Künftige Tage zählen nie, dort steht die Reservierung, bis der Tag heute ist.
-- **Ein Desktop bis 1.31.0 lehnt Änderungen an einer Reservierung ab, deren Stempel in der Zukunft liegt** (die Uhr
-  eines Geräts ging beim Speichern vor, #565). Neue Zeiten markiert die Web-App als abgelehnt. Eine abgelehnte Löschung
-  verwirft sie: die Reservierung erscheint nach dem nächsten Abgleich wieder und lässt sich am Desktop löschen. Ein
-  neuerer Desktop nimmt beides an.
+- **Ein Desktop bis 1.31.0 lehnt Änderungen an einer Reservierung ab, deren Stempel mehr als 15 Minuten in der
+  Zukunft liegt** (die Uhr eines Geräts ging beim Speichern vor, #565). Neue Zeiten markiert die Web-App als
+  abgelehnt. Eine abgelehnte Löschung verwirft sie: die Reservierung erscheint nach dem nächsten Abgleich wieder und
+  lässt sich am Desktop löschen. Ab 1.31.1 nimmt der Desktop beides an.
+- **Eine neue Reservierung vom Handy verliert ohne Hinweis, wenn der Tag am Desktop gelöscht wurde und der gelöschte
+  Stand einen Stempel in der Zukunft trägt** (#565). Die Antwort nennt gelöschte Tage nicht, das Handy kennt den
+  Stempel also nicht und stempelt mit seiner Uhr; die Reservierung verschwindet nach dem Abgleich vom Handy. Mit einem
+  Desktop bis 1.31.0 gilt das für jeden Stempel in der Zukunft, ab 1.31.1 nur, solange er höchstens 15 Minuten voraus
+  liegt und die Uhrzeit ihn noch nicht eingeholt hat; liegt er weiter voraus, gewinnt die neue Reservierung.
+- **Eine zweite Änderung an einer so angelegten Reservierung kann ohne Hinweis verloren gehen** (#642). Der Desktop
+  stempelt sie eine Sekunde über den gelöschten Stand, also ebenfalls in die Zukunft. Ändert man sie am Handy erneut,
+  bevor die Antwort darauf angekommen ist (während des Abgleichs oder nach einer verlorenen Antwort), kennt das Handy
+  diesen Stempel nicht: die Änderung verliert, und die erste Fassung kommt zurück, bis die Uhrzeit den Stempel
+  eingeholt hat.
 - **Am Desktop gelöschte oder geänderte Reservierung mit Google-Kalender kann zurückkommen, wenn ihr Termin einen Stempel
   in der Zukunft trägt.** Der Desktop stempelt die Änderung mit der aktuellen Zeit; der Kalender-Abgleich hält den Termin
   dann für neuer und holt den alten Stand zurück, bis die Uhrzeit den Stempel eingeholt hat. Am Handy geändert oder
@@ -1000,10 +1014,16 @@ Die Slots eines Tages stehen chronologisch, nach Kategorie oder in einer eigenen
   kommt nur ihr Tombstone an: der Tag wird aus der Standardzeit bzw. dem Durchschnitt vorbelegt, nicht aus der
   Reservierung. Eine Reservierung, die das Handy lebend mitschickt, zählt dagegen schon, ebenso die Ist-Zeiten derselben
   Anfrage.
-- **Ein Krankheitstag mit einem Stempel in der Zukunft lässt sich am Handy vorerst nicht ändern oder entfernen.** Trägt er
+- **Ein Krankheitstag mit einem Stempel mehr als 14 Minuten in der Zukunft lässt sich am Handy vorerst nicht ändern oder
+  entfernen.** Trägt er
   am Desktop einen solchen Stempel (die Uhr eines Geräts ging beim Speichern vor), verliert die Änderung am Handy beim
   Abgleich ohne Hinweis, und der Tag steht wieder da, bis die Uhrzeit den Stempel eingeholt hat. Am Desktop lässt er
   sich ändern; mit Drive-Sync kann ihn dort ein anderes Gerät aus demselben Grund zurückbringen.
+- **Mit einem Desktop bis 1.31.0 hinterlässt ein am Handy gemeldeter und vor dem Abgleich wieder entfernter
+  Krankheitstag einen Löschvermerk.** Die Web-App sendet das Entfernen auch für einen Tag, den der Desktop nie
+  bestätigt hat (#566); ein Desktop bis 1.31.0 legt dafür einen Löschvermerk an (Datum, „gelöscht“, keine Stunden),
+  der bis zur nächsten Kompaktierung mit dem Drive-Sync zu den anderen Geräten reist. Ab 1.31.1 verwirft der Desktop
+  ihn.
 - **„Krankheit entfernen“ in der Web-App entfernt nur die Tage, die das Handy kennt.** Das Handy hält Krankheitstage nur
   in seinem Lesefenster (standardmäßig die letzten 90 Tage, dazu 14 Tage voraus). Beginnt ein Block vor dem Fenster
   (oder endet er dahinter), entfernt das Handy nur den Teil darin; die Tage davor bzw. danach bleiben am Desktop krank
@@ -1021,7 +1041,7 @@ Die Slots eines Tages stehen chronologisch, nach Kategorie oder in einer eigenen
 - **Ungültige Slot-Werte werden beim Lesen ersetzt, nicht repariert.** Eine gespeicherte Pause, die keine ganze Zahl von 0 bis 1440 ist (`null`, Text, `30.5`, negativ, `inf`), zählt `0`; `start`/`end` ohne Text zählen als leer, eine Kategorie ohne Text als „ohne Kategorie“. Die Datei behält den Originalwert, bis der Tag neu gespeichert wird.
 - **Was beim Laden nicht Objekt-förmig ist, wird verworfen.** Das betrifft nur Einträge und Slots, die kein JSON-Objekt sind (Handbearbeitung, Fremd-Sync). Außerdem wird ein `slots`, das keine Liste ist, zu `[]`, und ein Top-Level, das kein Objekt ist, wird wie eine unparsebare Datei quarantäniert: die App startet ohne diese Daten und sagt das beim Start, mit dem Ort der Kopie. Vorher liegt eine Kopie als `zeiterfassung.json.corrupt-<Zeitstempel>` neben der Datei; es bleiben die neuesten fünf Sicherungen. Scheitert die Kopie, bleibt die Datei unverändert und der reparierte Stand gilt zunächst nur im Speicher; beim nächsten Speichern wird die Sicherung noch einmal versucht, und gelingt sie auch dann nicht, steht im Log „Schreiben ohne Sicherung“ und die verworfenen Einträge sind weg. Die Sicherungen sind volle Kopien der Nutzerdaten: „Meine Daten löschen“ im Uninstaller und „Zeiterfassung entfernen“ räumen sie mit ab.
 - **Ein Remote-Doc mit einem Nicht-Objekt in `slots` ist ungültig** und wird wie andere Strukturfehler behandelt (Remote quarantänen, lokaler Stand wird neue Wahrheit).
-- **Lässt sich eine Datei im Datenordner weder lesen noch beiseitelegen, startet die App nicht.** Den Start verhindern `zeiterfassung.json`, `conflicts.json`, `reservations.json`, `vacations.json` und `sick.json`, wenn sie unlesbar sind oder kaputt und nicht umzubenennen (gesperrt, Ordner schreibgeschützt), dazu `settings.json`, wenn sie sich nicht lesen lässt, und ein nicht beschreibbarer Datenordner (der installierte Build schreibt `settings.json` bei jedem Start). So wird keine Datei beim nächsten Speichern ohne Kopie überschrieben (Audit N4). Die übrigen Dateien (Webhooks, SMTP, Handy-Erfassung) starten leer oder schreibgeschützt. Eine Meldung nennt Datei, Ort und Grund und, wenn eines geschrieben wird, das Protokoll, sonst das Ende des Tracebacks (#620); danach beendet sich die App, erneut starten hilft, sobald die Datei frei ist. Vorher versucht es die App bei diesen Dateien nach 1,5 Sekunden genau einmal erneut (#629): eine nur kurz gesperrte Datei (Virenscanner, Backup, Sync-Programm beim Login) hält den Start so nicht auf, eine länger gesperrte verzögert die Meldung um diese Zeit. Ohne Display gibt es die Meldung nur im Terminal und im Protokoll (#145); still bleibt ein Fehler, bevor `main.py` überhaupt geladen ist (fehlende Bibliothek im Build). Ausgeführt nur unter Linux/X11; ob die Meldung unter Windows beim Autostart vor anderen Fenstern liegt (`-topmost` am verborgenen Besitzer) und wie sie unter macOS erscheint, ist ungeprüft.
+- **Lässt sich eine Datei im Datenordner weder lesen noch beiseitelegen, startet die App nicht.** Den Start verhindern `zeiterfassung.json`, `conflicts.json`, `reservations.json`, `vacations.json` und `sick.json`, wenn sie unlesbar sind oder kaputt und nicht umzubenennen (gesperrt, Ordner schreibgeschützt), dazu `settings.json`, wenn sie sich nicht lesen lässt, und ein nicht beschreibbarer Datenordner (der installierte Build schreibt `settings.json` bei jedem Start). So wird keine Datei beim nächsten Speichern ohne Kopie überschrieben (Audit N4). Die übrigen Dateien (Webhooks, SMTP, Handy-Erfassung) starten leer oder schreibgeschützt. Eine Meldung nennt Datei, Ort und Grund und, wenn eines geschrieben wird, das Protokoll, sonst das Ende des Tracebacks (#620); danach beendet sich die App, erneut starten hilft, sobald die Datei frei ist. Vorher versucht es die App bei diesen Dateien nach 1,5 Sekunden genau einmal erneut (#629): eine nur kurz gesperrte Datei (Virenscanner, Backup, Sync-Programm beim Login) hält den Start so nicht auf, eine länger gesperrte verzögert die Meldung um diese Zeit. Ohne Display gibt es die Meldung nur im Terminal und im Protokoll (#145); still bleibt ein Fehler, bevor `main.py` überhaupt geladen ist (fehlende Bibliothek im Build). Geprüft unter Linux/X11 und unter Windows, dort auch mit `--minimized` wie beim Autostart (die Meldung liegt vor allen Fenstern); wie sie unter macOS erscheint, ist ungeprüft.
 
 ### Reservierungen, Urlaub und Krankheitstage (#486)
 

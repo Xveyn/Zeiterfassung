@@ -1000,7 +1000,8 @@ Wert.
 - Weitere Tk-freie Bausteine (Beschreibung je Modul in der Root-`CLAUDE.md`, „Struktur“):
   `self_update.py` (Asset laden, gegen `SHA256SUMS` prüfen, anwenden; Regeln unter „Update-Weg“
   dort), `mime_message.py` (Mail-Nachricht für Gmail und SMTP, zwei der drei UTF-8-Pflichten),
-  `startup_info.py` (die zwei Startzeilen des Logs), `netinfo.py` (LAN-Adressen der
+  `startup_info.py` (die zwei Startzeilen des Logs), `startup_failure.py` (Text der Meldung bei
+  gescheitertem Start, #620), `netinfo.py` (LAN-Adressen der
   Handy-Instanz), `qr.py` (QR-Matrix für den Koppel-Dialog), `topmost_relief.py` (hebt „Immer im
   Vordergrund“ während eines Schlüsselbund-Prompts auf; `App` baut `TopmostRelief` und hängt es
   per `keyring_store.set_activity_hook` an), `scale_watch.py` (s. `dpi.py` unten; der zugehörige Banner `scale_banner.py` ist Tk-Code).
@@ -1518,7 +1519,9 @@ selbst nach dem Aufbau.
   `*` als die acht Zeichen von `mkstemp`; ein Schreiber mit anderem Namensschema
   bliebe dort liegen, auch wenn sein Muster passt.
 - **Nicht** nach `main.py`: der Einstiegspunkt ist Bootstrap (Stores bauen, Wiring,
-  `_hold_app_mutex`/`_ensure_device_id`/`_sweep_orphan_tombstones`/`_refresh_linux_integration`).
+  `_hold_app_mutex`/`_ensure_device_id`/`_sweep_orphan_tombstones`/`_refresh_linux_integration`,
+  der Startfehler-Weg `_start`/`_retry_once`/`_report_startup_failure`; den Text der Meldung baut
+  `startup_failure.py`).
   Wer dort Fachlogik ablegt, erzeugt wieder den Zyklus, den R1 aufgelöst hat — Symptom ist
   ein `from src.main import …` mitten in einer Funktion.
 - In `App` (ui.py) bleibt nur Koordination: Datum/View-State, Chrome-Aufbau, Dialog-Routing,

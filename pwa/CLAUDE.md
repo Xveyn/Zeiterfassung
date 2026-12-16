@@ -398,8 +398,8 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
 - **Fehler** mit Präfix „Krankheit YYYY-MM-DD:“ ordnet die PWA dem Tag mit `dayKind 'sick'` zu.
 - **Entfernen schreibt immer einen Tombstone** (#566), wie bei den Reservierungen (dort Punkt „Löschen“), auch für einen nie
   bestätigten Tag: `synced_version` 0 beweist nicht, dass der Desktop ihn nicht kennt (Antwort verloren, Anfrage
-  unterwegs). Einen unbekannten Tag verwirft der Desktop (`phone_records`), ein abgelehntes Entfernen die PWA
-  (`markSickError`).
+  unterwegs). Einen unbekannten Tag verwirft der Desktop ab 1.31.1 (`phone_records`; ein Desktop bis 1.31.0 speichert den
+  Tombstone, er reist mit dem Drive-Sync), ein abgelehntes Entfernen die PWA (`markSickError`).
 - **Version ab 1.** Vom Desktop stammende Reservierungen und Krankheitstage tragen `synced_version` ≥ 1: eine ältere PWA
   verwirft einen Datensatz mit 0 beim Löschen nur lokal.
 - **Bekannte Grenze.** Trägt ein Krankheitstag am Desktop einen Stempel in der Zukunft, verliert eine Änderung am Handy
