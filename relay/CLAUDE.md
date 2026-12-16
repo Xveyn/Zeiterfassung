@@ -48,7 +48,8 @@ Wiederholung nach einem Fehlschlag (`BACKOFF_SECONDS` in `src/schedule.js`): nac
 
 **Konstante ändern heißt PWA/Desktop mitziehen:** `pwa/reminders-plan.js` spiegelt `maxItems` als `MAX_ITEMS`
 (200) und `maxAheadDays` als `MAX_AHEAD_MS` (89 Tage, einen Tag unter der Grenze), `pwa/push-blob.js` `maxBlob` als
-`MAX_BLOB` (1024). Das Rate-Limit (30 Anfragen/60 s) steht in `wrangler.toml`.
+`MAX_BLOB` (1024). `src/push_relay.py` spiegelt `idleDays` als `PUSH_IDLE_DAYS` (Hinweis beim „Entfernen“; Test
+in `tests/test_push_relay.py`). Das Rate-Limit (30 Anfragen/60 s) steht in `wrangler.toml`.
 
 ### Werte, die zusammenpassen müssen
 
@@ -245,7 +246,7 @@ Am 2026-11-02 gegen den deployten Relay (Node-Client, `wss://`, 25 min untätig,
 - **Heartbeat:** Text `ping` wird immer mit `pong` beantwortet (49/49 bei 30 s, 24/24 bei 60 s, 12/12 bei 120 s).
 - **Leerlauf:** Verbindungen **ohne** Heartbeat blieben die 25 min offen; die Plattform schließt eine ruhende Box-WebSocket nicht von sich aus. Ein Lauf verlor die 60-s-Verbindung nach 1417 s mit 1006 (Verbindungsabbruch, nicht vom Relay) — Clients müssen jederzeit wiederverbinden (mit `have`). Ein Heartbeat von 60–120 s ist für Mobilnetze und NAT sinnvoll, der Relay braucht ihn nicht.
 - **Serverseitiges Schließen** (`DELETE /v1/box`) erreicht den Client erst nach rund 10 s (auch deployt).
-- **Smoke-Test** (`scripts/box-smoke.mjs`, deployt): alle Prüfungen bestanden, 1-MiB-Nachricht, EU-Jurisdiktion ohne Fehler.
+- **Smoke-Test** (`scripts/box-smoke.mjs`, deployt): alle Prüfungen bestanden, 1-MiB-Nachricht (damals `maxFrame`), EU-Jurisdiktion ohne Fehler.
 - **Dashboard (Worker, Version d41abbe8, ca. 34 min nach dem Deploy, Smoke-Test + 2 Heartbeat-Läufe):** 28 Aufrufe, 24 Subrequests, 0 Fehler (kein `exceededCpu`, kein `exceededMemory`). **CPU-Zeit** P50 1,67 ms, P90 3,2 ms, P99/P999 5,74 ms (Grenze 10 ms); **Speicher** P50 1,66 MB, P90/P99 1,9 MB; **Anfragedauer** P50 0, P90 2,53 ms, P99 65,19 ms; **Wall-Time** P50 10 s, P90/P99 ca. 2 000 s (offene WebSocket-Verbindungen zählen als Wall-Time des Aufrufs; auf Free nicht begrenzt).
 - **Heartbeats zählen nicht als Aufrufe:** die drei Läufe schickten über 170 `ping` je Lauf, im Dashboard stehen insgesamt nur 28 Aufrufe — Auto-Response-Nachrichten und `put`/`slot` über eine bestehende Verbindung erscheinen nicht als Worker-Aufrufe (nur der Verbindungsaufbau).
 - **Nicht gemessen:** das Worker-Dashboard zeigt **nicht** das Durable Object. CPU-Zeit je `put` voller Größe, Dauer (GB-s) im Leerlauf und DO-Anfragen/Zeilen stehen unter Workers → Durable Objects → `Box` (Metrics) und sind noch nicht abgelesen; ebenso ob Auto-Responses das 20:1-Kontingent der DO-Anfragen berühren.

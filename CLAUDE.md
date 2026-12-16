@@ -26,9 +26,10 @@ Ablauf vor dem Merge:
 1. Release-Issue aus der Vorlage anlegen, sobald das Release ansteht (s.
    „Release-Issue“), und den Pre-Release bauen und prüfen, solange
    `src/version.py` noch die Version des letzten Releases trägt (sonst bricht
-   der `pre-check` ab, s. „Pre-Releases“). Der Release-PR trägt danach nur
-   Version, CHANGELOG, README und Screenshots, damit der geprüfte Stand der
-   veröffentlichte ist.
+   der `pre-check` ab, s. „Pre-Releases“). Der Release-PR ändert danach nichts,
+   was im Build landet (s. „Release-Issue“, „Nachtragen“), außer `src/version.py`;
+   CHANGELOG, README, Screenshots und übrige Doku dürfen mit. So ist der geprüfte
+   Stand der veröffentlichte.
 2. `src/version.py` im PR auf die neue Version setzen (z.B. `VERSION = "1.5.0"`).
    Die Handy-PWA hat keine eigene Versionsnummer, hier ist nichts zu bumpen: ihre
    Build-Kennung ist `N/X.Y.Z (sha)` (N = Commits unter `pwa/` seit dem letzten
@@ -43,7 +44,8 @@ Ablauf vor dem Merge:
    README-Platzhalter `--VERSION--` durch die eben gesetzte Version (s.
    „README-Zeilen für Unveröffentlichtes markieren") und benennt Screenshots
    mit Platzhalter im Namen um (`docs/screenshots/README.md`). Vergisst man es, hält
-   der `readme-version`-Check den PR an.
+   der `readme-version`-Check den PR an. Die Screenshots selbst gegen die
+   Änderungen prüfen.
 5. Passendes `release:*` Label am PR setzen (Label steuert nur den Trigger, nicht die Versionsnummer).
 6. PR mergen — der PR-Text trägt `Closes #<Release-Issue>`. Der Workflow liest die Version aus `src/version.py`, bricht ab falls der Tag `vX.Y.Z` bereits existiert, baut das Installer-Exe und veröffentlicht das Release.
 
@@ -733,7 +735,7 @@ ist damit endgültig. Also:
 - **`except BaseException` nur zum Aufräumen-und-Weiterwerfen** (die
   `os.replace`-Pfade in `secure_file`/`json_store`/`sync_journal` und den
   Stores, ein halb geöffnetes Socket in `api_server`/`smtp`, das Zurückrollen von Speicherzustand in
-  `api_service`/`mobile_keys`) oder zur
+  `api_service`/`mobile_keys`, das halb gebaute Fenster in `main._start`) oder zur
   Weitergabe über eine Thread-Grenze (`keyring_store`). Sonst schluckte es
   auch Strg+C.
 - **Best-Effort heißt nicht spurlos.** Schlägt Win32-Fensterchrome fehl, sieht
@@ -1594,7 +1596,8 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   vorher, die Version bleibt `2`.
 - `src/webhook_store.py` — gerätelokaler Store der Webhook-Konfiguration
   (`webhooks.json`). Enthält Konfiguration **und** Secrets und wird deshalb wie
-  `token.json` gehärtet geschrieben; reist bewusst **nicht** per Drive-Sync.
+  `token.json` gehärtet geschrieben; reist bewusst **nicht** per Drive-Sync. Eine kaputte Datei
+  geht in Quarantäne, die Secret-Felder der Kopie werden geschwärzt (#604).
 - `src/webhook_secrets.py` — Webhook-Secrets im Schlüsselbund (#101), das
   SMTP-Muster auf `webhooks.json` übertragen: `auth.value`/`auth.secret`
   wandern in den Schlüsselbund, im Datensatz bleibt `auth.secret_location =
@@ -1626,8 +1629,8 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
 - `src/mobile_crypto.py` — Ende-zu-Ende-Verschlüsselung der Handy-Erfassung (#249), Tk-frei, ohne I/O: AES-256-GCM und HKDF-SHA-256 (`cryptography`, gepinnt), Umschlag `{v: 2, seq, n, c}`, AAD aus Richtung, Methode, Pfad, Geräte-ID und Zähler, Anfrage- und Antwortschlüssel getrennt, je Nachricht zufällige Nonce. Gleichlauf mit `pwa/crypto.js` hält `pwa/test/fixtures/crypto-vectors.json`; **wer eine Konstante, die AAD oder die Ableitung ändert, ändert beide Seiten und erzeugt die Vektoren neu**
 - `src/mobile_keys.py` — Geräteschlüssel `k_dev` der Handy-Erfassung (#249): OS-Schlüsselbund (`mobile:<device_id>`), Datei `mobile_keys.json` nur als Fallback (gehärtet über `secure_file.write_secret_json`, 0600/ACL) und als Ablage der **Orte**. `get` liest nur den Speicher-Cache — ein Schlüsselbund-Zugriff blockiert bis zum 30-s-Watchdog und darf nie unter der Gerätesperre oder in einem Server-Thread laufen; `load`/`migrate`/`remove`/`retain` blockieren und laufen nur im Worker (`MobileService._maintain_keys`). Koppeln legt den Schlüssel zuerst in die Datei, `migrate` zieht ihn danach in den Schlüsselbund (Zurücklesen vor dem Umschreiben, Muster `secret_migration`); `secret_migration.forget_all` räumt `mobile:<id>` bei der Deinstallation ab
 - `src/mobile_sync.py` — fachlicher Kern von `POST /v1/sync` der Handy-Erfassung (#221): `parse_request` prüft den Body (Fremddaten, Regeln der lokalen API), `perform_sync` merged das Handy als `local` über `sync.merge` und wendet über `sync_journal` an, `build_response` baut Lesefenster und Konflikte und trägt additiv (`PROTOCOL` bleibt 2, #288) `defaults` (`build_defaults`: Wochentag-Standards, Pause und `category_times` der bekannten Kategorien, bereinigt) und `desktop` (`desktop_info`: Name, Version, Plattform; nur im verschlüsselten Abgleich, nicht im Klartext-Ping); dazu der Einstellungs-Teil (`settings`: `categories`/`category_times` vom Handy, Merge über `sync.merge`, Antwort nach dem Anwenden). Ebenso additiv die Krankheitstage: `sick` in der Anfrage (`mobile_sick`, die fehlenden Minuten rechnet der Desktop vor dem Merge), in der Antwort die Fähigkeit `sick_days: true` und der Block `sick`, beides nur mit Krankheits-Store (`MobileContext.sick_store`). Tk-frei; Token und Gerätedatensatz gehören der Route (s. `src/CLAUDE.md`)
-- `src/mobile_sick.py` — Krankheitstage im Handy-Abgleich, Tk-frei, ohne I/O: `parse_sick` prüft den Teil `sick` der Anfrage als Fremddaten (`{modified_at, deleted, minutes?}`, Minuten 0–1440 oder fehlend, unbekannte Felder abgelehnt; Meldung `Krankheit <Datum>: …`, daraus macht `mobile_sync` `422 invalid_entry`), `fill_minutes`/`phone_records` bauen die Datensätze des Handys (ohne Minuten: die des lebenden Desktop-Tags, sonst `sick_plan.prefill` je Folge in Datumsreihenfolge wie im Dialog; unveränderte Tage bleiben weg, damit der Desktop-Datensatz Stempel und Gerät behält; Stempel auf `last_pull_at + 1 s`; Ist-Zeiten und Reservierungen derselben Anfrage zählen in der Vorbelegung mit, `prefill_entries`/`prefill_reservations`), `keep_phone_deletions` hält eine Löschung des Handys unter dem Watermark, `check_block_length` lehnt Handy-Tage ab, die einen Block über 366 Tage wachsen lassen (wie Dialog und API), `build_sick` den Block der Antwort. Loggt nichts (Gesundheitsdaten)
-- `src/mobile_reservations.py` — Reservierungen im Handy-Abgleich: `parse_reservations` prüft den Teil `reservations` der Anfrage als Fremddaten (bis heute + 365, vergangene Tage entfallen, Slot-Regeln der Ist-Zeiten, nie `gcal_event_id`/`send_reminder_minutes`; `pause` optional, fehlt sie, erbt sie `reservations.inherit_pause` nur bei gleichem Index und gleichem `start`/`end`), `build_reservations` baut das Antwortfeld aus dem Store (`pause` immer, die Fähigkeit `reservation_pause` steht in der Sync-Antwort, `PROTOCOL` bleibt 2). Tk-frei; der Merge selbst ist `ReservationStore.merge_phone`, das Gegenstück in der PWA `pwa/reservations.js`
+- `src/mobile_sick.py` — Krankheitstage im Handy-Abgleich, Tk-frei, ohne I/O: `parse_sick` prüft den Teil `sick` der Anfrage als Fremddaten (`{modified_at, deleted, minutes?}`, Minuten 0–1440 oder fehlend, unbekannte Felder abgelehnt; Meldung `Krankheit <Datum>: …`, daraus macht `mobile_sync` `422 invalid_entry`), `fill_minutes`/`phone_records` bauen die Datensätze des Handys (ohne Minuten: die des lebenden Desktop-Tags, sonst `sick_plan.prefill` je Folge in Datumsreihenfolge wie im Dialog; unveränderte Tage und Tombstones für Tage, die der Desktop nicht kennt, bleiben weg (der Desktop-Datensatz behält Stempel und Gerät, kein Gesundheitsdatum reist ohne Anlass mit dem Drive-Sync); Stempel auf `last_pull_at + 1 s`; Ist-Zeiten und Reservierungen derselben Anfrage zählen in der Vorbelegung mit, `prefill_entries`/`prefill_reservations`), `keep_phone_deletions` hält eine Löschung des Handys unter dem Watermark, `check_block_length` lehnt Handy-Tage ab, die einen Block über 366 Tage wachsen lassen (wie Dialog und API), `build_sick` den Block der Antwort. Loggt nichts (Gesundheitsdaten)
+- `src/mobile_reservations.py` — Reservierungen im Handy-Abgleich: `parse_reservations` prüft den Teil `reservations` der Anfrage als Fremddaten (bis heute + 365, vergangene Tage entfallen, Slot-Regeln der Ist-Zeiten, nie `gcal_event_id`/`send_reminder_minutes`; `pause` optional, fehlt sie, erbt sie `reservations.inherit_pause` nur bei gleichem Index und gleichem `start`/`end`), `build_reservations` baut das Antwortfeld aus dem Store (`pause` immer, die Fähigkeit `reservation_pause` steht in der Sync-Antwort, `PROTOCOL` bleibt 2), `day_stamps` die gespeicherten Stempel je Tag (`stored_stamps`: ein Stempel darf höchstens 15 Minuten nach dem späteren Wert aus Desktop-Uhr und gespeichertem Stempel liegen, #565). Tk-frei; der Merge selbst ist `ReservationStore.merge_phone`, das Gegenstück in der PWA `pwa/reservations.js`
 - `src/mobile_settings.py` — Einstellungen im Handy-Abgleich: `parse_settings` prüft den Teil `settings` der Anfrage als Fremddaten (nur `categories`, `category_times` und `slot_order_mode` — eines der Modi aus `slot_order.MODES` —, Grenzen für Anzahl, Namen, Uhrzeiten und Pause, `check_times_names`), dazu die Bereinigungs-Helfer (`clock`, `pause`, `clean_category_times`) für die Standardzeiten der Antwort. Tk-frei; Gegenstück der PWA ist `pwa/categories.js`; den Merge macht `sync.merge`
 - `src/mobile_reminders.py` — Erinnerungen auf dem Handy (#331), Tk-frei: `build_block` baut den Block `reminders` der Abgleich-Antwort (immer vorhanden, ausgeschaltet leer; Reservierungs-Minuten, Sende-Zeitpunkte der nächsten 62 Tage aus `send_reminder.upcoming_send_times`), `parse_push` liest das Relay-Geheimnis der Anfrage als Fremddaten, `phone_covers` entscheidet, ob ein Desktop-Toast entfallen darf (nur mit Sicherheit). Gegenstück der PWA: `pwa/reminders-plan.js`; Vertrag `pwa/test/fixtures/reminders-contract.json`
 - `src/mobile_relay_codec.py` — Codec des Relay-Abgleichs (#358), Tk-frei, ohne I/O: Nachrichtenrahmen der Box (`put`/`slot`/`ok`), Nutzlast `{v, path, token, envelope}` bzw. `{v, status, seq, n, body}` (`n` = zurückgegebene Nonce der Anfrage) mit Größenwächter (gesendet höchstens `MAX_FRAME` = 256 KiB, empfangen bis `MAX_RECEIVE_FRAME` = 1 MiB, #538; `FrameTooLarge`, Ersatzantwort `encode_too_large_response` = `413 response_too_large`), Kopplungs-Link `#relay=…` und `should_answer`. Gegenstück `pwa/relay-frame.js`; den Gleichlauf hält `pwa/test/fixtures/relay-frames.json`
@@ -1738,7 +1741,9 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   von `from` bis `to` lückenlos ab, Wochenenden und Feiertage mit 0. Enthält
   auch die reinen Regeln (`expand_days`,
   `periods_overlap`, `conflicting_days`). Gerätelokal — reist **nicht** per Drive-Sync und steht
-  **nicht** im Share-Doc.
+  **nicht** im Share-Doc. Ein Tombstone mit `keep_event: true` (ohne Zeitraum) hält nach einer
+  Lade-Reparatur nur den Kalendertermin einer verworfenen Periode fest (#621, Regeln in
+  `src/CLAUDE.md`).
 - `src/vacations_sync.py` — Einwegs-Push der Urlaubsperioden als
   Ganztags-Events in den Google Kalender. Eigener Marker-Wert
   (`zeiterfassung=vacation`), damit der Reservierungs-Reconcile die Events
@@ -1809,7 +1814,8 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
 - `src/secure_file.py` — Zugriffsschutz für die lokal abgelegten Secrets (`token.json`, `instance-secret`, `webhooks.json`, `smtp.json`, `api-token`, `mobile_keys.json`, `mobile_relay.json`, `mobile_box.json`; alle über `write_secret_bytes`): unter Windows `icacls`-ACL statt des dort wirkungslosen `chmod 0600` (Audit M8); best-effort, scheitert nie den Schreibvorgang. Mit verfügbarem Schlüsselbund (#101) tragen diese Dateien den Refresh-Token bzw. die Webhook-Secrets ohnehin nicht mehr im Klartext — die Härtung bleibt für den Datei-Fallback und die übrigen Felder (Konfiguration, `instance-secret`) unverändert nötig
 - `src/api_auth.py` — Token und Zugangsprüfung der lokalen HTTP-API (#92): Datei
   `api-token` (ACL-gehärtet wie `instance-secret`, fail-closed: ohne lesbares
-  Token bleibt die API aus) und `authorize` als Stelle der Auth-Tore
+  Token startet die API nicht, eine laufende lehnt dann jede Anfrage ab) und
+  `authorize` als Stelle der Auth-Tore
   (Methode → Host → Origin → `Sec-Fetch-Site` → Bearer → Content-Type); für die
   Handy-Instanz (#221) kommen `authorize_public` (dieselben Tore ohne Token, für
   `/v1/pair`) und `Denied` (`token_expired`/`token_revoked`) dazu. Der Server der lokalen API prüft
@@ -1853,7 +1859,7 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
 - `src/startup_info.py` — die zwei Startzeilen des Logs (Xveyn#401): Build/Kanal/Plattform/Python/Tk (`describe_environment`, vor den Stores) und die an/aus-Schalter (`describe_features`, nach dem Laden der Settings). Tk-frei, alles als Argument; nie Namen, Pfade oder Adressen im Log
 - `src/logging_setup.py` — File-Logging + globale Excepthooks (Hauptthread, Tk-Callbacks, Threads; Setup-Fehler sind **nicht-fatal**, siehe `main.py`); ein abgestürzter Thread steht nur mit Fehlertyp und Stack im Log, weil der Text der Ausnahme ein Geheimnis tragen kann (#639); aus dem Quellcode (`python -m src.main`, nicht frozen) loggt es zusätzlich nach stderr; `ZEITERFASSUNG_LOG_LEVEL=DEBUG` hebt das Level an (Konsole und Logfile); `xhtml2pdf` bleibt auch dann bei WARNING (`PRIVATE_LOGGERS`: es schriebe auf DEBUG das Quell-HTML jeder PDF ins Log, mit „Krankheit ausweisen“ also Gesundheitsdaten)
 - `src/privacy_doc.py` — die Datenschutzhinweise der App, Tk-frei: parst die gebündelte `docs/datenschutz.md` in anzeigefertige Blöcke (Titel, Überschriften, Absätze, Listen, Zitat, fett, Code, Links; Unbekanntes bleibt lesbarer Text), Links nur für `http(s)` (`is_web_url`), `load_privacy_doc` (wirft nie, `None` bei fehlender Datei) und `fallback_blocks` (Ersatztext mit Link auf das Dokument im Projekt). Die Datei geht per `--add-data` in jeden Build; Anzeige: `src/dialogs/privacy_dialog.py`
-- `src/theme/` — Dark-Theme als Paket (R3): `palette` (Konstanten), `fonts` (benannte Tk-Fonts + Skalierung), `widgets` (Widget-Fabriken, ttk-Styles), `geometry` (Zentrierung + die Tk-freien Prädikate `_stray_click_suppressed`/`_should_show_delete_button`), `chrome` (Win32-Fensterchrome, `create_dialog`, `take_modal_grab`) mit der Tk-freien Grab-Kette in `grab_chain` (s. „Dialog-Styling“), `messagebox` (themed Drop-ins), `form` (Formular-Bausteine `Form`/`set_enabled`/`empty_state`, #132) mit der Tk-freien Logik in `form_logic`. `__init__.py` re-exportiert die Oberfläche — Aufrufer importieren unverändert `from src.theme import …`, nicht aus den Teilmodulen
+- `src/theme/` — Dark-Theme als Paket (R3): `palette` (Konstanten), `fonts` (benannte Tk-Fonts + Skalierung), `widgets` (Widget-Fabriken, ttk-Styles), `geometry` (Zentrierung + die Tk-freien Prädikate `_stray_click_suppressed`/`_should_show_delete_button`), `chrome` (Win32-Fensterchrome, `create_dialog`, `take_modal_grab`, `restore_app_focus`) mit der Tk-freien Grab-Kette in `grab_chain` (s. „Dialog-Styling“), `messagebox` (themed Drop-ins), `form` (Formular-Bausteine `Form`/`set_enabled`/`empty_state`, #132) mit der Tk-freien Logik in `form_logic`. `__init__.py` re-exportiert die Oberfläche — Aufrufer importieren unverändert `from src.theme import …`, nicht aus den Teilmodulen
 - `src/tooltip.py` — Hover-Tooltips (`attach_tooltip`, verzögert um `SHOW_DELAY_MS`; s. „Tooltips“)
 - `src/version.py` — Einzige Quelle für die App-Version (von Workflow & `installer.iss` gelesen); ordnet Release-Kennungen (`parse_release_id`, `X.Y.Z[-pre.N]`) und kennt die Build-Identität (`installed_release_id` aus dem `RELEASE_TAG`-Stempel)
 - `pwa/` — die Handy-PWA der Handy-Erfassung (#221), reines JavaScript ohne Build, wird **nicht** in die App gebündelt und von keinem Python-Modul importiert. Module (u. a. Kategorien-Verwaltung `categories.js`), Vertrag gegen Drift (Fixtures), Verschlüsselung, Veröffentlichung über Pages und Dev-Server stehen in **`pwa/CLAUDE.md`**; die Serverseite in `src/CLAUDE.md`. Den Vertrag gegen die PWA hält `tests/test_mobile_contract.py`.
@@ -1865,9 +1871,11 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   `CloseApplications=no` schaltet bewusst den Default-Weg (Restart Manager) ab, der bei aktivem
   Minimize-to-Tray scheitert (`App._on_close` behandelt das dabei gesendete `WM_CLOSE` nur als
   Fenster-Verstecken, der Prozess läuft weiter und blockiert die .exe-Datei). Ruft beim
-  Deinstallieren zuerst `Zeiterfassung.exe --forget-secrets` (räumt den Schlüsselbund ab, #101),
-  BEVOR `[UninstallDelete]` `token.json`, `webhooks.json` und `smtp.json` löscht — aus ihnen
-  stammen die Schlüssel
+  Deinstallieren zuerst `Zeiterfassung.exe --forget-secrets` (räumt den Schlüsselbund ab, #101,
+  und am Relay Boxen und Push-Geräte, `secret_migration.forget_relay`), BEVOR `[UninstallDelete]`
+  `token.json`, `webhooks.json`, `smtp.json`, `mobile_keys.json`, `mobile_box.json` und
+  `mobile_relay.json` löscht — aus ihnen stammen Schlüssel und Geheimnisse. Das Protokoll des
+  Update-Helfers (`update.log`, `self_update.HELPER_LOG_NAME`) löscht er immer und ohne Rückfrage (#571)
 
 Hinweis: Es gibt **keine** `Zeiterfassung.spec`-Datei — Build läuft komplett über `scripts/build.py` mit expliziten PyInstaller-Args.
 

@@ -2,6 +2,71 @@
 
 Ältere Versionen stehen im [Archiv](CHANGELOG-archive.md).
 
+## 1.31.1 — 2026-12-16
+
+Die App sagt jetzt Bescheid, wenn sie nicht starten kann, modale Dialoge
+bleiben modal, und was man am Handy löscht, bleibt auch nach einem
+Verbindungsabbruch gelöscht. Dazu viele kleine Korrekturen beim Reparieren
+von Dateien, beim Abgleich und beim Entfernen der App.
+
+### Geändert
+- **Lokale API: Zeiten in Teilen abrufen**: `GET /v1/entries` nimmt
+  `limit=N` und liefert dann höchstens `N` Tage, dazu `next_from` als Beginn
+  der nächsten Abfrage. Ohne `limit` bleibt die Antwort, wie sie war.
+- **Lokale API: neues Token ohne Neustart**: Wird die Datei `api-token`
+  geändert, gelöscht oder neu erzeugt, gilt das ab der nächsten Anfrage.
+  „Neu erzeugen“ geht auch, wenn das bisherige Token unlesbar ist.
+- **Handy-Abgleich über den Relay**: Der Relay nimmt höchstens 256 KiB je
+  Nachricht an, die Datenschutzhinweise der App nennen jetzt diese Grenze. Ein
+  Rechner mit Version 1.30.1 oder älter und sehr vielen Einträgen bekommt über
+  den Relay keine Antwort mehr ans Handy, bis er aktualisiert ist.
+- **Protokoll**: Kurze Abbrüche der Relay-Verbindung stehen dort als Info,
+  eine Warnung kommt erst, wenn die Verbindung länger als 30 s fehlt. Fehler in
+  Hintergrund-Threads stehen jetzt ebenfalls im Protokoll.
+- **Zeiterfassung entfernen und Deinstallation**: Beide melden jetzt auch die
+  Erinnerungen des Handys beim Relay ab. „Zeiterfassung entfernen“ (macOS,
+  Linux) sagt dazu, was am Handy noch zu tun ist, und nennt Einträge im
+  Schlüsselbund, die sich nicht löschen ließen. Der Windows-Uninstaller
+  löscht auch das Protokoll des Update-Helfers.
+
+### Behoben
+- **Start bricht ohne Meldung ab**: Ließ sich eine Datei beim Start weder
+  lesen noch beiseitelegen, endete die App ohne jede Spur. Jetzt erscheint eine
+  Meldung mit Datei, Ordner und Grund. Ist eine Datei nur kurz gesperrt, etwa
+  direkt nach der Anmeldung, versucht die App es nach 1,5 s ein zweites Mal.
+- **Modale Dialoge**: Schloss sich ein Unterdialog außer der Reihe oder
+  während das Fenster im Infobereich lag, ließ sich danach das Hauptfenster
+  anklicken, obwohl die Einstellungen noch offen waren. Nach dem Zurückholen
+  aus dem Infobereich liegt die Tastatur jetzt im offenen Dialog: Escape
+  schließt ihn, und die Pfeiltasten blättern nicht mehr im Kalender.
+- **Einträge nach einem Abgleich verloren**: Blieb nach einem Abgleich die
+  Zwischendatei liegen, etwa weil eine Datei kurz gesperrt war, ersetzte der
+  nächste Start alles, was seitdem erfasst wurde. Jetzt gewinnt der neuere
+  Stand.
+- **Gelöschter Tag kam zurück**: Nach einer älteren Konfliktauflösung und dem
+  Aufräumen durch ein anderes Gerät konnte der Drive-Sync einen gelöschten Tag
+  wiederherstellen.
+- **Google Kalender**: Ein in Google über Mitternacht gezogener Termin wurde
+  zu einer Reservierung, die vor ihrem Beginn endete. Jetzt endet sie um
+  23:59.
+- **Reparatur beim Start**: Ein verworfener, beschädigter Urlaub ließ seinen
+  Termin im Google Kalender für immer stehen; jetzt wird er gelöscht, sobald
+  ein neuer Urlaub den Zeitraum berührt oder man die Urlaubstermine entfernen
+  lässt. Ein reparierter Reservierungstag setzt sich nicht mehr gegen ältere,
+  noch nicht abgeglichene Änderungen vom Handy durch.
+- **Löschen am Handy**: Ein entfernter Krankheitstag oder eine gelöschte
+  Reservierung konnte nach einem Verbindungsabbruch zurückkommen. Reservierungen,
+  die ein Gerät mit vorgehender Uhr gespeichert hatte, lassen sich am Handy
+  wieder ändern und löschen. Die Web-App ist seit dem 15.12. so; der Teil am
+  Rechner kommt mit dieser Version.
+- **Krankheit über das Handy**: Ein Krankheitsblock ließ sich über das Handy
+  auf mehr als 366 Tage verlängern. Jetzt lehnt der Rechner das ab, wie im
+  Dialog.
+- **Zugangsdaten**: Die Sicherungskopie einer beschädigten `webhooks.json`
+  enthält keine Secrets mehr im Klartext. Verschwand beim Speichern von
+  Zugangsdaten die geschützte Zwischendatei, legte die App sie ungeschützt neu
+  an; jetzt scheitert das Speichern, und die bisherige Datei bleibt.
+
 ## 1.31.0 — 2026-12-05
 
 In der Web-App lässt sich eine Reservierung jetzt mit Check-in und Check-out

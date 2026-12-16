@@ -86,7 +86,7 @@ Desktop-App zur Erfassung von Arbeitszeiten: im Kern Kalenderansicht und PDF-Ber
 - **Schutz vor beschädigten Zeitdaten** — Ist die Zeitdatei beschädigt (Handbearbeitung, fremder Sync), repariert die App sie beim Start: Unbrauchbares wird verworfen, vorher liegt eine Kopie als `zeiterfassung.json.corrupt-<Zeitstempel>` daneben (die letzten fünf bleiben), und ein einmaliger Hinweis sagt, was passiert ist und wo die Kopie liegt
 - **Autostart & Einzelinstanz** — Optionaler minimierter Start bei Anmeldung (Windows, macOS, Linux); es läuft immer nur eine Instanz — ein zweiter Start holt das vorhandene Fenster nach vorn
 - **Datenschutzhinweise** — Einstellungen → App → „Datenschutzhinweise“ zeigt, was die Handy-Erfassung über den Relay weitergibt und wo es liegt; dieselben Hinweise erreicht die Web-App über den Link „Datenschutzhinweise“ auf der Koppel-Seite und unter Einstellungen → Benachrichtigungen und Über die App. Quelle: [`docs/datenschutz.md`](docs/datenschutz.md)
-- **Entfernen aus der App** — Unter macOS und Linux räumt „Zeiterfassung entfernen“ (Einstellungen → App) Schlüsselbund, Zugangsdaten, Autostart und Menüeintrag ab, auf Wunsch auch Zeiten und Einstellungen; die Programmdatei löschst du danach selbst
+- **Entfernen aus der App** — Unter macOS und Linux räumt „Zeiterfassung entfernen“ (Einstellungen → App) Schlüsselbund, Zugangsdaten, Autostart und Menüeintrag ab und löscht am Relay die Boxen und Push-Geräte gekoppelter Handys, auf Wunsch auch Zeiten und Einstellungen; die Programmdatei löschst du danach selbst
 - **Update-Check** — Konfigurierbare Hintergrund-Prüfung auf neue Releases; Updates-Tab mit manuellem Check, Changelog und Direkt-Download, bei aktivem Tray als einmaliger Toast statt Banner. Läuft die App im Infobereich, stößt **„Nach Updates suchen"** im Tray-Menü die Prüfung direkt an — das Ergebnis kommt als Toast, auch wenn alles aktuell ist. Optional lassen sich auch Vorabversionen (Pre-Releases) anbieten — Testbuilds vor dem echten Release
 - **Update aus der App** — Unter Windows und Linux lädt die App ein Update selbst, prüft es gegen die Prüfsummen des Releases und installiert es; auf Wunsch automatisch beim nächsten Beenden. Unter macOS öffnet der Knopf weiterhin den Download im Browser
 - **Dark Mode UI** — Modernes dunkles Design, für alle Dialoge einheitlich
@@ -351,7 +351,7 @@ curl -H "Authorization: Bearer <Token>" http://127.0.0.1:17653/v1/summary/month/
 | Pfad | Antwort |
 |------|---------|
 | `GET /v1/status` | App-Version, Gerätename, API-Version, Zeit |
-| `GET /v1/entries?from=…&to=…` | Ist-Zeiten im Zeitraum (ohne Angabe: alle), je Tag die Slots `{start, end, pause, kategorie, notiz}` (`notiz` leer ohne Notiz). Mit `limit=N` *(ab --VERSION--)* höchstens `N` Tage und dazu `next_from`: diesen Tag als `from` der nächsten Abfrage nehmen, bis er `null` ist |
+| `GET /v1/entries?from=…&to=…` | Ist-Zeiten im Zeitraum (ohne Angabe: alle), je Tag die Slots `{start, end, pause, kategorie, notiz}` (`notiz` leer ohne Notiz). Mit `limit=N` *(ab 1.31.1)* höchstens `N` Tage und dazu `next_from`: diesen Tag als `from` der nächsten Abfrage nehmen, bis er `null` ist |
 | `GET /v1/entries/{YYYY-MM-DD}` | ein Tag (404, wenn es keinen Eintrag gibt) |
 | `PUT /v1/entries/{YYYY-MM-DD}` | Tag **ersetzen**, Body `{"slots": [...]}`; Antwort mit `changed` (ein identischer Tag wird nicht neu geschrieben) und `warnings` (Wochenlimit, Pausenpflicht — blockieren nie) |
 | `DELETE /v1/entries/{YYYY-MM-DD}` | Tag löschen (404, wenn es keinen Eintrag gibt) |
@@ -554,7 +554,7 @@ Das meiste sind JSON-Dateien — `instance-secret`, `api-token` und das Protokol
 - **settings.json** — Benutzereinstellungen
 - **conflicts.json** — Lokaler Spiegel der Sync-Konflikte (nur vorhanden bei mindestens einem registrierten Konflikt — aus dem Drive-Sync oder der Handy-Erfassung)
 - **sync_history.json** — Marker „wurde auf diesem Gerät je synchronisiert/abgeglichen"; schützt gelöschte Tage davor, nach einer beschädigten `settings.json` zurückzukehren
-- **sync-apply.journal** — Write-Ahead-Journal des Sync-Abgleichs; existiert nur währenddessen. Stürzt die App mittendrin ab, holt der nächste Start den Abgleich darüber nach
+- **sync-apply.journal** — Write-Ahead-Journal des Sync-Abgleichs; existiert normalerweise nur währenddessen. Bleibt es liegen (Absturz, gesperrte Datei), führt der nächste Start es mit dem aktuellen Stand zusammen; neuere Eingaben bleiben dabei erhalten
 - **logs/zeiterfassung.log** — Protokoll: Einstellungen → App → „Log-Ordner öffnen“ führt direkt hin
 
 Neben diesen Dateien kann `<datei>.corrupt-<Zeitstempel>` liegen: die Sicherung vor einer Reparatur beschädigter Zeitdaten (es bleiben die neuesten fünf je Datei). Sie ist eine volle Kopie deiner Zeiten, behandle sie wie die Hauptdatei; Deinstallation und „Zeiterfassung entfernen“ räumen sie mit ab. Unter Windows liegt nach einem Update aus der App außerdem `update.log` dort, das Protokoll des Update-Helfers (Zeitpunkte, Ergebnis des Installers).
@@ -628,8 +628,9 @@ Speicherort je nach Plattform:
 ## Vollständig entfernen
 
 **Windows:** Unter „Apps & Features" deinstallieren. Der Uninstaller räumt Zugangsdaten,
-Schlüsselbund-Einträge und den Autostart-Eintrag ab und fragt, ob auch deine
-Daten (Zeiten, Einstellungen, Protokoll) weg sollen.
+Schlüsselbund-Einträge und den Autostart-Eintrag ab, löscht am Relay die Boxen und
+Push-Geräte gekoppelter Handys und fragt, ob auch deine Daten (Zeiten, Einstellungen,
+Protokoll) weg sollen.
 
 **macOS und Linux** haben keinen Uninstaller — das Löschen der App räumt weder
 den Datenordner noch den Autostart noch den Schlüsselbund auf. Ab 1.24.0
@@ -673,7 +674,9 @@ sie unter [myaccount.google.com/permissions](https://myaccount.google.com/permis
 zurückziehst. Mit aktivem Drive-Sync liegt dort außerdem die versteckte
 Sync-Datei im `appDataFolder`. Der Entzug der Freigabe löscht sie nicht
 zwingend; in Google Drive unter Einstellungen → „Apps verwalten" lassen sich
-die ausgeblendeten App-Daten gezielt löschen.
+die ausgeblendeten App-Daten gezielt löschen. Hast du Erinnerungen aufs Handy
+eingerichtet, schalte in der Web-App die Benachrichtigungen aus oder trenne sie:
+sonst meldet sie sich beim nächsten Speichern am Relay neu an.
 
 ## Mitentwickeln
 
