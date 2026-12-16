@@ -95,8 +95,10 @@ Zeiterfassung/
 │   ├── sync_orchestrator.py # Drive-Sync-Steuerung (manuell/Tray/Pull/Quit, Fehler-Aufbereitung)
 │   ├── update_banner.py   # GitHub-Release-Hinweis-Banner
 │   ├── update_coordinator.py # Update-Lebenszyklus: Start-Check, Toast/Banner, Tray-Check, Anwenden beim Beenden
-│   ├── dialogs/           # Modal-Dialoge (entry, send, export, settings [Paket, ein Modul je Tab; SMTP und Webhooks im Versand-Tab], share, import, conflicts, category, scopes, webhook, smtp, vacation, mobile_pair, removal, privacy) + geteilte Bausteine (period_picker, date_row, slot_rows)
+│   ├── dialogs/           # Modal-Dialoge (entry, send, export, settings [Paket, ein Modul je Tab; SMTP und Webhooks im Versand-Tab], share, import, conflicts, category, scopes, webhook, smtp, vacation, sick, mobile_pair, removal, privacy) + geteilte Bausteine (period_picker, date_row, slot_rows)
 │   ├── json_store.py      # Gemeinsame Mechanik der lokalen JSON-Stores (atomares Schreiben, Quarantäne)
+│   ├── repair_notice.py   # Hinweis nach einer Lade-Reparatur der Stores (Dialog, Toast, Log)
+│   ├── stale_temps.py     # Räumt beim Start Temp-Reste abgestürzter Schreibvorgänge ab
 │   ├── storage.py         # JSON-Persistenz der Zeiteinträge
 │   ├── slot_notes.py      # Notiz am Ist-Zeit-Slot: Regeln, Format auf Platte und im Sync (Tk-frei)
 │   ├── slot_order.py      # Reihenfolge der Slots eines Tages (chrono/category/custom), pure Logik
@@ -128,6 +130,10 @@ Zeiterfassung/
 │   ├── reservations_sync.py # Abgleich der Reservierungen mit Google Kalender
 │   ├── vacations.py       # Urlaubsperioden (Regeln + Persistenz, gerätelokal)
 │   ├── vacations_sync.py  # Einwegs-Push der Urlaubsperioden in den Google Kalender
+│   ├── absence.py         # Zeitraum-Kern von Urlaub und Krankheit (Kappung gegen Ist-Zeit, „Krankheit gewinnt“), pure Logik
+│   ├── sick_days.py       # Krankheitstage (Persistenz, reist additiv im Sync-Doc; Gesundheitsdaten)
+│   ├── sick_plan.py       # Planung der Krankheitstage (Stunden, Vorbelegung, Sperren, Hinweise)
+│   ├── sick_view.py       # Anzeigetexte der Krankheitstage (Block, Tooltip, Verwaltung), Tk-frei
 │   ├── reminders.py       # Fälligkeits-Logik für Reservierungs-Erinnerungen (Tk-frei)
 │   ├── reminder_scheduler.py # Periodischer Reminder-Poll → Toast über Tray
 │   ├── send_reminder.py   # Fälligkeits-Logik des Sende-Reminders: monatlich + am markierten Slot (Tk-frei)
@@ -156,11 +162,13 @@ Zeiterfassung/
 │   ├── api_entry_write.py # … Schreibpfad der Ist-Zeiten
 │   ├── api_reservation_write.py # … Schreibpfad der Reservierungen
 │   ├── api_vacation_write.py # … Schreibpfad des Urlaubs
+│   ├── api_sick_write.py  # … Schreibpfad der Krankheitstage
 │   ├── vacation_plan.py   # Planung beim Anlegen einer Urlaubsperiode (aus dem Dialog gezogen, auch von der API genutzt)
 │   ├── mobile_service.py  # Handy-Erfassung (#221): Lebenszyklus der LAN-Instanz
 │   ├── mobile_routes.py   # … Routen (/v1/pair, /v1/ping, /v1/sync, /v1/unpair) als verschlüsselte Umschläge
 │   ├── mobile_sync.py     # … fachlicher Kern des Abgleichs
 │   ├── mobile_reservations.py # … Reservierungen im Abgleich
+│   ├── mobile_sick.py     # … Krankheitstage im Abgleich
 │   ├── mobile_settings.py # … Einstellungen (Kategorien, Standardzeiten) im Abgleich
 │   ├── mobile_reminders.py # … Erinnerungen: Block der Antwort, Relay-Geheimnis
 │   ├── mobile_pairing.py  # … Kopplungscode und Gerätetoken
