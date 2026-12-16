@@ -62,8 +62,8 @@ der Handy-Erfassung nennt den Relay. Derselbe Hinweis steht in `known-limitation
     werden.
 - Alles davon ist best effort: ist der Relay nicht erreichbar, wird lokal trotzdem aufgeräumt, und eine nicht
   gelöschte Box verfällt nach 14 Tagen Leerlauf von selbst. Der Schritt „Relay-Boxen und Push-Geräte“ nennt die Zahl
-  der nicht gelöschten Boxen und Push-Geräte. Löscht der Relay eines davon nicht, versucht er die übrigen nicht mehr
-  einzeln (sonst dauerte das Entfernen bei totem Netz je Eintrag eine volle Wartezeit) und zählt sie mit.
+  der nicht gelöschten Boxen und Push-Geräte. Löscht der Relay eines davon nicht, versucht der Schritt die übrigen
+  nicht mehr einzeln (sonst dauerte das Entfernen bei totem Netz je Eintrag eine volle Wartezeit) und zählt sie mit.
 - Die Oberfläche sagt es: der Widerruf-Dialog nennt die Box am Relay (mit der Frist von 14 Tagen, falls der
   Relay nicht erreichbar ist) und was das Handy danach zeigt; der Koppel-Dialog warnt vor dem fotografierten QR-Code.
 

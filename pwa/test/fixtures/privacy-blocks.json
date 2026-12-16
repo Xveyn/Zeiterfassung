@@ -454,7 +454,7 @@
    "kind": "bullet",
    "segments": [
     {
-     "text": "Alles davon ist best effort: ist der Relay nicht erreichbar, wird lokal trotzdem aufgeräumt, und eine nicht gelöschte Box verfällt nach 14 Tagen Leerlauf von selbst. Der Schritt „Relay-Boxen und Push-Geräte“ nennt die Zahl der nicht gelöschten Boxen und Push-Geräte. Löscht der Relay eines davon nicht, versucht er die übrigen nicht mehr einzeln (sonst dauerte das Entfernen bei totem Netz je Eintrag eine volle Wartezeit) und zählt sie mit.",
+     "text": "Alles davon ist best effort: ist der Relay nicht erreichbar, wird lokal trotzdem aufgeräumt, und eine nicht gelöschte Box verfällt nach 14 Tagen Leerlauf von selbst. Der Schritt „Relay-Boxen und Push-Geräte“ nennt die Zahl der nicht gelöschten Boxen und Push-Geräte. Löscht der Relay eines davon nicht, versucht der Schritt die übrigen nicht mehr einzeln (sonst dauerte das Entfernen bei totem Netz je Eintrag eine volle Wartezeit) und zählt sie mit.",
      "style": "plain",
      "url": null
     }
