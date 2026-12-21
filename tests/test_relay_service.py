@@ -4,6 +4,7 @@ Lebenszyklus. Gefälschter Link und Relay-Aufrufer, echte `MobileBoxStore`/`Mobi
 echter `RelayAdapter` mit den Umschlägen des Test-Handys."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import struct
 import threading
@@ -16,6 +17,7 @@ from src.mobile_box_store import MobileBoxReadOnly, MobileBoxStore
 from src.mobile_relay_codec import TYPE_PUT, TYPE_SLOT, relay_link
 from src.pwa_constants import PWA_URL
 from src.relay_link import DEFAULT_TIMING, LinkTiming
+from src.mobile_service import MobileService
 from src.relay_service import RelayService
 from src.time_utils import utc_now_iso
 from tests.fakes_relay import FakeConnect, wait_until
@@ -70,7 +72,10 @@ class Env:
             self.links.append(link)
             return link
         monkeypatch.setattr(relay_service, "RelayLink", factory)
-        self.mobile, self.settings, _ctx = make_service(tmp_path)
+        self.clock = NOW
+        _mobile, self.settings, ctx = make_service(tmp_path)
+        # Eine Uhr für alles: die Frist schreibt `MobileService.revoke` mit `ctx.now` (#611).
+        self.mobile = MobileService(self.settings, dataclasses.replace(ctx, now=lambda: self.clock), run=sync_run)
         self.ctx = self.mobile.context
         self.box_path = str(tmp_path / "mobile_box.json")
         self.boxes = MobileBoxStore(self.box_path)
@@ -78,7 +83,7 @@ class Env:
         self.cursor = MobileBoxCursor(self.cursor_path)
         self.deleted: list[str] = []
         self.relay = RelayService(self.settings, self.ctx, self.boxes, self.cursor, run=run,
-                                  delete_box=self._delete, now=lambda: NOW)
+                                  delete_box=self._delete, now=lambda: self.clock)
 
     def _delete(self, secret):
         self.deleted.append(secret)
@@ -564,12 +569,127 @@ def test_forget_devices_drops_an_unbound_leftover(env, monkeypatch):
     _l, secret, code = env.open()
     phone, payload = env.pair_payload(code)
     env.link.handler(secret, payload)
-    assert env.mobile.revoke(phone.device_id)
+    assert env.mobile.revoke(phone.device_id, lost=True)      # ohne `lost` bliebe er in der Frist (#611)
 
     env.relay.forget_devices([phone.device_id])
 
     assert env.boxes.pending() is None and env.deleted == [secret]
     assert secret not in env.link.boxes
+
+
+def revoked(device_id, *, grace=""):
+    record, _token = mobile_pairing.issue_device(device_id, "Handy", NOW)
+    return mobile_pairing.revoke(record, box_grace_until=grace)
+
+
+def test_a_box_revoked_at_the_desktop_stays_until_its_grace_ends(env):
+    """#611: in der Frist bleibt die Box verbunden (das Handy erfährt `token_revoked`), danach wird
+    sie abgeräumt wie jede andere."""
+    secret = bind_device(env.boxes, "phone-aaaa")
+    env.ctx.devices.save(revoked("phone-aaaa", grace="2026-11-17T10:00:00Z"))
+    env.relay.apply()
+
+    env.relay.forget_devices(["phone-aaaa"])
+    env.relay.forget_devices(None)
+    assert env.boxes.get("phone-aaaa") == secret and env.deleted == [] and env.link.boxes == {secret}
+
+    env.clock = "2026-11-17T10:00:00Z"
+    env.relay.forget_devices(None)
+    assert env.boxes.get("phone-aaaa") is None and env.deleted == [secret] and env.link.boxes == set()
+
+
+def test_a_lost_phone_an_unpaired_phone_and_an_old_record_lose_their_box_at_once(env):
+    lost = bind_device(env.boxes, "phone-aaaa")
+    env.ctx.devices.save(revoked("phone-aaaa"))                          # „Handy verloren“
+    unpaired = bind_device(env.boxes, "phone-bbbb")
+    env.ctx.devices.save(mobile_pairing.revoke_by_device(revoked("phone-bbbb", grace="2026-11-17T10:00:00Z"), NOW))
+    old = bind_device(env.boxes, "phone-cccc")
+    record, _token = mobile_pairing.issue_device("phone-cccc", "Alt", NOW)
+    env.ctx.devices.save({**record, "revoked": True})                     # widerrufen vor #611
+    env.relay.apply()
+
+    env.relay.forget_devices(None)
+
+    assert env.boxes.known_ids() == [] and sorted(env.deleted) == sorted([lost, unpaired, old])
+
+
+def test_in_the_grace_the_phone_learns_over_its_box_that_it_was_revoked(env):
+    """#611: der ganze Weg mit dem echten Adapter: Koppeln über die Box, Widerruf am Desktop, der
+    nächste Abgleich des Handys bekommt `401 token_revoked` mit seiner Nonce."""
+    _l, secret, code = env.open()
+    phone, payload = env.pair_payload(code)
+    env.link.handler(secret, payload)
+    phone.open_pair_response(code, json.loads(env.link.puts[-1][1])["body"])
+    env.mobile.set_box_cleanup(env.relay.forget_devices)
+
+    assert env.mobile.revoke(phone.device_id) is True
+    assert env.boxes.get(phone.device_id) == secret and env.deleted == []
+
+    envelope = phone.sync_request()
+    env.link.handler(secret, json.dumps({"v": 1, "path": "/v1/sync", "token": phone.token,
+                                         "envelope": envelope}).encode())
+    answer = json.loads(env.link.puts[-1][1])
+    assert answer["status"] == 401 and answer["body"]["error"]["code"] == "token_revoked"
+    assert answer["n"] == envelope["n"]
+
+
+def test_a_lost_phone_loses_its_box_with_the_revoke(env):
+    _l, secret, code = env.open()
+    phone, payload = env.pair_payload(code)
+    env.link.handler(secret, payload)
+    env.mobile.set_box_cleanup(env.relay.forget_devices)
+
+    assert env.mobile.revoke(phone.device_id, lost=True) is True
+
+    assert env.boxes.get(phone.device_id) is None and env.deleted == [secret]
+    assert secret not in env.link.boxes
+
+
+def test_a_running_app_clears_an_expired_grace_on_its_own(env):
+    """#611: das Ende der Frist wartet nicht auf den nächsten Start; `on_idle` räumt die Box ab."""
+    secret = bind_device(env.boxes, "phone-aaaa")
+    env.ctx.devices.save(revoked("phone-aaaa", grace="2026-11-17T10:00:00Z"))
+    env.relay.apply()
+    env.link.on_idle()
+    assert env.boxes.get("phone-aaaa") == secret and env.deleted == []
+
+    env.clock = "2026-11-17T10:00:00Z"
+    env.link.on_idle()
+
+    assert env.boxes.get("phone-aaaa") is None and env.deleted == [secret] and env.link.boxes == set()
+
+
+def test_pairing_again_over_the_relay_in_the_grace_replaces_and_deletes_the_old_box(env):
+    _l, old, code = env.open()
+    phone, payload = env.pair_payload(code)
+    env.link.handler(old, payload)
+    env.mobile.set_box_cleanup(env.relay.forget_devices)
+    env.mobile.revoke(phone.device_id)
+    assert env.boxes.get(phone.device_id) == old
+
+    _l, fresh, code = env.open()
+    _again, payload = env.pair_payload(code, phone)
+    env.link.handler(fresh, payload)
+
+    assert env.boxes.get(phone.device_id) == fresh and env.deleted == [old]
+    assert env.link.boxes == {fresh}
+
+
+def test_an_unbound_leftover_of_a_revoked_device_never_waits_for_the_grace(env, monkeypatch):
+    """Ein Rest im Speicher sperrte `open_pairing` (#611, Review): er geht mit dem Widerruf, Frist hin oder her."""
+    def failing_bind(device_id, expected=None):
+        raise OSError("Platte voll")
+    monkeypatch.setattr(env.boxes, "bind", failing_bind)
+    _l, secret, code = env.open()
+    phone, payload = env.pair_payload(code)
+    env.link.handler(secret, payload)
+    env.mobile.set_box_cleanup(env.relay.forget_devices)
+
+    assert env.mobile.revoke(phone.device_id)                          # ohne `lost`: mit Frist
+
+    assert env.deleted == [secret] and secret not in env.link.boxes
+    monkeypatch.undo()
+    assert env.relay.open_pairing() is not None
 
 
 def test_states_by_device_maps_ids_without_secrets(env):

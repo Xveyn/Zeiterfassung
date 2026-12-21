@@ -1237,7 +1237,7 @@ Abstände physisch kleiner als früher, als Windows sie mitstreckte.
 Alle Dialoge (modal wie nicht-modal) teilen sich dasselbe Dark-Theme aus
 `src/theme/` — Drop-ins für die `tkinter.messagebox`-Familie
 (`themed_showinfo`/`themed_showwarning`/`themed_showerror`,
-`themed_askyesno`, `themed_ask_action`, `themed_ask_delete_choice`) sowie die Fenster-Chrome-
+`themed_askyesno`, `themed_askyesno_with_option`, `themed_ask_action`, `themed_ask_delete_choice`) sowie die Fenster-Chrome-
 Helfer (`apply_dark_titlebar`, `disable_min_max`, `apply_app_icon`,
 `center_dialog_on_parent`). Neue Dialoge nutzen diese Helfer statt
 `tkinter.messagebox`/eigenem Ad-hoc-Styling, und bekommen **keine**
@@ -1826,7 +1826,7 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
 - `src/unpair_notice.py` — der Hinweis, wenn sich ein Handy selbst getrennt hat (#499), Tk-frei: `unpair_notice_channel` (Dialog/Toast/Log aus Fensterstatus und Tray) und die Texte (nur der Gerätename, nie Token oder Geheimnisse); verdrahtet in `App._on_mobile_unpaired`
 - `src/qr.py` — QR-Code für den Koppel-Dialog (`segno`, lazy importiert): Matrix, Maße samt Ruhezone, dunkle Module als zusammengefasste Rechtecke für den Canvas. Tk-frei
 - `src/dialogs/mobile_pair_dialog.py` — Koppel-Dialog: QR-Code (weiße Fläche mit Ruhezone, unabhängig vom Dark-Theme), im LAN-Modus Adresse und Kopplungscode (28 Zeichen in Vierergruppen) immer auch als Text, Countdown; erkennt das Koppeln am Gerätebestand und warnt, wenn ein vorhandenes, nicht widerrufenes Gerät ersetzt wurde (#258) — ausdrücklich über den `pair_count` des Datensatzes, den nur `issue_device` hochzählt (Token-Hashes ändern sich bei jedem Abgleich und ein Handy synct gleich nach dem Koppeln). Schließt beim Verlassen die Kopplungssitzung. Im Modus „relay“ (#358) nur der QR-Code mit dem `#relay=`-Link, nie Adresse, Code oder Box-Geheimnis als Text, dazu der Warntext zum fotografierten QR; `open_pairing`/`close_pairing` des `RelayService` laufen im Worker
-- `src/dialogs/settings_dialog/tab_mobile.py` — Reiter „Mobil": Schalter (erstes Einschalten fragt nach), Port, Adresse, Status, Geräteliste (je Gerät mit Relay-Box deren Verbindungszustand), Koppeln (LAN) und „Über Relay koppeln“ (nur mit `relay_service`)/Widerrufen; Regeln Tk-frei in `tab_rules.py`
+- `src/dialogs/settings_dialog/tab_mobile.py` — Reiter „Mobil": Schalter (erstes Einschalten fragt nach), Port, Adresse, Status, Geräteliste (je Gerät mit Relay-Box deren Verbindungszustand), Koppeln (LAN) und „Über Relay koppeln“ (nur mit `relay_service`)/Widerrufen (mit Relay-Box samt Häkchen „Handy verloren oder gestohlen“: ohne bleibt die Box 14 Tage verbunden, damit das Handy „widerrufen“ erfährt, #611); Regeln Tk-frei in `tab_rules.py`
 - `src/netinfo.py` — LAN-Adressen für die Handy-Erfassung (#221): nur die drei RFC-1918-Netze (nicht `ipaddress.is_private`: das zählt auch das Benchmark-Netz der VPN-Tunnel mit), Aufzählung ohne Zusatzbibliothek (Routen-Adresse per UDP-Socket ohne Senden, Hostname-Auflösung), `pick_address` ersetzt eine verschwundene Adresse nie still. Tk-frei, die Socket-Aufrufe kommen als Parameter herein
 - `src/api_routes.py`, `src/api_server.py`, `src/api_service.py` — lokale HTTP-API
   (#92), Tk-frei: Routing mit Scope pro Route (`GET /v1/status`, `/v1/entries`, `/v1/summary/…`),

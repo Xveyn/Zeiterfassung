@@ -154,6 +154,10 @@ class PairingSession:
 
 TOKEN_LIFETIME = datetime.timedelta(days=30)
 PREVIOUS_TOKEN_GRACE = datetime.timedelta(days=7)
+# So lange bleibt die Relay-Box eines am Desktop widerrufenen Geräts verbunden, damit das Handy dort
+# `token_revoked` erfährt (#611); gleich der Leerlauf-Frist der Box (`box_relay.BOX_IDLE_DAYS`, ein Test hält
+# beide gleich).
+BOX_GRACE = datetime.timedelta(days=14)
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _MAX_TOKEN_LENGTH = 512
@@ -265,14 +269,27 @@ def renew(record: Mapping[str, Any], now: str, *,
     return updated, token
 
 
-def revoke(record: Mapping[str, Any]) -> Record:
+def revoke(record: Mapping[str, Any], *, box_grace_until: str = "") -> Record:
     """Der Datensatz bleibt (damit die Antwort `token_revoked` lauten kann), das Token
-    ist nicht mehr brauchbar."""
+    ist nicht mehr brauchbar. `box_grace_until`: bis dahin bleibt die Relay-Box des Geräts
+    verbunden, damit das Handy dort `token_revoked` erfährt (#611); ohne Angabe entfällt ein
+    früherer Wert (Handy verloren, Abmeldung durch das Handy)."""
     updated: Record = dict(record)
     updated["revoked"] = True
     updated["previous_token_hash"] = ""
     updated["previous_valid_until"] = ""
+    updated.pop("box_grace_until", None)
+    if box_grace_until:
+        updated["box_grace_until"] = box_grace_until
     return updated
+
+
+def box_grace_active(record: Mapping[str, Any], now: str) -> bool:
+    """Ob die Relay-Box eines widerrufenen Geräts noch bleiben soll (#611). Ein unlesbarer Wert und einer
+    jenseits von `now + BOX_GRACE` (eine Uhr ging beim Widerruf weit vor) zählen als keiner: die Box geht sofort."""
+    until = record.get("box_grace_until")
+    return (isinstance(until, str) and bool(_TIME_RE.fullmatch(until))
+            and now < until <= shift(now, BOX_GRACE))
 
 
 def revoke_by_device(record: Mapping[str, Any], now: str) -> Record:

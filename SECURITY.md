@@ -125,7 +125,8 @@ ausschalten. Im Einzelnen:
 - **Am Handy** liegen die erfassten Tage in der IndexedDB des Browsers, dazu das
   Gerätetoken und der Geräteschlüssel. Das ist der Speicher der Web-App und
   hängt an der Browser-Sicherheit des Handys (Bildschirmsperre, Geräteverschlüsselung).
-  Wer das Handy verliert, widerruft das Gerät im Tab „Mobil“ der Desktop-App (das löscht auch dessen Relay-Objekt).
+  Wer das Handy verliert, widerruft das Gerät im Tab „Mobil“ der Desktop-App und setzt dabei das Häkchen
+  „Handy verloren oder gestohlen“ (das löscht auch dessen Relay-Objekt und sofort seine Box am Relay).
 - **Push-Erinnerungen und Relay** (optional, nur wenn am Desktop „Auch aufs Handy
   senden“ und am Handy Benachrichtigungen eingeschaltet sind). Der Relay sieht den
   Endpoint des Push-Dienstes des Browsers, die Abo-Schlüssel, das Zufallsgeheimnis des
@@ -147,7 +148,8 @@ ausschalten. Im Einzelnen:
   Minuten); die App zeigt das Geheimnis nie als Text. Eine Box räumt sich spätestens 14
   Tage nach ihrer letzten Nachricht selbst auf (Boxen von vor dem 26.11.2026 behalten ihre
   alte 90-Tage-Frist bis zur nächsten Nachricht, spätestens Ende Februar 2027 sind sie
-  geräumt), beim Widerruf löscht der Desktop sie sofort (best effort). Fällt der Relay aus, steht für diese Geräte der Abgleich still; die Einträge
+  geräumt). Beim Widerruf löscht der Desktop sie mit dem Häkchen „Handy verloren oder gestohlen“ sofort, sonst nach
+  14 Tagen, damit das Handy in dieser Zeit erfährt, dass es widerrufen ist (beides best effort). Fällt der Relay aus, steht für diese Geräte der Abgleich still; die Einträge
   bleiben auf dem Handy, bis er wieder geht. Details:
   [`docs/known-limitations.md`](docs/known-limitations.md#abgleich-über-den-relay-358-ein-zweiter-vertrauens-ort).
 - **Updates der PWA** laufen über GitHub Pages. Vertrauensanker ist TLS zu

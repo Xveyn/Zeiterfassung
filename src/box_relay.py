@@ -2,11 +2,10 @@
 """Die Box eines Handys am Relay löschen (#358), Tk-frei, stdlib-only.
 
 Der Relay (`relay/`) hält je Kopplung eine Box (Postfach des Handy-Abgleichs). Sie verfällt nach
-`BOX_IDLE_DAYS` Tagen ohne Nutzung von selbst; wird die Kopplung gelöst, räumt der Desktop sie sofort ab
-(`DELETE /v1/box`, das Box-Geheimnis als Bearer). Best effort: ist der Relay nicht erreichbar,
-bleibt das Lösen gültig und die Box verfällt von selbst. `delete_box` wirft deshalb nie und loggt
-weder das Geheimnis noch den Text einer Ausnahme (er könnte es enthalten).
-Blockiert (Netz): nur im Worker aufrufen.
+`BOX_IDLE_DAYS` Tagen ohne Nutzung von selbst; wird die Kopplung gelöst, räumt der Desktop sie ab (`DELETE
+/v1/box`, das Box-Geheimnis als Bearer; wann, entscheidet `relay_service`). Best effort: ist der Relay nicht
+erreichbar, bleibt das Lösen gültig und die Box verfällt von selbst. `delete_box` wirft deshalb nie und loggt
+weder das Geheimnis noch den Text einer Ausnahme (er könnte es enthalten). Blockiert (Netz): nur im Worker.
 """
 from __future__ import annotations
 

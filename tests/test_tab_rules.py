@@ -1021,10 +1021,14 @@ def test_revoke_prompt_without_a_box_is_the_old_text():
     assert text.endswith("Fortfahren?")
 
 
-def test_revoke_prompt_with_a_box_names_the_relay_the_deletion_and_the_phones_message():
+def test_revoke_prompt_with_a_box_names_the_grace_and_the_lost_phone():
+    """#611: ohne Häkchen bleibt die Box 14 Tage und das Handy meldet „widerrufen“, mit Häkchen geht sie
+    sofort und das Handy meldet nur „Der Desktop hat nicht geantwortet“."""
     text = tr.revoke_prompt("iPad", has_box=True)
     assert "„iPad“ wird ausgesperrt" in text
-    for fragment in ("Relay", "gelöscht", "14 Tagen ohne Nutzung", "Der Desktop hat nicht geantwortet", "neu gekoppelt"):
+    for fragment in ("in den nächsten 14 Tagen", "während die App hier läuft", "widerrufen ist",
+                     "Box am Relay", "Häkchen", "sofort gelöscht", "14 Tagen ohne Nutzung",
+                     "Der Desktop hat nicht geantwortet"):
         assert fragment in text, fragment
     assert text.endswith("Fortfahren?")
 
@@ -1033,7 +1037,7 @@ def test_revoke_all_prompt_counts_the_boxes():
     assert "Relay" not in tr.revoke_all_prompt(boxes=0)
     assert tr.revoke_all_prompt(boxes=0).endswith("Fortfahren?")
     one = tr.revoke_all_prompt(boxes=1)
-    assert "Relay" in one and "Der Desktop hat nicht geantwortet" in one
+    assert "Relay" in one and "widerrufen ist" in one and "Der Desktop hat nicht geantwortet" in one
     three = tr.revoke_all_prompt(boxes=3)
     assert "Relay" in three and "3" in three
     assert "14 Tagen ohne Nutzung" in one and "14 Tagen ohne Nutzung" in three
@@ -1050,12 +1054,18 @@ def test_the_revoke_prompts_never_contain_a_secret_shaped_string():
 
 def test_revoke_all_prompt_uses_the_plural_for_several_boxes():
     several = tr.revoke_all_prompt(boxes=3)
-    assert "werden auch die 3 Boxen" in several
-    assert "verfallen sie" in several
-    assert "Die Handys melden" in several and "bis sie neu gekoppelt sind" in several
-    assert "wird auch" not in several and "verfällt sie" not in several
+    assert "Gleichen die Handys" in several and "melden sie" in several
+    assert "bleiben ihre 3 Boxen" in several and "verfallen sie" in several
+    assert "das Handy" not in several and "verfällt sie" not in several
     single = tr.revoke_all_prompt(boxes=1)
-    assert "wird auch die Box" in single and "Das Handy meldet" in single
+    assert "Gleicht das Handy" in single and "bleibt seine Box" in single and "verfällt sie" in single
+
+
+def test_the_lost_phone_option_only_exists_with_a_box():
+    """#611: das Häkchen „Handy verloren“ gibt es nur, wo eine Box steht; ohne macht es keinen Unterschied."""
+    assert tr.revoke_lost_option(0) is None
+    assert tr.revoke_lost_option(1) == "Handy verloren oder gestohlen: Box sofort löschen"
+    assert tr.revoke_lost_option(3) == "Ein Handy ist verloren oder gestohlen: Boxen sofort löschen"
 
 
 def test_the_relay_pair_dialog_tells_to_scan_inside_the_installed_web_app():

@@ -454,3 +454,44 @@ def test_pairing_again_after_a_device_unpair_drops_the_marker():
 
     assert record["revoked"] is False
     assert "revoked_by" not in record and "revoked_at" not in record
+
+
+# --- Box nach dem Widerruf am Desktop (#611) ------------------------------------------------------
+
+def test_a_desktop_revoke_can_keep_the_relay_box_until_a_moment():
+    record, token = mp.issue_device("device-0001", "Pixel", NOW)
+
+    done = mp.revoke(record, box_grace_until="2026-10-22T12:00:00Z")
+
+    assert done["revoked"] is True and done["box_grace_until"] == "2026-10-22T12:00:00Z"
+    assert mp.authenticate([done], token, NOW).status == "revoked"
+    assert mp.box_grace_active(done, "2026-10-22T11:59:59Z") is True
+    assert mp.box_grace_active(done, "2026-10-22T12:00:00Z") is False
+
+
+def test_a_revoke_without_grace_drops_an_earlier_one():
+    record, _ = mp.issue_device("device-0001", "Pixel", NOW)
+    kept = mp.revoke(record, box_grace_until="2026-10-22T12:00:00Z")
+
+    assert "box_grace_until" not in mp.revoke(kept)                    # „Handy verloren“ danach
+    assert "box_grace_until" not in mp.revoke_by_device(kept, NOW)
+    assert "box_grace_until" not in mp.issue_device("device-0001", "Pixel", NOW, kept)[0]
+
+
+@pytest.mark.parametrize("value", [None, "", "morgen", 5, "2026-10-22", "2026-10-22T12:00:00"])
+def test_an_unreadable_grace_counts_as_none(value):
+    assert mp.box_grace_active({"box_grace_until": value}, NOW) is False
+    assert mp.box_grace_active({}, NOW) is False
+
+
+def test_a_grace_beyond_its_length_counts_as_none():
+    """Eine Uhr, die beim Widerruf weit vorging, hält die Box nicht unbegrenzt (#611, Review)."""
+    assert mp.box_grace_active({"box_grace_until": mp.shift(NOW, mp.BOX_GRACE)}, NOW) is True
+    assert mp.box_grace_active({"box_grace_until": mp.shift(NOW, mp.BOX_GRACE + datetime.timedelta(seconds=1))},
+                               NOW) is False
+    assert mp.box_grace_active({"box_grace_until": "9999-12-31T23:59:59Z"}, NOW) is False
+
+
+def test_the_grace_is_as_long_as_the_idle_time_of_a_box():
+    from src import box_relay
+    assert mp.BOX_GRACE == datetime.timedelta(days=box_relay.BOX_IDLE_DAYS)

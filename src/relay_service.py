@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
 
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 STATE_OFF = "off"
 
 _STORE_ERRORS = (MobileBoxReadOnly, OSError)
+_GRACE_RETRY_S = 3600.0
 
 
 def _is_pair_request(payload: bytes) -> bool:
@@ -68,6 +70,7 @@ class RelayService:
         # ein neues Dict ersetzt: Leser außerhalb (`_wanted`, `states_by_device` im UI-Thread) nehmen
         # die Referenz ohne Lock und warten so nie auf ein Binden (Datei, unter Windows `icacls`).
         self._unbound: dict[str, str] = {}
+        self._grace_retry_at = 0.0
         self._orphan_checked = False
         self._closed = False
         self._link = self._new_link()
@@ -257,12 +260,14 @@ class RelayService:
         self._drop_remote(replaced)
         self._clean_pending()
         self._sync_boxes()
+        self._expire_graces()
 
     # --- Widerruf (Worker) --------------------------------------------------------------------
 
     def forget_devices(self, ids: Iterable[str] | None) -> None:
         """Räumt die Boxen widerrufener Geräte ab (Hook von `MobileService.revoke`/`revoke_all`).
-        Ein Gerät, das inzwischen (wieder) gekoppelt und nicht widerrufen ist, bleibt.
+        Ein Gerät, das inzwischen (wieder) gekoppelt und nicht widerrufen ist, bleibt, ebenso eines
+        in der Frist nach einem Widerruf am Desktop (`_forgettable`, #611).
 
         **`None` heißt „alle widerrufenen oder unbekannten“, nicht „alle“.** Ein bedingungsloses
         Abräumen („Zeiterfassung entfernen“, `--forget-secrets`) läuft über
@@ -271,7 +276,8 @@ class RelayService:
         with self._pair_lock:
             known = set(self._boxes.known_ids()) | set(self._unbound)
             targets = known if ids is None else set(ids)
-            targets = {device_id for device_id in targets if self._forgettable(device_id)}
+            targets = {device_id for device_id in targets
+                       if self._forgettable(device_id, unbound=device_id in self._unbound)}
             try:
                 for device_id in sorted(targets):
                     secret = self._boxes.remove(device_id)
@@ -293,9 +299,29 @@ class RelayService:
         for secret in dropped:
             self._delete_box(secret)
 
-    def _forgettable(self, device_id: str) -> bool:
+    def _forgettable(self, device_id: str, *, unbound: bool = False) -> bool:
+        """Unbekannt oder widerrufen, aber nicht in der Frist nach einem Widerruf am Desktop: in ihr
+        bleibt die Box verbunden, damit das Handy dort `token_revoked` erfährt (#611). Ein ungebundener
+        Rest geht trotzdem: solange er steht, lehnt `open_pairing` jede neue Kopplung ab."""
         record = self._context.devices.get(device_id)
-        return record is None or bool(record.get("revoked"))
+        if record is None:
+            return True
+        if not record.get("revoked"):
+            return False
+        return unbound or not mobile_pairing.box_grace_active(record, self._context.now())
+
+    def _expire_graces(self) -> None:
+        """Räumt Boxen ab, deren Frist (#611) abgelaufen ist, ohne auf den nächsten Start zu warten. Liest nur
+        Speicher; versucht wird höchstens alle `_GRACE_RETRY_S`, damit ein dauerhaft scheiterndes Ablegen
+        nicht bei jedem Tick ins Log schreibt."""
+        if time.monotonic() < self._grace_retry_at:
+            return
+        now = self._context.now()             # dieselbe Uhr, mit der `MobileService.revoke` die Frist schreibt
+        bound = set(self._boxes.known_ids())
+        if any(r["id"] in bound and r.get("revoked") and "box_grace_until" in r
+               and not mobile_pairing.box_grace_active(r, now) for r in self._context.devices.view()):
+            self._grace_retry_at = time.monotonic() + _GRACE_RETRY_S
+            self.forget_devices(None)
 
     # --- Zustand ------------------------------------------------------------------------------
 
