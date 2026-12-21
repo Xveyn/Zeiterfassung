@@ -48,6 +48,14 @@ def test_save_and_get_round_trip_through_the_file(path):
     assert mp.authenticate(again.get_all(), token, NOW).ok
 
 
+def test_the_box_grace_of_a_revoke_survives_the_file(path):
+    """#611: das Feld ist additiv; die Prüfung beim Laden kennt es nicht und verwirft den Datensatz nicht."""
+    record, _token = make_record()
+    MobileStore(path).save(mp.revoke(record, box_grace_until="2026-10-22T12:00:00Z"))
+
+    assert MobileStore(path).get("device-0001")["box_grace_until"] == "2026-10-22T12:00:00Z"
+
+
 def test_saving_the_same_id_replaces_instead_of_duplicating(path):
     store = MobileStore(path)
     first, _ = make_record()

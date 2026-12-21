@@ -946,15 +946,24 @@ REVOKE_ERROR_TEXT = (
     "bleibt weiterhin gekoppelt und kann sich abgleichen.")
 
 _BOX_NOTICE_ONE = (
-    f"Dabei wird auch die Box am Relay gelöscht (ist der Relay nicht erreichbar, verfällt sie nach {BOX_IDLE_DAYS} Tagen "
-    "ohne Nutzung von selbst). Das Handy meldet danach „Der Desktop hat nicht geantwortet“, bis es neu "
-    "gekoppelt ist.")
+    f"Gleicht das Handy in den nächsten {BOX_IDLE_DAYS} Tagen ab, während die App hier läuft, meldet es, dass es "
+    "widerrufen ist; so lange bleibt seine Box am Relay bestehen. Mit dem Häkchen wird sie dagegen sofort gelöscht "
+    f"(ist der Relay nicht erreichbar, verfällt sie nach {BOX_IDLE_DAYS} Tagen ohne Nutzung), und das Handy meldet "
+    "nur „Der Desktop hat nicht geantwortet“.")
+
+
+def _box_notice_many(boxes: int) -> str:
+    return (
+        f"Gleichen die Handys in den nächsten {BOX_IDLE_DAYS} Tagen ab, während die App hier läuft, melden sie, dass "
+        f"sie widerrufen sind; so lange bleiben ihre {boxes} Boxen am Relay bestehen. Mit dem Häkchen werden sie "
+        f"dagegen sofort gelöscht (ist der Relay nicht erreichbar, verfallen sie nach {BOX_IDLE_DAYS} Tagen ohne "
+        "Nutzung), und die Handys melden nur „Der Desktop hat nicht geantwortet“.")
 
 
 def revoke_prompt(name: str, *, has_box: bool) -> str:
-    """Rückfrage vor dem Widerruf eines Geräts. Mit Relay-Box (`has_box`) sagt sie, dass auch die Box am Relay
-    gelöscht wird und was das Handy danach zeigt: es bekommt keine Antwort mit `token_revoked` mehr, sondern
-    die Meldung der Web-App „Der Desktop hat nicht geantwortet“."""
+    """Rückfrage vor dem Widerruf eines Geräts. Mit Relay-Box (`has_box`) sagt sie, was das Handy danach zeigt:
+    in der Frist `token_revoked` über die Box, mit dem Häkchen „Handy verloren“ (`revoke_lost_option`) nur
+    „Der Desktop hat nicht geantwortet“ (#611)."""
     text = f"„{name}“ wird ausgesperrt und muss neu gekoppelt werden."
     if has_box:
         text += f"\n\n{_BOX_NOTICE_ONE}"
@@ -967,11 +976,18 @@ def revoke_all_prompt(*, boxes: int) -> str:
     if boxes == 1:
         text += f"\n\n{_BOX_NOTICE_ONE}"
     elif boxes > 1:
-        text += (
-            f"\n\nDabei werden auch die {boxes} Boxen am Relay gelöscht (ist der Relay nicht erreichbar, "
-            f"verfallen sie nach {BOX_IDLE_DAYS} Tagen ohne Nutzung von selbst). Die Handys melden danach „Der Desktop "
-            "hat nicht geantwortet“, bis sie neu gekoppelt sind.")
+        text += f"\n\n{_box_notice_many(boxes)}"
     return text + "\n\nFortfahren?"
+
+
+def revoke_lost_option(boxes: int) -> str | None:
+    """Text des Häkchens „Handy verloren“ im Widerruf-Dialog (#611); `None` ohne Relay-Box, dort macht es keinen
+    Unterschied."""
+    if boxes <= 0:
+        return None
+    if boxes == 1:
+        return "Handy verloren oder gestohlen: Box sofort löschen"
+    return "Ein Handy ist verloren oder gestohlen: Boxen sofort löschen"
 
 
 _TEST_PUSH_TEXTS = {

@@ -20,13 +20,14 @@ from src.dialogs.settings_dialog.form_model import SaveOutcome
 from src.dialogs.settings_dialog.tab_rules import (
     DISMISS_ERROR_TEXT, FIRST_ENABLE_NOTICE, REVOKE_ERROR_TEXT, address_options, address_to_choice,
     device_row_text, has_revocable, is_device_unpaired, keystore_summary, mobile_status_view, mobile_updates,
-    relay_pair_enabled, revoke_all_prompt, revoke_button_label, revoke_outcome, revoke_prompt, test_push_outcome, test_push_text, validate_mobile,
+    relay_pair_enabled, revoke_all_prompt, revoke_button_label, revoke_lost_option, revoke_outcome, revoke_prompt,
+    test_push_outcome, test_push_text, validate_mobile,
     visible_devices, window_cap_options, window_cap_to_choice,
 )
 from src.theme import (
     ACCENT, BG, ENTRY_BG, FONT, STATUS_OK, STATUS_WARN, TEXT, TEXT_MUTED, Form, dark_combo,
     dark_entry, empty_state, px, set_button_text, set_secondary_button_enabled, themed_askyesno,
-    themed_showerror,
+    themed_askyesno_with_option, themed_showerror,
 )
 from src.time_utils import utc_now_iso
 
@@ -292,13 +293,22 @@ class MobileTab:
             return
         name = next((r["name"] for r in self._rows if r["id"] == device_id), device_id)
         has_box = device_id in self._relay_states()
-        if not themed_askyesno(
-                self._dialog, "Gerät widerrufen", revoke_prompt(name, has_box=has_box), lock_ms=600):
+        lost = self._confirm_revoke("Gerät widerrufen", revoke_prompt(name, has_box=has_box), 1 if has_box else 0)
+        if lost is None:
             return
         self._busy = True
         self._sync_buttons()
         self._runner.run(
-            lambda: revoke_outcome(lambda: self._service.revoke(device_id)), self._revoked)
+            lambda: revoke_outcome(lambda: self._service.revoke(device_id, lost=lost)), self._revoked)
+
+    def _confirm_revoke(self, title, prompt, boxes):
+        """Die Rückfrage vor einem Widerruf: `None` = abgebrochen, sonst ob das Häkchen „Handy verloren“
+        gesetzt ist (nur mit Relay-Box, #611)."""
+        option = revoke_lost_option(boxes)
+        if option is None:
+            return False if themed_askyesno(self._dialog, title, prompt, lock_ms=600) else None
+        confirmed, lost = themed_askyesno_with_option(self._dialog, title, prompt, option, lock_ms=600)
+        return lost if confirmed else None
 
     def _test(self):
         """Schickt eine Testbenachrichtigung an das gewählte Handy (Relay, Worker); das Ergebnis
@@ -327,13 +337,13 @@ class MobileTab:
             return
         states = self._relay_states()
         boxes = sum(1 for record in self._rows if record["id"] in states)
-        if not themed_askyesno(
-                self._dialog, "Alle Geräte widerrufen", revoke_all_prompt(boxes=boxes), lock_ms=600):
+        lost = self._confirm_revoke("Alle Geräte widerrufen", revoke_all_prompt(boxes=boxes), boxes)
+        if lost is None:
             return
         self._busy = True
         self._sync_buttons()
         self._runner.run(
-            lambda: revoke_outcome(self._service.revoke_all), self._revoked)
+            lambda: revoke_outcome(lambda: self._service.revoke_all(lost=lost)), self._revoked)
 
     def _revoked(self, outcome, dismissed=False):
         self._busy = False

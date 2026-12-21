@@ -349,7 +349,7 @@
      "url": null
     },
     {
-     "text": " einer Kopplung (die Boxen widerrufener Geräte),",
+     "text": " einer Kopplung (die Boxen widerrufener Geräte): mit dem Häkchen „Handy verloren oder gestohlen“ sofort, sonst nach 14 Tagen (läuft die App dann nicht, beim nächsten Start). In dieser Frist bleibt die Box verbunden, damit das Handy beim nächsten Abgleich erfährt, dass es widerrufen ist; der Relay sieht dabei nur, was er bei jedem Abgleich sieht (Abschnitt 1),",
      "style": "plain",
      "url": null
     }
@@ -360,7 +360,7 @@
    "kind": "bullet",
    "segments": [
     {
-     "text": "wenn ein Gerät ",
+     "text": "wenn ein Gerät über den Relay ",
      "style": "plain",
      "url": null
     },
@@ -370,7 +370,7 @@
      "url": null
     },
     {
-     "text": " wird (seine alte Box) und wenn ein offener Kopplungscode verfällt oder der Koppel-Dialog schließt, ohne dass ein Handy gekoppelt hat (die dafür angelegte Box),",
+     "text": " wird (seine alte Box; koppelt es im WLAN neu, bleibt sie verbunden, bis es widerrufen wird) und wenn ein offener Kopplungscode verfällt oder der Koppel-Dialog schließt, ohne dass ein Handy gekoppelt hat (die dafür angelegte Box),",
      "style": "plain",
      "url": null
     }
@@ -465,7 +465,7 @@
    "kind": "bullet",
    "segments": [
     {
-     "text": "Die Oberfläche sagt es: der Widerruf-Dialog nennt die Box am Relay (mit der Frist von 14 Tagen, falls der Relay nicht erreichbar ist) und was das Handy danach zeigt; der Koppel-Dialog warnt vor dem fotografierten QR-Code.",
+     "text": "Die Oberfläche sagt es: der Widerruf-Dialog nennt die Box am Relay, die Frist von 14 Tagen, das Häkchen „Handy verloren oder gestohlen“ und was das Handy danach jeweils zeigt; der Koppel-Dialog warnt vor dem fotografierten QR-Code.",
      "style": "plain",
      "url": null
     }
@@ -931,7 +931,7 @@
      "url": null
     },
     {
-     "text": ": er entsteht nur, wenn der Nutzer am Rechner die Handy-Erfassung einschaltet (der Einschalt-Hinweis nennt den Relay und was er nicht sieht) und ausdrücklich „Über Relay koppeln“ wählt (der Koppel-Dialog warnt vor dem fotografierten QR-Code). Ausschalten und Löschen gehen jederzeit: Handy-Erfassung ausschalten trennt die Verbindungen, Widerruf, erneutes Koppeln und „Zeiterfassung entfernen“ löschen die Box (Abschnitt 2). Am Handy selbst löscht „Trennen und lokale Daten löschen“ (Einstellungen → Verbindung) alle Daten der Web-App samt Protokoll, meldet die Benachrichtigungen ab (dabei löscht das Handy sein Push-Objekt, best effort) und meldet das Handy am Desktop ab. Erhält der Desktop die Abmeldung (im WLAN nur, wenn er gerade erreichbar ist; über den Relay, wenn er sich verbindet, bevor die Box verfällt), löscht er Box, Push-Objekt und Geräteschlüssel. Sonst bleibt das Handy dort gekoppelt, bis es widerrufen wird; die Box verfällt dann von selbst. ",
+     "text": ": er entsteht nur, wenn der Nutzer am Rechner die Handy-Erfassung einschaltet (der Einschalt-Hinweis nennt den Relay und was er nicht sieht) und ausdrücklich „Über Relay koppeln“ wählt (der Koppel-Dialog warnt vor dem fotografierten QR-Code). Ausschalten und Löschen gehen jederzeit: Handy-Erfassung ausschalten trennt die Verbindungen, Widerruf (sofort oder nach 14 Tagen), erneutes Koppeln und „Zeiterfassung entfernen“ löschen die Box (Abschnitt 2). Am Handy selbst löscht „Trennen und lokale Daten löschen“ (Einstellungen → Verbindung) alle Daten der Web-App samt Protokoll, meldet die Benachrichtigungen ab (dabei löscht das Handy sein Push-Objekt, best effort) und meldet das Handy am Desktop ab. Erhält der Desktop die Abmeldung (im WLAN nur, wenn er gerade erreichbar ist; über den Relay, wenn er sich verbindet, bevor die Box verfällt), löscht er Box, Push-Objekt und Geräteschlüssel. Sonst bleibt das Handy dort gekoppelt, bis es widerrufen wird; die Box verfällt dann von selbst. ",
      "style": "plain",
      "url": null
     },
@@ -1015,7 +1015,7 @@
      "url": null
     },
     {
-     "text": " Inhalte lesen oder synchronisieren: das braucht den Geräteschlüssel. Das ist ein Störer- und Metadatenrisiko, kein Inhaltsleck. Geht das Handy verloren, widerruft der Nutzer die Kopplung am Desktop; die Box wird dabei am Relay mit gelöscht (best effort, s. 2.); der Widerruf-Dialog sagt es vorher.",
+     "text": " Inhalte lesen oder synchronisieren: das braucht den Geräteschlüssel. Das ist ein Störer- und Metadatenrisiko, kein Inhaltsleck. Geht das Handy verloren, widerruft der Nutzer die Kopplung am Desktop und setzt dabei das Häkchen „Handy verloren oder gestohlen“; die Box wird dann sofort am Relay mit gelöscht (best effort, s. 2.), und wer das Handy hat, sieht nur „Der Desktop hat nicht geantwortet“. Ohne das Häkchen bleibt sie 14 Tage verbunden: wer das Handy hat, kann darüber weder lesen noch abgleichen (Gerätetoken und Geräteschlüssel sind widerrufen), erfährt aber, dass es widerrufen ist. Der Widerruf-Dialog sagt beides vorher.",
      "style": "plain",
      "url": null
     }

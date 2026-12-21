@@ -51,8 +51,12 @@ der Handy-Erfassung nennt den Relay. Derselbe Hinweis steht in `known-limitation
   kann eine Box mit `DELETE /v1/box` löschen (`box_relay.delete_box`, best effort: ist der Relay nicht
   erreichbar, bleibt das Lösen gültig und die Box verfällt von selbst).
 - Die App löscht eine Box selbst, sobald sie nicht mehr gebraucht wird:
-  - beim **Widerruf** einer Kopplung (die Boxen widerrufener Geräte),
-  - wenn ein Gerät **erneut gekoppelt** wird (seine alte Box) und wenn ein offener Kopplungscode verfällt
+  - beim **Widerruf** einer Kopplung (die Boxen widerrufener Geräte): mit dem Häkchen „Handy verloren oder
+    gestohlen“ sofort, sonst nach 14 Tagen (läuft die App dann nicht, beim nächsten Start). In dieser Frist bleibt die Box
+    verbunden, damit das Handy beim nächsten Abgleich erfährt, dass es widerrufen ist; der Relay sieht dabei nur,
+    was er bei jedem Abgleich sieht (Abschnitt 1),
+  - wenn ein Gerät über den Relay **erneut gekoppelt** wird (seine alte Box; koppelt es im WLAN neu, bleibt sie
+    verbunden, bis es widerrufen wird) und wenn ein offener Kopplungscode verfällt
     oder der Koppel-Dialog schließt, ohne dass ein Handy gekoppelt hat (die dafür angelegte Box),
   - wenn sich ein Handy **selbst trennt** (Web-App: Einstellungen → Verbindung → „Trennen und lokale Daten
     löschen“), sobald der Desktop die Abmeldung erhält (über den Relay liegt sie bis dahin in der Box),
@@ -64,8 +68,9 @@ der Handy-Erfassung nennt den Relay. Derselbe Hinweis steht in `known-limitation
   gelöschte Box verfällt nach 14 Tagen Leerlauf von selbst. Der Schritt „Relay-Boxen und Push-Geräte“ nennt die Zahl
   der nicht gelöschten Boxen und Push-Geräte. Löscht der Relay eines davon nicht, versucht der Schritt die übrigen
   nicht mehr einzeln (sonst dauerte das Entfernen bei totem Netz je Eintrag eine volle Wartezeit) und zählt sie mit.
-- Die Oberfläche sagt es: der Widerruf-Dialog nennt die Box am Relay (mit der Frist von 14 Tagen, falls der
-  Relay nicht erreichbar ist) und was das Handy danach zeigt; der Koppel-Dialog warnt vor dem fotografierten QR-Code.
+- Die Oberfläche sagt es: der Widerruf-Dialog nennt die Box am Relay, die Frist von 14 Tagen, das Häkchen
+  „Handy verloren oder gestohlen“ und was das Handy danach jeweils zeigt; der Koppel-Dialog warnt vor dem
+  fotografierten QR-Code.
 
 **Push-Objekte (Erinnerungen, Abschnitt 10)** halten das Abo des Handys und seinen Zeitplan: höchstens 200
 Einträge, je mit verschlüsseltem Text. Ein neuer Zeitplan ersetzt den alten, Vergangenes fällt heraus. Ein
@@ -132,8 +137,8 @@ beschreibt `relay/README.md`; die App darauf umzustellen geht heute nicht (`RELA
 Der Abgleich über den Relay ist **Opt-in je Gerät**: er entsteht nur, wenn der Nutzer am Rechner die
 Handy-Erfassung einschaltet (der Einschalt-Hinweis nennt den Relay und was er nicht sieht) und ausdrücklich
 „Über Relay koppeln“ wählt (der Koppel-Dialog warnt vor dem fotografierten QR-Code). Ausschalten und Löschen
-gehen jederzeit: Handy-Erfassung ausschalten trennt die Verbindungen, Widerruf, erneutes Koppeln und „Zeiterfassung
-entfernen“ löschen die Box (Abschnitt 2). Am Handy selbst löscht „Trennen und lokale Daten löschen“ (Einstellungen →
+gehen jederzeit: Handy-Erfassung ausschalten trennt die Verbindungen, Widerruf (sofort oder nach 14 Tagen), erneutes Koppeln
+und „Zeiterfassung entfernen“ löschen die Box (Abschnitt 2). Am Handy selbst löscht „Trennen und lokale Daten löschen“ (Einstellungen →
 Verbindung) alle Daten der Web-App samt Protokoll, meldet die Benachrichtigungen ab (dabei löscht das Handy sein Push-Objekt,
 best effort) und meldet das Handy am Desktop ab. Erhält der Desktop die Abmeldung (im WLAN nur, wenn er gerade
 erreichbar ist; über den Relay, wenn er sich verbindet, bevor die Box verfällt), löscht er Box, Push-Objekt und
@@ -156,8 +161,11 @@ Box-Geheimnis kennt (sieht den QR-Code, Betreiber des Relays), kann den Slot des
 Klartext, den versiegelten Umschlag), Slots überschreiben, den Desktop von der Box verdrängen, unversiegelte
 Fehler fälschen und `DELETE /v1/box` auslösen. Er kann **nicht** Inhalte lesen oder synchronisieren: das braucht den
 Geräteschlüssel. Das ist ein Störer- und Metadatenrisiko, kein Inhaltsleck.
-Geht das Handy verloren, widerruft der Nutzer die Kopplung am Desktop; die Box wird dabei am Relay mit
-gelöscht (best effort, s. 2.); der Widerruf-Dialog sagt es vorher.
+Geht das Handy verloren, widerruft der Nutzer die Kopplung am Desktop und setzt dabei das Häkchen „Handy
+verloren oder gestohlen“; die Box wird dann sofort am Relay mit gelöscht (best effort, s. 2.), und wer das Handy
+hat, sieht nur „Der Desktop hat nicht geantwortet“. Ohne das Häkchen bleibt sie 14 Tage verbunden: wer das Handy
+hat, kann darüber weder lesen noch abgleichen (Gerätetoken und Geräteschlüssel sind widerrufen), erfährt aber,
+dass es widerrufen ist. Der Widerruf-Dialog sagt beides vorher.
 
 **Auf dem Handy** liegt das Box-Geheimnis (`box_secret`) wie das Gerätetoken und der Geräteschlüssel in der
 IndexedDB der Web-App, derzeit unverschlüsselt (die Verschlüsselung des lokalen Speichers ist vorbereitet, aber

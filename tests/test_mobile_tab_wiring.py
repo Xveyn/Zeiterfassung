@@ -128,3 +128,24 @@ def test_the_tab_sets_the_button_text_through_the_theme_helper_not_the_private_l
 def test_a_failed_dismiss_does_not_claim_the_device_stays_paired():
     source = TAB.read_text(encoding="utf-8")
     assert "DISMISS_ERROR_TEXT" in source and "Entfernen fehlgeschlagen" in source
+
+
+def _keyword(call, name):
+    return next((k.value for k in call.keywords if k.arg == name), None)
+
+
+def test_a_revoke_with_a_box_asks_about_a_lost_phone_and_passes_the_answer_on():
+    """#611: mit Relay-Box fragt die Rückfrage mit dem Häkchen „Handy verloren“; seine Antwort geht als
+    `lost` an `revoke`/`revoke_all`. Ohne Box bleibt es bei der einfachen Rückfrage."""
+    source = TAB.read_text(encoding="utf-8")
+    assert "themed_askyesno_with_option" in source and "revoke_lost_option" in source
+    for method, service_call in (("_revoke", "revoke"), ("_revoke_all", "revoke_all")):
+        func = _tab_method(method)
+        assert _self_calls(func, "_confirm_revoke"), f"{method} fragt nicht über _confirm_revoke"
+        calls = [n for n in ast.walk(func) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and n.func.attr == service_call]
+        assert calls and all(isinstance(_keyword(c, "lost"), ast.Name) for c in calls), \
+            f"{method} reicht `lost` nicht an {service_call} weiter"
+    confirm = _tab_method("_confirm_revoke")
+    names = {n.id for n in ast.walk(confirm) if isinstance(n, ast.Name)}
+    assert {"themed_askyesno", "themed_askyesno_with_option"} <= names

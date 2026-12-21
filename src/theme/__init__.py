@@ -127,6 +127,7 @@ from src.theme.messagebox import (  # noqa: F401
     themed_ask_delete_choice,
     themed_ask_save_changes,
     themed_askyesno,
+    themed_askyesno_with_option,
     themed_showerror,
     themed_showinfo,
     themed_showwarning,
@@ -162,6 +163,6 @@ __all__ = [
     "apply_app_icon", "apply_dark_titlebar", "create_dialog", "disable_min_max",
     "reveal_dialog", "restore_app_focus",
     # messagebox
-    "run_modal", "themed_ask_action", "themed_ask_delete_choice", "themed_ask_save_changes", "themed_askyesno", "themed_showerror",
-    "themed_showinfo", "themed_showwarning",
+    "run_modal", "themed_ask_action", "themed_ask_delete_choice", "themed_ask_save_changes", "themed_askyesno", "themed_askyesno_with_option",
+    "themed_showerror", "themed_showinfo", "themed_showwarning",
 ]

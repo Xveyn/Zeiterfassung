@@ -1,6 +1,6 @@
 # tests/test_mobile_service.py
-import errno
 import dataclasses
+import errno
 import http.client
 import json
 import logging
@@ -536,6 +536,71 @@ def test_mobile_service_revoke_calls_box_cleanup_outside_lock(tmp_path):
     assert service.revoke_all() == 2
 
     assert calls == [(["phone-aaaa"], True, True), (None, True, True)]
+
+
+def test_a_revoke_keeps_the_relay_box_for_the_grace_unless_the_phone_is_lost(tmp_path):
+    """#611: der Datensatz trägt die Frist (jetzt + `REVOKED_BOX_GRACE`), mit `lost` keine."""
+    _service, _settings, ctx = make_service(tmp_path)
+    ctx = dataclasses.replace(ctx, now=lambda: "2026-12-01T08:00:00Z")
+    service = MobileService(ctx.settings, ctx, run=sync_run)
+    add_keyed_device(ctx, "phone-aaaa")
+    add_keyed_device(ctx, "phone-bbbb")
+
+    service.revoke("phone-aaaa")
+    service.revoke("phone-bbbb", lost=True)
+
+    assert ctx.devices.get("phone-aaaa")["box_grace_until"] == "2026-12-15T08:00:00Z"
+    assert "box_grace_until" not in ctx.devices.get("phone-bbbb")
+
+
+def test_revoke_all_gives_the_grace_only_to_devices_that_were_active(tmp_path):
+    _service, _settings, ctx = make_service(tmp_path)
+    ctx = dataclasses.replace(ctx, now=lambda: "2026-12-01T08:00:00Z")
+    service = MobileService(ctx.settings, ctx, run=sync_run)
+    add_keyed_device(ctx, "phone-aaaa")
+    old, _token = add_keyed_device(ctx, "phone-bbbb")
+    ctx.devices.save(mobile_pairing.revoke(old))                      # längst widerrufen, ohne Frist
+
+    service.revoke_all()
+
+    assert ctx.devices.get("phone-aaaa")["box_grace_until"] == "2026-12-15T08:00:00Z"
+    assert "box_grace_until" not in ctx.devices.get("phone-bbbb")     # bekommt keine neue Frist
+
+    service.revoke_all(lost=True)                                     # ein Handy ist doch verloren
+    assert all("box_grace_until" not in r for r in ctx.devices.get_all())
+
+
+def test_revoking_a_revoked_device_again_neither_extends_nor_adds_a_grace(tmp_path):
+    _service, _settings, ctx = make_service(tmp_path)
+    clock = ["2026-12-01T08:00:00Z"]
+    ctx = dataclasses.replace(ctx, now=lambda: clock[0])
+    service = MobileService(ctx.settings, ctx, run=sync_run)
+    add_keyed_device(ctx, "phone-aaaa")
+    unpaired, _token = add_keyed_device(ctx, "phone-bbbb")
+    ctx.devices.save(mobile_pairing.revoke_by_device(unpaired, "2026-11-30T08:00:00Z"))
+    service.revoke("phone-aaaa")
+
+    clock[0] = "2026-12-09T08:00:00Z"
+    service.revoke("phone-aaaa")
+    service.revoke("phone-bbbb")
+
+    assert ctx.devices.get("phone-aaaa")["box_grace_until"] == "2026-12-15T08:00:00Z"
+    assert "box_grace_until" not in ctx.devices.get("phone-bbbb")
+    service.revoke("phone-aaaa", lost=True)                           # nachträglich verloren
+    assert "box_grace_until" not in ctx.devices.get("phone-aaaa")
+
+
+def test_revoke_all_leaves_a_device_that_unpaired_itself_as_it_was(tmp_path):
+    _service, _settings, ctx = make_service(tmp_path)
+    ctx = dataclasses.replace(ctx, now=lambda: "2026-12-01T08:00:00Z")
+    service = MobileService(ctx.settings, ctx, run=sync_run)
+    record, _token = add_keyed_device(ctx, "phone-aaaa")
+    unpaired = mobile_pairing.revoke_by_device(record, "2026-11-30T08:00:00Z")
+    ctx.devices.save(unpaired)
+
+    service.revoke_all()
+
+    assert ctx.devices.get("phone-aaaa") == unpaired
 
 
 def test_a_failing_box_cleanup_does_not_fail_the_revoke(tmp_path):

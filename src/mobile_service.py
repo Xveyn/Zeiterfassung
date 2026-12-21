@@ -333,16 +333,22 @@ class MobileService:
         Schlüsselbund-Aufruf (`MobileKeyStore.where`) — darf im UI-Thread laufen."""
         return self._context.keys.where()
 
-    def revoke(self, device_id: str) -> bool:
+    def revoke(self, device_id: str, *, lost: bool = False) -> bool:
         """Widerruft ein Gerät (der Datensatz bleibt, die Antwort wird `token_revoked`).
-        `False`, wenn es das Gerät nicht gibt."""
+        `False`, wenn es das Gerät nicht gibt. Ohne `lost` bleibt eine Relay-Box noch
+        `mobile_pairing.BOX_GRACE` verbunden, mit `lost` (Handy verloren) geht sie sofort (#611). Ein schon
+        widerrufenes Gerät bekommt keine neue Frist, mit `lost` verliert es seine."""
         with self._context.devices_lock:
             record = self._context.devices.get(device_id)
             if record is None:
                 return False
-            self._context.devices.save(mobile_pairing.revoke(record))
+            if lost or not record.get("revoked"):
+                self._context.devices.save(mobile_pairing.revoke(record, box_grace_until=self._box_grace(lost)))
         self._release_device(device_id)
         return True
+
+    def _box_grace(self, lost: bool) -> str:
+        return "" if lost else mobile_pairing.shift(self._context.now(), mobile_pairing.BOX_GRACE)
 
     def _release_device(self, device_id: str) -> None:
         """Gibt ab, was ein widerrufenes Gerät noch hält: Schlüssel, Relay-Objekt samt lokalem
@@ -379,12 +385,16 @@ class MobileService:
             self._context.devices.replace_all([r for r in records if r["id"] != device_id])
         return True
 
-    def revoke_all(self) -> int:
+    def revoke_all(self, *, lost: bool = False) -> int:
         """Widerruft alle Geräte in **einem** Schreibvorgang; liefert die Zahl der
-        vorhandenen Geräte (auch bereits widerrufene)."""
+        vorhandenen Geräte (auch bereits widerrufene). Die Frist der Relay-Boxen (#611) bekommen
+        nur Geräte, die bis eben aktiv waren; mit `lost` entfällt sie für alle."""
+        grace = self._box_grace(lost)
         with self._context.devices_lock:
             records = self._context.devices.get_all()
-            self._context.devices.replace_all([mobile_pairing.revoke(r) for r in records])
+            self._context.devices.replace_all([
+                r if r.get("revoked") and not lost else mobile_pairing.revoke(r, box_grace_until=grace)
+                for r in records])
             # Die Abräum-Liste noch unter der Sperre: ein Handy, das danach koppelt, steht nicht
             # darin und behält seinen Schlüssel (#277).
             stale = self._context.keys.stale_ids(())

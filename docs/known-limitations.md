@@ -817,7 +817,8 @@ für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm
   Zeit verknüpfen (Metadatenrisiko).
 - **Ein fotografierter QR-Code erlaubt das Koppeln von überall im Internet**, solange der Kopplungscode
   gilt (fünf Minuten). Der LAN-QR verlangte Zugang zum Netz. Das Geheimnis der Box im QR-Code gilt, bis die
-  Box gelöscht wird (Widerruf, erneutes Koppeln, „Zeiterfassung entfernen“, 14 Tage Leerlauf); wer es kennt,
+  Box gelöscht wird (Widerruf: mit „Handy verloren“ sofort, sonst nach 14 Tagen; erneutes Koppeln,
+  „Zeiterfassung entfernen“, 14 Tage Leerlauf); wer es kennt,
   kann Slots überschreiben, den Desktop verdrängen, unversiegelte Fehler fälschen und die Box löschen —
   Inhalte lesen oder synchronisieren kann er nicht (das braucht den Geräteschlüssel). Der Koppel-Dialog zeigt
   das Geheimnis nie als Text, nur als QR-Code, und warnt.
@@ -829,9 +830,19 @@ für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm
   und die Änderungen kommen erst mit dem nächsten Abgleich des Handys an, sofern sie dort noch liegen (iOS
   löscht den Speicher eines Browser-Tabs nach sieben Tagen ohne Nutzung, s. unten). Wer den Desktop nur
   selten startet, etwa zum Monatsende, öffnet vor dem Bericht einmal die Web-App.
-- **Nach einem Widerruf meldet das Handy dasselbe**, nicht „widerrufen“: der Desktop löscht beim Widerruf die
-  Box, und eine gelöschte Box antwortet nie. Der Hinweistext sagt, dass nur neu koppeln hilft, und der
-  Widerruf-Dialog am Desktop kündigt es an.
+- **„Widerrufen“ erfährt das Handy nur in den 14 Tagen nach dem Widerruf** (#611), und nur, wenn es in
+  dieser Zeit abgleicht, während der Desktop läuft: so lange bleibt seine Box verbunden, und der Desktop
+  antwortet wie im WLAN mit `token_revoked`. Danach, und sofort beim Widerruf mit dem Häkchen „Handy
+  verloren oder gestohlen“, löscht der Desktop die Box; das Handy meldet dann wie bei einem ausgeschalteten
+  Desktop „Der Desktop hat nicht geantwortet“ (der Text nennt den Widerruf als mögliche Ursache). Nach Ablauf
+  der Frist wird gelöscht, sobald die App mit eingeschalteter Handy-Erfassung läuft, sonst beim nächsten Start.
+  Ein vergessenes Häkchen lässt sich nicht nachholen: widerrufene Geräte stehen nicht mehr in der Liste, die
+  Box bleibt bis zum Ende der Frist (lesen oder abgleichen kann darüber niemand). Ein Gerät, das vor #611
+  widerrufen wurde, hat keine Frist.
+- **Wird ein Handy mit Relay-Box im WLAN neu gekoppelt, bleibt seine alte Box verbunden**, bis es erneut
+  widerrufen oder über den Relay gekoppelt wird; die Geräteliste zeigt so lange „Relay: verbunden“. Das Handy
+  benutzt die Box nicht mehr, sie trägt nichts. Erreichbar nach einem Widerruf in der Frist (#611) und nach
+  einer abgelaufenen Kopplung (#653).
 - **Grenzen:** höchstens 256 KiB je Nachricht (#538), höchstens 60 Nachrichten je Minute und Verbindung, je Rolle
   eine Verbindung (zwei Tabs der Web-App verdrängen sich, die Meldung nennt es), ein Handy je Kopplung.
 - **Datenmenge** (#538): jede Antwort trägt den ganzen geladenen Verlauf und muss in eine Nachricht passen. Der

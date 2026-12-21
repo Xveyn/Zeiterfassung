@@ -38,27 +38,51 @@ def themed_askyesno(parent, title: str, message: str, lock_ms: int = 0) -> bool:
     `themed_ask_delete_choice` — verhindert versehentliches Sofort-Bestätigen
     bei Lösch-Rückfragen (z.B. genau eine löschbare Einheit am Tag).
     """
+    return _ask_yes_no(parent, title, message, lock_ms, option=None)[0]
+
+
+def themed_askyesno_with_option(parent, title: str, message: str, option: str,
+                                lock_ms: int = 0) -> tuple[bool, bool]:
+    """Ja/Nein-Rückfrage wie `themed_askyesno` mit einem Häkchen darunter, das anfangs aus ist.
+    Rückgabe `(bestätigt, Häkchen gesetzt)`; Nein, Escape und das Fensterkreuz geben `(False, False)`."""
+    return _ask_yes_no(parent, title, message, lock_ms, option=option)
+
+
+def _ask_yes_no(parent, title: str, message: str, lock_ms: int, *, option: str | None) -> tuple[bool, bool]:
     dialog = create_dialog(parent, title, modal=False, escape_closes=False)
 
-    result = {"value": False}
+    result = {"value": (False, False)}
     unlock = {"ready": lock_ms <= 0}
+    checked = tk.BooleanVar(value=False)
 
     tk.Label(
         dialog, text=message, font=FONT, bg=BG, fg=TEXT,
         wraplength=px(380), justify="left",
-    ).pack(padx=24, pady=(20, 14))
+    ).pack(padx=24, pady=(20, 14 if option is None else 10))
 
     def click_yes():
         if not unlock["ready"]:
             return
-        result["value"] = True
+        result["value"] = (True, checked.get())
         dialog.destroy()
 
     def click_no():
         dialog.destroy()
 
+    if option is not None:
+        box = tk.Checkbutton(
+            dialog, text=option, variable=checked, font=FONT,
+            bg=BG, fg=TEXT, selectcolor=CELL_BG,
+            activebackground=BG, activeforeground=TEXT, cursor="hand2",
+            wraplength=px(360), justify="left",
+        )
+        box.pack(padx=28, anchor="w")
+        # Unter X11 schaltet die Klassenbindung `<Return>` ein fokussiertes Häkchen um, bevor die Bindung des
+        # Dialogs bestätigt: Return hieße dort „umschalten und Ja“. Am Häkchen selbst gilt nur „Ja“.
+        box.bind("<Return>", lambda e: (click_yes(), "break")[1])
+
     btn_frame = tk.Frame(dialog, bg=BG)
-    btn_frame.pack(pady=(0, 18))
+    btn_frame.pack(pady=(0 if option is None else 14, 18))
     yes_btn = primary_button(btn_frame, "Ja", click_yes)
     yes_btn.pack(side=tk.LEFT, padx=6)
     secondary_button(btn_frame, "Nein", click_no).pack(side=tk.LEFT, padx=6)
