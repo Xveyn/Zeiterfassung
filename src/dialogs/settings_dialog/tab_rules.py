@@ -611,18 +611,18 @@ def token_label_view(*, token_known: bool, notice: str | None) -> tuple[str, str
 AUTO_ADDRESS = "Automatisch"
 
 FIRST_ENABLE_NOTICE = (
-    "Die Handy-Erfassung öffnet einen Server in Ihrem WLAN/LAN. Die Verbindung zum Handy "
+    "Die Handy-Erfassung öffnet einen Server in deinem WLAN/LAN. Die Verbindung zum Handy "
     "läuft nicht über HTTPS, die Daten sind aber Ende-zu-Ende verschlüsselt: wer im selben "
-    "Netz mitliest, sieht keine Arbeitszeiten, erkennt aber, dass ein Handy mit Ihrem "
-    "Rechner spricht, und kann den Abgleich stören. Nutzen Sie die Funktion trotzdem nur "
+    "Netz mitliest, sieht keine Arbeitszeiten, erkennt aber, dass ein Handy mit deinem "
+    "Rechner spricht, und kann den Abgleich stören. Nutze die Funktion trotzdem nur "
     "in einem vertrauenswürdigen Netz.\n\n"
     "Die App muss laufen, damit sich das Handy abgleichen kann; ein Autostart "
     "(Tab „App“) wird empfohlen. Unter Windows fragt die Firewall beim ersten Mal, ob "
     "die App im privaten Netz Verbindungen annehmen darf.\n\n"
     "Auf iPhone und iPad ist der Abgleich über einen Relay-Dienst im Internet der einzige Weg (Safari "
     "erreicht den Rechner im WLAN nicht). Der Relay sieht, dass und wann ein Handy abgleicht, wie groß "
-    "die Daten sind und IP-Adressen, nie den Inhalt. Dazu wird erst gekoppelt, wenn Sie „Über Relay "
-    "koppeln“ wählen.\n\n"
+    "die Daten sind und IP-Adressen, nie den Inhalt. Dazu wird erst gekoppelt, wenn du „Über Relay "
+    "koppeln“ wählst.\n\n"
     "Jetzt einschalten?")
 
 _MOBILE_ERRORS = {
@@ -904,7 +904,7 @@ def paired_notice(changes: PairChanges) -> PairedNotice:
     old = ", ".join(d["name"] for d in changes.replaced)
     text += (f"\n\nAchtung: dabei wurde das vorhandene Gerät „{old}“ ersetzt "
              "(jemand hat sich mit dessen Kennung gekoppelt). Gehörte der Code "
-             "nicht zu Ihrem eigenen Handy, widerrufen Sie das Gerät im Reiter.")
+             "nicht zu deinem eigenen Handy, widerrufe das Gerät im Reiter.")
     return PairedNotice("Handy gekoppelt", text, True)
 
 

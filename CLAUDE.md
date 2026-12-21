@@ -1355,6 +1355,22 @@ Zwei Regeln beim Ergänzen:
   bei jedem Anzeigen aus. So machen es die Header-Pfeile: derselbe Button
   blättert im Monatsmodus Monate und im Wochenmodus Wochen.
 
+## Ansprache: die Oberfläche duzt
+
+Texte, die den Nutzer ansprechen, duzen: Dialoge und Meldungen am Desktop,
+Tray-Toasts und die Web-App („deine nicht übertragenen Einträge“, „Nutze die
+Funktion …“, „wenn du „Über Relay koppeln“ wählst“). Wo niemand angesprochen
+wird, bleibt der Text unpersönlich („Die Box wird sofort gelöscht“).
+
+**Ausnahme: Text an Dritte.** Die Mail an den Empfänger des Berichts siezt
+(`settings.py`, `mail_greeting`/`mail_content`); sie spricht nicht den Nutzer an.
+
+Festgehalten von `tests/test_du_address.py` (alle Texte in `src/`, ohne
+Docstrings) und einem Test in `pwa/test/layout.test.js` (alle Laufzeitdateien
+der Web-App). Beide suchen nur die eindeutigen Formen der höflichen Anrede
+(„Ihre“, „Ihrem“ …, „Nutzen Sie“, „wenn Sie“): „Sie“ am Satzanfang meint oft
+„sie“ (die Daten, die Benachrichtigung), ein breiteres Muster schlüge dort an.
+
 ## Tests / CI
 
 `.github/workflows/test.yml` installiert gezielt nur die Pakete, die die Tests brauchen — gepinnt in **`requirements-test.txt`** (`pytest`, `holidays`, `google-api-python-client`, `google-auth`, `google-auth-oauthlib`, `segno`, `cryptography`, `websockets`, nur unter Linux `dbus-fast`), **nicht** `requirements.txt`. Grund: `pycairo` (transitive Dep von `xhtml2pdf`) braucht Cairo-Systemheader auf Ubuntu und bricht sonst den CI-Build. Der Import von `xhtml2pdf` in `src/report.py::generate_pdf` ist lazy, daher laufen die Report-Tests ohne die Lib. `holidays` und die Google-Libs sind pure Python ohne C-Deps und problemlos installierbar — letztere sind nötig, weil Tests `src.ui` importieren (z.B. `tests/test_ui_delete.py`), dessen Importkette die Google-Wrapper zieht.

@@ -841,7 +841,7 @@ def test_paired_notice_warns_when_a_live_device_was_replaced():
     notice = tr.paired_notice(changes)
     assert notice.warn is True
     assert "erfolgreich gekoppelt" in notice.text
-    assert "„Alt“" in notice.text and "widerrufen" in notice.text
+    assert "„Alt“" in notice.text and "widerrufe das Gerät" in notice.text
 
 
 # --- Handy-Erinnerungen (#331) -----------------------------------------------------------------

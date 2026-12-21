@@ -4,7 +4,7 @@
 // ×-Knopf im Slot, die zweispaltige Liste der Einstellungen, ein Fuß, der bei wenig Höhe aus dem Dialog fällt.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
 const views = readFileSync(new URL('../views.js', import.meta.url), 'utf8');
@@ -767,4 +767,18 @@ test('the drag sentence of the controls page mentions check-in only with the fla
 
 test('the unpair dialog shows the running shift text', () => {
   assert.match(fn('unpairDialog'), /model\.runningText/);
+});
+
+test('the web app addresses the user with „du“, never with the formal „Sie“', () => {
+  // Wurzel-`CLAUDE.md`, „Ansprache“. Gesucht werden die eindeutigen Formen in den Zeichenketten aller
+  // Laufzeitdateien; „Sie“ am Satzanfang kann „sie“ (die Daten) meinen.
+  const formal = /\b(Ihre|Ihren|Ihrem|Ihrer|Ihnen)\b|\b(solange|wenn|bitte|Bitte|Nutzen|Wählen|Tippen) Sie\b/;
+  const dir = new URL('../', import.meta.url);
+  const files = readdirSync(dir).filter((name) => /\.(js|html)$/.test(name));
+  assert.ok(files.includes('messages.js') && files.includes('views.js'));
+  for (const file of files) {
+    const source = readFileSync(new URL(file, dir), 'utf8');
+    const strings = source.match(/'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|>[^<>]+</g) ?? [];
+    for (const text of strings) assert.doesNotMatch(text, formal, `${file}: ${text.slice(0, 80)}`);
+  }
 });

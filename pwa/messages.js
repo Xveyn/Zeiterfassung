@@ -9,10 +9,10 @@ import { PROTOCOL } from './pairing.js';
 const DEFAULT = { text: 'Der Abgleich ist fehlgeschlagen. Bitte später erneut versuchen.', action: 'retry' };
 
 const REPAIR = {
-  token_revoked: 'Dieses Handy wurde am Desktop widerrufen. Bitte neu koppeln — Ihre nicht übertragenen Einträge bleiben erhalten.',
-  token_expired: 'Die Kopplung ist abgelaufen. Bitte neu koppeln — Ihre nicht übertragenen Einträge bleiben erhalten.',
+  token_revoked: 'Dieses Handy wurde am Desktop widerrufen. Bitte neu koppeln — deine nicht übertragenen Einträge bleiben erhalten.',
+  token_expired: 'Die Kopplung ist abgelaufen. Bitte neu koppeln — deine nicht übertragenen Einträge bleiben erhalten.',
 };
-const REPAIR_FALLBACK = 'Die Kopplung wird vom Desktop nicht mehr akzeptiert (neu gekoppelt?). Bitte neu koppeln — Ihre nicht übertragenen Einträge bleiben erhalten.';
+const REPAIR_FALLBACK = 'Die Kopplung wird vom Desktop nicht mehr akzeptiert (neu gekoppelt?). Bitte neu koppeln — deine nicht übertragenen Einträge bleiben erhalten.';
 
 const OFFLINE = 'Der Desktop ist nicht erreichbar. Läuft die App am Rechner, und sind Handy und Rechner im selben WLAN?';
 const BLOCKED = 'Der Desktop ist nicht erreichbar. Läuft die App am Rechner und sind beide im selben WLAN, sperrt dieser Browser vermutlich die Verbindung: die Seite kommt über https, der Rechner spricht http. Bitte Chrome auf Android verwenden — oder am Desktop unter Einstellungen → Mobil „Über Relay koppeln“ wählen und dieses Handy dort neu koppeln.';
@@ -83,9 +83,9 @@ export function describeError(error, env = {}) {
     case 'invalid_entry':
       return { text: `Der Desktop hat einen Tag abgelehnt: ${server || 'ungültiger Eintrag'}`, action: null };
     case 'crypto':
-      return { text: 'Die Verschlüsselung zwischen Handy und Desktop passt nicht mehr (Handy oder Rechner wurden zurückgesetzt?). Bitte neu koppeln — Ihre nicht übertragenen Einträge bleiben erhalten.', action: 'pair' };
+      return { text: 'Die Verschlüsselung zwischen Handy und Desktop passt nicht mehr (Handy oder Rechner wurden zurückgesetzt?). Bitte neu koppeln — deine nicht übertragenen Einträge bleiben erhalten.', action: 'pair' };
     case 'encryption':
-      return { text: 'Diese Kopplung ist noch nicht verschlüsselt. Bitte neu koppeln — Ihre nicht übertragenen Einträge bleiben erhalten.', action: 'pair' };
+      return { text: 'Diese Kopplung ist noch nicht verschlüsselt. Bitte neu koppeln — deine nicht übertragenen Einträge bleiben erhalten.', action: 'pair' };
     case 'transient':
       if (error.code === 'replaced') return { text: REPLACED, action: 'retry' };
       if (error.code === 'local_conflict') {
