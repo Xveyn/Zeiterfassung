@@ -524,6 +524,16 @@ test('"Sofort" still locks on every reload', async () => {
   assert.equal(reload(first, { after: 1 }).ctl.start(), true);
 });
 
+test('a hidden page keeps the time it was left: reloading in the background does not restart the delay (#609)', async () => {
+  const session = slot();
+  const first = { ...controller({ session }), session };
+  first.ctl.start();
+  await first.ctl.unlock();
+  first.ctl.hidden();                       // verlassen, die Seite bleibt verborgen
+  first.clock.now += 3_600_000;             // eine Stunde später lädt sie im Hintergrund neu (`pagehide` ruft `hidden` erneut)
+  assert.equal(reload(first, { after: 0 }).ctl.start(), true, 'the hour in the background counts');
+});
+
 test('a reload while locked stays locked: the lock screen is not a way in', () => {
   const session = slot();
   const first = { ...controller({ session }), session };

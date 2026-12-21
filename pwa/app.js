@@ -27,7 +27,7 @@ import { capped, describeEnvironment, workerFromRegistration } from './debug-inf
 import { idbLogStore } from './log-store.js';
 import { swipeDirection } from './swipe-policy.js';
 import { normalizeShiftStep, shiftOptions } from './shift-policy.js';
-import { shouldApplyUpdate, shouldCheckForUpdate } from './update-policy.js';
+import { createControllerWatch, shouldApplyUpdate, shouldCheckForUpdate } from './update-policy.js';
 import { blockSignature, rowsToBlock } from './categories.js';
 import {
   categoriesModel, conflictsModel, connectionLabel, dayChanged, dayTitle, desktopHint, NOTE_DISPLAY_OPTIONS, normalizeNoteDisplay, editLock, editorRows, focusKeyToRestore, hintsModel, olderModel, pushModel, reservationRows,
@@ -47,8 +47,8 @@ import { canScan, scanForPairLink } from './scanner.js';
 import { browserKind, isStandalone } from './browser-policy.js';
 import { describeError, describeVaultError } from './messages.js';
 import {
-  createLockController, createLockCredential, createSessionSlot, disableLock, enableLock, lockErrorText, lockModel, lockSupport, normalizeLockDelay,
-  unlockWithCredential,
+  createLockController, createLockCredential, createSessionSlot, disableLock, enableLock, lockActive, lockErrorText, lockModel, lockSupport,
+  normalizeLockDelay, unlockWithCredential,
 } from './lock.js';
 
 const LOCK_LEFT_KEY = 'zeiterfassung-lock-left-at';   // wann die entsperrte Seite zuletzt verlassen wurde (nur dieser Tab)
@@ -100,6 +100,8 @@ class App {
     this.lastUpdateCheckAt = 0;
     this.checkingUpdate = false;
     this.applyRequested = false;     // für den wartenden Worker ist SKIP_WAITING schon raus (keine Neulade-Schleife)
+    this.updateAcceptedElsewhere = false;   // ein anderer Tab hat eingespielt, diese Seite läuft mit altem Code (#609)
+    this.controllerWatch = null;     // kennt den Worker, der diese Seite zuletzt kontrolliert hat
     this.pairing = { address: '', code: '', deviceName: '', busy: false, error: '', relay: null };
     this.saveTimer = null;
     // Sendet den Zeitplan der Erinnerungen sofort bei jedem Auslöser, nie doppelt, und holt Verpasstes nach (#507).
@@ -1424,6 +1426,8 @@ class App {
   async registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
     try {
+      this.controllerWatch = createControllerWatch(navigator.serviceWorker.controller);
+      navigator.serviceWorker.addEventListener('controllerchange', () => this.onControllerChange());
       // `updateViaCache: 'none'`: Update-Prüfungen holen auch die importierten Module am HTTP-Cache
       // vorbei (GitHub Pages sendet max-age=600), sonst käme ein neues sw.js mit altem sw-core.js.
       const registration = await navigator.serviceWorker.register('./sw.js', { type: 'module', updateViaCache: 'none' });
@@ -1434,7 +1438,6 @@ class App {
       if (registration.waiting && navigator.serviceWorker.controller) this.markUpdateReady();
       watch(registration.installing);
       registration.addEventListener('updatefound', () => watch(registration.installing));
-      navigator.serviceWorker.addEventListener('controllerchange', () => { if (this.reloading) location.reload(); });
       // Nach „Reparieren“ ist der neue Worker erst nach seiner Installation aktiv; bis dahin erneuert der Planer ein
       // verlorenes Abo nicht. Sobald er bereit ist, ein Durchgang.
       void navigator.serviceWorker.ready.then(() => this.schedulePushUpdate());
@@ -1461,6 +1464,17 @@ class App {
     }
     location.reload();
     return { ok: true, text: '' };
+  }
+
+  /** Der Worker dieser Seite wurde ersetzt. Hat ein anderer Tab das Update eingespielt, läuft diese Seite noch mit dem
+   *  alten Code: sie lädt beim nächsten sicheren Moment neu, auch ohne „automatisch einspielen“ (#609). */
+  onControllerChange() {
+    const action = this.controllerWatch.change(navigator.serviceWorker.controller, this.reloading);
+    if (action === 'reload') location.reload();
+    else if (action === 'accepted') {
+      this.updateAcceptedElsewhere = true;
+      this.markUpdateReady();
+    }
   }
 
   markUpdateReady() {
@@ -1504,15 +1518,42 @@ class App {
     return this.updateState;
   }
 
+  /** Was `shouldApplyUpdate` über diesen Tab wissen muss. Eine laufende Kopplung zählt wie ein Abgleich: ein Neuladen
+   *  mittendrin verbrauchte den Einmalcode am Desktop, ohne dass das Handy gekoppelt wäre. */
+  updateGate() {
+    const meta = this.store.getMeta();
+    return {
+      autoUpdate: Boolean(meta.auto_update), acceptedElsewhere: this.updateAcceptedElsewhere,
+      updateReady: this.updateReady,
+      dialogOpen: document.querySelector('dialog[open]') !== null, syncing: this.syncing || this.pairing.busy,
+      requested: this.applyRequested,
+      hidden: document.visibilityState === 'hidden', lockActive: lockActive(meta),
+    };
+  }
+
   /** Spielt ein wartendes Update ein, wenn der Nutzer das erlaubt hat und es gerade nichts stört. */
   maybeApplyUpdate() {
-    if (!shouldApplyUpdate({
-      autoUpdate: Boolean(this.store.getMeta().auto_update), updateReady: this.updateReady,
-      dialogOpen: document.querySelector('dialog[open]') !== null, syncing: this.syncing,
-      requested: this.applyRequested,
-    })) return;
+    if (!shouldApplyUpdate(this.updateGate())) return;
     this.applyRequested = true;
-    void this.reloadForUpdate();
+    void this.applyAutomatically();
+  }
+
+  /** Der automatische Weg. Nach dem Warten auf den Verlauf wird erneut geprüft: inzwischen kann ein Dialog offen sein
+   *  (Klick auf eine Benachrichtigung) oder ein Abgleich laufen. Ohne Automatik wird nur neu geladen, nie ein weiterer
+   *  wartender Worker eingespielt: bestätigt ist nur, was ein anderer Tab eingespielt hat. */
+  async applyAutomatically() {
+    try {
+      await historySettled();
+      if (!shouldApplyUpdate({ ...this.updateGate(), requested: false })) {
+        this.applyRequested = false;
+        return;
+      }
+      if (this.store.getMeta().auto_update) await this.reloadForUpdate();
+      else location.reload();
+    } catch (error) {
+      this.applyRequested = false;   // sonst bliebe das Einspielen bis zum nächsten Laden gesperrt
+      logFailure('Update einspielen', error);
+    }
   }
 
   /** „Ältere Zeiten laden“: den Wunsch erhöhen und abgleichen; der Desktop gewährt, was er darf. */
@@ -1531,7 +1572,8 @@ class App {
     // Einstellungen, und ein noch ausstehendes `history.back()` verwirft in Chrome das Neuladen.
     await historySettled();
     let registration = await navigator.serviceWorker.getRegistration();
-    if (!registration?.waiting) {
+    // Hat ein anderer Tab eingespielt, ist der neue Worker schon aktiv: Neuladen genügt, eine Suche davor brächte nichts.
+    if (!registration?.waiting && !this.updateAcceptedElsewhere) {
       await this.checkForUpdate('manual');          // z. B. „Neu laden“ nach einer Protokoll-Meldung
       registration = await navigator.serviceWorker.getRegistration();
     }
