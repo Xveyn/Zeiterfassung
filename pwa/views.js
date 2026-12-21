@@ -1242,7 +1242,7 @@ function debugPanel({ handlers }) {
     h('label', { for: 'debug-retention' }, 'Einträge aufbewahren'), select,
     h('div', { class: 'buttons' }, copy, share, clearLog),
     status,
-    h('p', { class: 'muted' }, 'Nichts davon verlässt dieses Gerät, solange Sie nicht kopieren oder teilen. Die App übergibt dem Protokoll keine Namen, Kategorien oder Einträge; Meldungen werden zusätzlich gefiltert.'));
+    h('p', { class: 'muted' }, 'Nichts davon verlässt dieses Gerät, solange du es nicht kopierst oder teilst. Die App übergibt dem Protokoll keine Namen, Kategorien oder Einträge; Meldungen werden zusätzlich gefiltert.'));
   return { element, load };
 }
 
