@@ -136,8 +136,22 @@ def _edge_lines(pages):
     return [(lines(pages[i])[-1], lines(pages[i + 1])[0]) for i in range(len(pages) - 1)]
 
 
+_CATEGORY_HEADER = re.compile(r"Kategorie\s+Stunden")
+
+
 def _is_category_header(line):
-    return bool(re.match(r"Kategorie\s+Stunden", line))
+    return bool(_CATEGORY_HEADER.match(line))
+
+
+def _header_and_row_pages(pages, row):
+    """(Seiten mit der Kopfzeile der Kategorien-Tabelle, Seiten mit der Datenzeile `row` unter ihr).
+
+    Gesucht wird nur unter der Kopfzeile: das `pdftotext` aus Git for Windows (Xpdf 4.00) ordnet Werte der
+    Stunden-Spalte anderen Zeilen zu, „Aream 54.0h“ steht dort auch in der Tagestabelle (#644).
+    """
+    below = {i: _CATEGORY_HEADER.split(page, maxsplit=1)[1] for i, page in enumerate(pages)
+             if _CATEGORY_HEADER.search(page)}
+    return list(below), [i for i, text in below.items() if re.search(row, text)]
 
 
 @needs_renderer
@@ -158,9 +172,28 @@ def test_the_reported_report_keeps_its_summary_on_one_page(tmp_path):
             "2026-10-27": ("09:50", "17:20"), "2026-10-28": ("09:10", "15:40")}
     entries = {day: _entry([_slot(start=s, end=e)]) for day, (s, e) in days.items()}
     pages = _render_pages(entries, tmp_path)
-    summary_pages = [i for i, page in enumerate(pages) if "Aream" in page and re.search(r"Kategorie\s+Stunden", page)]
-    data_pages = [i for i, page in enumerate(pages) if re.search(r"Aream\s+54\.0h", page)]
-    assert summary_pages and summary_pages == data_pages, "Kopfzeile und Datenzeile stehen auf derselben Seite"
+    header_pages, data_pages = _header_and_row_pages(pages, r"Aream\s+54\.0h")
+    assert header_pages and header_pages == data_pages, "Kopfzeile und Datenzeile stehen nicht auf derselben Seite"
+
+
+def test_a_value_shifted_into_the_day_table_is_not_taken_for_the_data_row():
+    """Ausgabe von Xpdf 4.00 (`pdftotext` aus Git for Windows): die Gesamtsumme steht neben dem letzten Tag."""
+    pages = ["Datum        Tag   Kategorie   Start   Ende   Stunden\n"
+             "28.10.2026   Mi              Aream                    54.0h\n"
+             "Summe KW 44\n"
+             "Gesamt\n",
+             "Kategorie   Stunden\n"
+             "Aream       54.0h\n"]
+    assert _header_and_row_pages(pages, r"Aream\s+54\.0h") == ([1], [1])
+
+
+def test_a_header_alone_at_the_page_end_has_no_data_row_below_it():
+    """Der Fehler aus #368: die Kopfzeile am Ende der Seite, die Datenzeile auf der nächsten."""
+    pages = ["28.10.2026   Mi   Aream   09:10   15:40   6.0h\n"
+             "Gesamt                                  54.0h\n"
+             "Kategorie   Stunden\n",
+             "Aream       54.0h\n"]
+    assert _header_and_row_pages(pages, r"Aream\s+54\.0h") == ([0], [])
 
 
 # --- Wochenblöcke (#370) --------------------------------------------------------------------------------
