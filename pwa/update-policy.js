@@ -16,12 +16,35 @@ export function shouldCheckForUpdate({ trigger, now, lastCheckAt, online, checki
   return now - lastCheckAt >= UPDATE_CHECK_INTERVAL_MS;
 }
 
-/** Automatisch einspielen nur, wenn der Nutzer es eingeschaltet hat und es gerade nichts stört: ein
- *  offener Dialog kann eine halbe Eingabe halten, ein laufender Abgleich soll nicht abreißen. Nicht
- *  übertragene Tage liegen in IndexedDB und überstehen das Neuladen. `requested` hält fest, dass für den
- *  wartenden Worker schon ein `SKIP_WAITING` raus ist (sonst gäbe es eine Neulade-Schleife). */
-export function shouldApplyUpdate({ autoUpdate, updateReady, dialogOpen, syncing, requested }) {
-  return Boolean(autoUpdate && updateReady && !dialogOpen && !syncing && !requested);
+/** Automatisch einspielen nur, wenn der Nutzer es eingeschaltet hat (oder in einem anderen Tab schon eingespielt hat,
+ *  `acceptedElsewhere`) und es gerade nichts stört: ein offener Dialog kann eine halbe Eingabe halten, ein laufender
+ *  Abgleich soll nicht abreißen. Nicht übertragene Tage liegen in IndexedDB und überstehen das Neuladen. `requested`
+ *  hält fest, dass für den wartenden Worker schon ein `SKIP_WAITING` raus ist (sonst gäbe es eine Neulade-Schleife).
+ *  Eine verborgene Seite mit App-Sperre lädt nie neu: sie startete verborgen und käme ohne Abfrage zurück (#609). */
+export function shouldApplyUpdate({ autoUpdate, acceptedElsewhere = false, updateReady, dialogOpen, syncing, requested,
+  hidden = false, lockActive = false }) {
+  if (hidden && lockActive) return false;
+  return Boolean((autoUpdate || acceptedElsewhere) && updateReady && !dialogOpen && !syncing && !requested);
+}
+
+/** Was ein Tab tut, wenn sein Service Worker wechselt (`controllerchange`): `reload`, wenn er selbst `SKIP_WAITING`
+ *  geschickt hat; `accepted`, wenn ein anderer Tab das Update eingespielt hat — diese Seite läuft dann mit altem Code
+ *  und lädt beim nächsten sicheren Moment neu (#609); `none` bei der ersten Übernahme einer unkontrollierten Seite. */
+export function controllerChangeAction({ reloading, hadController, hasController }) {
+  if (reloading) return 'reload';
+  return hadController && hasController ? 'accepted' : 'none';
+}
+
+/** Merkt sich den Worker, der die Seite zuletzt kontrolliert hat; `change` liefert die Aktion zum neuen. */
+export function createControllerWatch(initial) {
+  let current = initial ?? null;
+  return {
+    change(next, reloading) {
+      const previous = current;
+      current = next ?? null;
+      return controllerChangeAction({ reloading, hadController: previous !== null, hasController: current !== null });
+    },
+  };
 }
 
 const STATUS = {

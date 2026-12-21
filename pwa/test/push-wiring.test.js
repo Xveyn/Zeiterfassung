@@ -125,7 +125,8 @@ test('„Jetzt neu laden“ marks the update as requested, so the closing dialog
   // `closeAll` schließt die Einstellungen vor dem Neuladen; der `close`-Lauscher ruft `maybeApplyUpdate`, und der darf
   // mit eingeschaltetem Auto-Update kein zweites `reloadForUpdate` starten.
   assert.match(method('async openSettings'), /applyUpdate: async \(\) => \{\s*this\.applyRequested = true;\s*try \{\s*await this\.reloadForUpdate\(\);/);
-  assert.match(method('maybeApplyUpdate'), /requested: this\.applyRequested/);
+  assert.match(method('maybeApplyUpdate'), /shouldApplyUpdate\(this\.updateGate\(\)\)/);
+  assert.match(method('updateGate'), /requested: this\.applyRequested/);
 });
 
 test('a failing reload releases the update request and is logged', () => {

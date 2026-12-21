@@ -648,14 +648,22 @@ Augenhöhe mit den anderen beiden Plattformen.
   zeigt und bearbeitet es, sofern „Reservierungen verwenden“ am Rechner an ist.
 - **Konflikte löst nur die App.** Das Handy zeigt beide Fassungen an, die Auswahl trifft
   man am Rechner.
-- **Mehrere Tabs der PWA.** Schickt ein Tab „Neu laden" (`SKIP_WAITING`), übernimmt der neue
-  Service Worker alle offenen Tabs; ein anderer Tab läuft mit seinem bereits geladenen Code
-  weiter (alle Module sind statisch importiert) und lädt erst beim nächsten Öffnen neu. Das
-  ist nicht automatisiert getestet. Der Editor warnt, wenn sich ein Tag seit dem Öffnen
-  geändert hat (Abgleich im Hintergrund oder anderer Tab): erst das zweite Speichern überschreibt.
-  Trägt ein Tag einen Stempel, der der Uhr des Handys voraus ist, und speichern zwei Tabs ihn kurz
-  nacheinander, bekommen beide denselben Stempel; die Antwort auf den Abgleich des einen kann dann den
-  Stand des anderen ersetzen (#642).
+- **Mehrere Tabs der PWA.** Spielt ein Tab ein Update ein („Neu laden“, `SKIP_WAITING`), übernimmt
+  der neue Service Worker alle offenen Tabs. Die übrigen laufen mit ihrem schon geladenen Code
+  weiter, bis sie beim nächsten sicheren Moment selbst neu laden (kein Dialog offen, kein Abgleich,
+  keine Kopplung), auch wenn „Updates automatisch einspielen“ aus ist: das Update wurde im anderen
+  Tab bestätigt (#609). Ein verborgener Tab mit App-Sperre lädt erst neu, wenn er wieder sichtbar
+  ist, nach der Abfrage, falls die Frist abgelaufen ist. Nicht von selbst neu laden Tabs, die noch
+  mit einem Stand vor #609 laufen, und Seiten, die ohne Service Worker geladen wurden (hartes
+  Neuladen). Der Preis: ein zweites, sichtbares Fenster lädt ohne Rückfrage neu, und steht es auf
+  der Koppel-Seite, gehen die Eingaben dort verloren (sie liegen in keinem Dialog). Steht die Sperre
+  auf „Sofort“, fragt ein solcher Tab nach dem Neuladen erneut nach der Entsperrung, ein gesperrter
+  also ein zweites Mal. Mit eingeschalteter Automatik gilt das alles schon für den Tab, der selbst
+  einspielt. Der Ablauf mit zwei Tabs ist in Chromium von Hand geprüft, nicht automatisiert.
+  Der Editor warnt, wenn sich ein Tag seit dem Öffnen geändert hat (Abgleich im Hintergrund oder
+  anderer Tab): erst das zweite Speichern überschreibt. Trägt ein Tag einen Stempel, der der Uhr des
+  Handys voraus ist, und speichern zwei Tabs ihn kurz nacheinander, bekommen beide denselben
+  Stempel; die Antwort auf den Abgleich des einen kann dann den Stand des anderen ersetzen (#642).
 - **Keine Sperre bei Fehlversuchen.** Der Kopplungscode hat ≈139 Bit und gilt fünf Minuten und
   einmal; Gerätetoken und Geräteschlüssel haben 256 Bit. Eine Sperre schützte vor nichts und
   wäre nur ein Hebel, mit dem jemand im selben WLAN die Kopplung dauerhaft verhindern könnte.

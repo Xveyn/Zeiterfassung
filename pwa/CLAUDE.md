@@ -1067,7 +1067,8 @@ das, was fehlt).
   Sperre, die sich nicht öffnen lässt, wäre eine Falle. Bricht der Nutzer ab, bleibt die Sperre aus (ein angelegter Passkey liegt dann
   ungenutzt im Passwortmanager). **Ausschalten** verlangt die Entsperrung (`removeLock`), scheitert sie, bleibt die Sperre an.
 - **Ein Neuladen innerhalb der Frist sperrt nicht noch einmal** (Wischen zum Aktualisieren): `hidden()` merkt sich, wann die
-  **entsperrte** Seite verlassen wurde, in `sessionStorage` (`createSessionSlot`, Schlüssel `zeiterfassung-lock-left-at`, gilt je Tab
+  **entsperrte** Seite verlassen wurde (die erste Zeit, solange sie verborgen bleibt: ein Neuladen im Hintergrund
+  startet die Frist nicht neu, #609), in `sessionStorage` (`createSessionSlot`, Schlüssel `zeiterfassung-lock-left-at`, gilt je Tab
   und stirbt mit ihm), `start()` liest es und wendet dieselbe Frist an wie beim Zurückkehren. „Sofort“ sperrt weiter bei jedem Neuladen.
   Der Merker wird beim Start, beim Zurückkehren und beim Entsperren verbraucht, gesperrt wird nie etwas gemerkt (ein Neuladen des
   Sperrbildschirms bleibt gesperrt), und alles außer einer endlichen Zahl oder ein Fehler des Speichers heißt „sperren“. Ein neuer Tab
@@ -1383,6 +1384,19 @@ sofort, danach beim Zurückkehren in den Vordergrund, wenn ein Dialog schließt
 und wenn ein Abgleich endet. Pro wartendem Worker genau ein `SKIP_WAITING`
 (`applyRequested`), sonst gäbe es eine Neulade-Schleife. Nicht übertragene Tage
 liegen in IndexedDB und überstehen das Neuladen.
+
+**Ein anderer Tab hat eingespielt (#609).** Der neue Worker übernimmt per `clients.claim()` alle Tabs; die übrigen
+bekommen `controllerchange` und laufen mit altem Code weiter. `createControllerWatch` (`update-policy.js`, Ausgangsstand
+in `registerServiceWorker` vor dem ersten `await`) entscheidet: der Tab, der `SKIP_WAITING` geschickt hat, lädt neu
+(`reload`); lief vorher schon ein Worker, gilt das Update auch hier als bestätigt (`accepted`), sonst ist es die erste
+Übernahme einer unkontrollierten Seite (`none`). Bei `accepted` ersetzt `updateAcceptedElsewhere` in `shouldApplyUpdate`
+den Schalter `auto_update`. Der automatische Weg (`applyAutomatically`) prüft nach `historySettled()` erneut (inzwischen
+kann ein Dialog offen sein) und lädt ohne `auto_update` nur neu: ein inzwischen wartender weiterer Worker bleibt dem
+Nutzer. Für alle automatischen Wege gilt dazu: eine laufende Kopplung zählt wie ein Abgleich (`updateGate`), und eine
+**verborgene Seite mit App-Sperre lädt nie neu** — sie startete verborgen ohne Verlassen-Zeit und käme ohne Abfrage
+zurück; neu geladen wird nach der Rückkehr, wenn die Sperre geprüft hat. Die Grenzen (sichtbares zweites Fenster, Eingaben der
+Koppel-Seite, „Sofort“) stehen in `docs/known-limitations.md`; `test/update-wiring.test.js` hält die Verdrahtung am
+Quelltext fest.
 
 Das Einspielen prüft **nicht**, ob die neue PWA dasselbe Protokoll spricht wie
 der gekoppelte Desktop: die Seite kann das Protokoll des wartenden Workers

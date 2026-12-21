@@ -221,8 +221,10 @@ export function createLockController({ getMeta, now, unlockCredential, onLock, o
       if (!resumed) lock();
       return locked;
     },
+    /** Die Seite wird verlassen. Bleibt sie verborgen und lädt neu (`pagehide`, etwa ein Update aus einem anderen Tab),
+     *  zählt weiter die erste Zeit: sonst begänne die Frist im Hintergrund von vorn (#609). */
     hidden() {
-      hiddenAt = now();
+      if (hiddenAt === null) hiddenAt = now();
       remember(locked ? null : hiddenAt);
     },
     /** Nach dem Zurückkehren: ist die Frist abgelaufen, sperrt es. Die Verlassen-Zeit gilt danach als verbraucht. */
