@@ -630,6 +630,16 @@ def test_a_successful_pair_reports_the_new_device_id(ctx):
     phone.open_pair_response(code, answer(result.frame)["body"])
 
 
+def test_a_pair_over_the_relay_is_not_reported_as_a_lan_pairing(ctx):
+    """#653: die Route erfährt vom Adapter, dass die Anfrage über den Relay kam."""
+    seen = []
+    adapter = RelayAdapter(dataclasses.replace(ctx, on_lan_paired=seen.append))
+    _code, _env, payload = pair_payload(ctx, Phone())
+
+    assert adapter.process(payload).paired_device_id == "phone-0001"
+    assert seen == []
+
+
 def test_a_failed_pair_reports_no_device_id(ctx):
     adapter = RelayAdapter(ctx)
     ctx.pairing.open()

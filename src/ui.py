@@ -250,6 +250,7 @@ class App:
                 self.settings, self._mobile.context, mobile_box_store,
                 mobile_box_cursor, run=self._bg.run)
             self._mobile.set_box_cleanup(self._relay.forget_devices)
+            self._mobile.set_lan_pair_hook(self._relay.release_after_lan_pairing)
         self._renderer = GridRenderer(
             self.root, self.storage, self.settings, self.reservation_store,
             self.conflicts_store, self._open_dialog, self._delete_day,

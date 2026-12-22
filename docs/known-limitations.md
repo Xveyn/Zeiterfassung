@@ -843,10 +843,11 @@ für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm
   Ein vergessenes Häkchen lässt sich nicht nachholen: widerrufene Geräte stehen nicht mehr in der Liste, die
   Box bleibt bis zum Ende der Frist (lesen oder abgleichen kann darüber niemand). Ein Gerät, das vor #611
   widerrufen wurde, hat keine Frist.
-- **Wird ein Handy mit Relay-Box im WLAN neu gekoppelt, bleibt seine alte Box verbunden**, bis es erneut
-  widerrufen oder über den Relay gekoppelt wird; die Geräteliste zeigt so lange „Relay: verbunden“. Das Handy
-  benutzt die Box nicht mehr, sie trägt nichts. Erreichbar nach einem Widerruf in der Frist (#611) und nach
-  einer abgelaufenen Kopplung (#653).
+- **Eine Relay-Box kann nach einer Kopplung im WLAN verbunden bleiben** (#653). Koppelt ein Handy im WLAN neu, löst
+  der Desktop seine Box. Scheitert das (Datei nicht schreibbar, App wird gerade beendet) oder wurde das Handy schon
+  mit einer früheren Version im WLAN neu gekoppelt, bleibt sie verbunden, bis das Gerät erneut gekoppelt oder
+  widerrufen wird; die Geräteliste zeigt so lange „Relay: verbunden“. Das Handy benutzt die Box nicht, sie trägt
+  nichts.
 - **Grenzen:** höchstens 256 KiB je Nachricht (#538), höchstens 60 Nachrichten je Minute und Verbindung, je Rolle
   eine Verbindung (zwei Tabs der Web-App verdrängen sich, die Meldung nennt es), ein Handy je Kopplung.
 - **Datenmenge** (#538): jede Antwort trägt den ganzen geladenen Verlauf und muss in eine Nachricht passen. Der

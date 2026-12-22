@@ -55,9 +55,9 @@ der Handy-Erfassung nennt den Relay. Derselbe Hinweis steht in `known-limitation
     gestohlen“ sofort, sonst nach 14 Tagen (läuft die App dann nicht, beim nächsten Start). In dieser Frist bleibt die Box
     verbunden, damit das Handy beim nächsten Abgleich erfährt, dass es widerrufen ist; der Relay sieht dabei nur,
     was er bei jedem Abgleich sieht (Abschnitt 1),
-  - wenn ein Gerät über den Relay **erneut gekoppelt** wird (seine alte Box; koppelt es im WLAN neu, bleibt sie
-    verbunden, bis es widerrufen wird) und wenn ein offener Kopplungscode verfällt
-    oder der Koppel-Dialog schließt, ohne dass ein Handy gekoppelt hat (die dafür angelegte Box),
+  - wenn ein Gerät **erneut gekoppelt** wird, über den Relay oder im WLAN (seine alte Box), und wenn ein offener
+    Kopplungscode verfällt oder der Koppel-Dialog schließt, ohne dass ein Handy gekoppelt hat (die dafür angelegte
+    Box),
   - wenn sich ein Handy **selbst trennt** (Web-App: Einstellungen → Verbindung → „Trennen und lokale Daten
     löschen“), sobald der Desktop die Abmeldung erhält (über den Relay liegt sie bis dahin in der Box),
   - bei **„Zeiterfassung entfernen“** (macOS/Linux) im Schritt „Relay-Boxen und Push-Geräte“, vor dem Löschen der

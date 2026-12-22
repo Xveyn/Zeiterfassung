@@ -410,6 +410,36 @@ def test_a_failing_on_paired_does_not_fail_the_pairing(env):
     assert pair(env, new_code(env)).status == 200
 
 
+def test_a_pairing_in_the_lan_names_its_device_to_on_lan_paired(env):
+    seen = []
+    env.ctx = dataclasses.replace(env.ctx, on_lan_paired=seen.append)
+    assert pair(env, new_code(env)).status == 200
+    assert seen == [PHONE]
+
+
+def test_a_pairing_over_the_relay_or_a_refused_one_is_no_lan_pairing(env):
+    """#653: nur das Koppeln im WLAN löst eine Relay-Box; über den Relay bindet `RelayService` selbst."""
+    seen = []
+    env.ctx = dataclasses.replace(env.ctx, on_lan_paired=seen.append)
+    code = new_code(env)
+    body = json.dumps(Phone(PHONE).pair_request(code)).encode()
+
+    over_relay = mobile_routes.dispatch(ApiRequest("POST", "/v1/pair", {}, body, via_relay=True), env.ctx, ANONYMOUS)
+
+    assert over_relay.status == 200
+    assert pair(env, code).status == 403                 # Code verbraucht
+    assert seen == []
+
+
+def test_a_failing_on_lan_paired_does_not_fail_the_pairing(env, caplog):
+    def boom(_device_id):
+        raise RuntimeError("x")
+    env.ctx = dataclasses.replace(env.ctx, on_lan_paired=boom)
+    with caplog.at_level(logging.ERROR, logger="src.mobile_routes"):
+        assert pair(env, new_code(env)).status == 200
+    assert "on_lan_paired" in caplog.text
+
+
 # --- sync ----------------------------------------------------------------------------------------------
 
 SLOT = {"start": "08:00", "end": "12:00", "pause": 0, "kategorie": "Projekt"}

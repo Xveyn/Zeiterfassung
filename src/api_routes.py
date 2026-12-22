@@ -93,6 +93,9 @@ class ApiRequest:
     # Höchste Länge in Bytes, die der Klartext einer versiegelten Handy-Antwort haben darf, wenn der
     # Transport sie begrenzt (Relay, #538); `None`: keine Grenze (LAN, lokale API).
     response_capacity: int | None = None
+    # Die Anfrage kam über die Box des Relays (gesetzt nur von `relay_adapter`). Eine Kopplung im WLAN
+    # löst eine noch gebundene Box desselben Geräts (#653), eine über den Relay bindet ihre selbst.
+    via_relay: bool = False
 
 
 @dataclass(frozen=True)

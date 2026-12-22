@@ -683,6 +683,19 @@ def test_an_unreadable_keyring_leaves_the_service_running(tmp_path, ring):
         service.shutdown()
 
 
+def test_a_pairing_in_the_lan_reaches_the_lan_pair_hook(tmp_path, ring):
+    """#653: der Relay-Dienst erfährt das Gerät einer Kopplung im WLAN (`set_lan_pair_hook`)."""
+    service, _settings, _ctx = make_service(tmp_path)
+    seen = []
+    service.set_lan_pair_hook(seen.append)
+    code = mobile_pairing.normalize_code(service.pairing.open())
+    body = json.dumps(Phone().pair_request(code)).encode()
+
+    response = mobile_routes.dispatch(ApiRequest("POST", "/v1/pair", {}, body), service.context, ANONYMOUS)
+
+    assert response.status == 200 and seen == ["phone-0001"]
+
+
 def test_a_pairing_starts_the_migration_in_the_worker(tmp_path, ring):
     jobs = []
 
