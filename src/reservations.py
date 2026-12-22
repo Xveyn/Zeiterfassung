@@ -151,6 +151,17 @@ def _repair_stamp(watermark: object, now: str) -> str:
     return bumped if bumped is not None else now
 
 
+def _change_stamp(previous: Reservation | None) -> str:
+    """Stempel einer Änderung am Desktop: jetzt, mindestens aber eine Sekunde über dem bisherigen
+    Stand des Tages (#641). Ging eine Uhr beim Speichern vor, liegt dieser Stand in der Zukunft, und
+    mit „jetzt“ verlöre die Änderung im Kalender-Abgleich gegen seinen Termin. Wie am Handy (#565);
+    ein unlesbarer Stempel zählt nicht."""
+    now = utc_now_iso()
+    stamp = (previous or {}).get("modified_at")
+    bumped = bump_stamp(stamp) if is_utc_stamp(stamp) else None
+    return max(now, bumped or "")
+
+
 def _repaired_day(entry: Reservation, stamp: str) -> tuple[Reservation | None, int]:
     """(Tag, an dem kein Leser mehr scheitert, oder `None`; Zahl der verworfenen Slots).
 
@@ -328,7 +339,8 @@ class ReservationStore:
         vorherigen Stand. Eine explizit mitgelieferte gcal_event_id hat Vorrang;
         Zeilen über den Altbestand hinaus bleiben ohne id (→ neues Event)."""
         with self._lock:
-            existing_slots = (self._data.get(date_str) or {}).get("slots", [])
+            previous = self._data.get(date_str)
+            existing_slots = (previous or {}).get("slots", [])
             new_slots = []
             for i, s in enumerate(slots):
                 ns = _normalize_slot(s)
@@ -337,7 +349,7 @@ class ReservationStore:
                 new_slots.append(ns)
             self._data[date_str] = {
                 "slots": new_slots,
-                "modified_at": utc_now_iso(),
+                "modified_at": _change_stamp(previous),
                 "deleted": False,
             }
             self._save_to_disk()
@@ -350,7 +362,7 @@ class ReservationStore:
                 return
             self._data[date_str] = {
                 "slots": [],
-                "modified_at": utc_now_iso(),
+                "modified_at": _change_stamp(self._data[date_str]),
                 "deleted": True,
             }
             self._save_to_disk()

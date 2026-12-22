@@ -393,7 +393,10 @@ Minuten ist kein Inhalt).
   ohne das Argument bleiben Verhalten und Bytes wie beschrieben, `save_many` kennt es nicht.
   `get_all_raw`/`apply_merge` bleiben Rohformat für den Sync.
   `reservations.py` — Reservierungen
-  (zukünftige Soll-Zeiten, eigenes Konzept). `settings.py` — Einstellungen mit Defaults.
+  (zukünftige Soll-Zeiten, eigenes Konzept). `save`/`delete` stempeln mit „jetzt“, mindestens aber eine Sekunde
+  über dem bisherigen Stand des Tages (`_change_stamp`, #641, wie am Handy, #565): trägt der Tag einen
+  Stempel in der Zukunft (eine Uhr ging vor), verlöre die Änderung sonst im Kalender-Abgleich gegen seinen Termin.
+  `settings.py` — Einstellungen mit Defaults.
   **Beschädigte Dateien der übrigen drei Stores (#486)** reparieren `ReservationStore`, `VacationStore`
   und `SickStore` beim Laden über denselben `LoadRepair` (Sicherung, Zurückschreiben, Hinweis; eine
   unbrauchbare Datei kommt in Quarantäne). Anders als bei `Storage` werden die Werte schon

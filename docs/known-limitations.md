@@ -692,16 +692,18 @@ Augenhöhe mit den anderen beiden Plattformen.
   Stand einen Stempel in der Zukunft trägt** (#565). Die Antwort nennt gelöschte Tage nicht, das Handy kennt den
   Stempel also nicht und stempelt mit seiner Uhr; die Reservierung verschwindet nach dem Abgleich vom Handy. Mit einem
   Desktop bis 1.31.0 gilt das für jeden Stempel in der Zukunft, ab 1.31.1 nur, solange er höchstens 15 Minuten voraus
-  liegt und die Uhrzeit ihn noch nicht eingeholt hat; liegt er weiter voraus, gewinnt die neue Reservierung.
+  liegt und die Uhrzeit ihn noch nicht eingeholt hat; liegt er weiter voraus, gewinnt die neue Reservierung. Einen
+  solchen Stempel behält auch ein Löschen am Desktop bei, wenn der Tag ihn vorher trug (#641).
 - **Eine zweite Änderung an einer so angelegten Reservierung kann ohne Hinweis verloren gehen** (#642). Der Desktop
   stempelt sie eine Sekunde über den gelöschten Stand, also ebenfalls in die Zukunft. Ändert man sie am Handy erneut,
   bevor die Antwort darauf angekommen ist (während des Abgleichs oder nach einer verlorenen Antwort), kennt das Handy
   diesen Stempel nicht: die Änderung verliert, und die erste Fassung kommt zurück, bis die Uhrzeit den Stempel
   eingeholt hat.
-- **Am Desktop gelöschte oder geänderte Reservierung mit Google-Kalender kann zurückkommen, wenn ihr Termin einen Stempel
-  in der Zukunft trägt.** Der Desktop stempelt die Änderung mit der aktuellen Zeit; der Kalender-Abgleich hält den Termin
-  dann für neuer und holt den alten Stand zurück, bis die Uhrzeit den Stempel eingeholt hat. Am Handy geändert oder
-  gelöscht passiert das nicht, dort überbietet die Änderung den Stempel (#565).
+- **Mit einem Desktop bis 1.31.1 kann eine dort gelöschte oder geänderte Reservierung mit Google-Kalender zurückkommen,
+  wenn ihr Termin einen Stempel in der Zukunft trägt.** Der Desktop stempelte die Änderung mit der aktuellen Zeit;
+  der Kalender-Abgleich hielt den Termin dann für neuer und holte den alten Stand zurück, bis die Uhrzeit den Stempel
+  eingeholt hatte. Spätere Versionen überbieten den Stempel am Desktop um eine Sekunde, wie am Handy (#565, #641);
+  ein solcher Stempel bleibt damit in der Zukunft, bis die Uhrzeit ihn eingeholt hat.
 
 ## Handy trennen (#499): bekannte Grenzen
 

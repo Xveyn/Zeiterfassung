@@ -595,3 +595,98 @@ def test_partial_delete_keeps_other_slots_pause(store):
     store.save("2026-12-01", keep)
     after = store.get("2026-12-01")["slots"]
     assert [(s["start"], s["pause"]) for s in after] == [("13:00", 45)]
+
+
+# --- Änderungen am Desktop überbieten einen Stempel in der Zukunft (#641) ---
+
+DESKTOP_NOW = "2026-10-13T10:00:00Z"
+AHEAD = "2026-10-13T12:00:00Z"                                  # gespeichert, als die Uhr vorging
+
+
+def _future_day(tmp_path, monkeypatch, stamp=AHEAD, *, deleted=False):
+    monkeypatch.setattr("src.reservations.utc_now_iso", lambda: DESKTOP_NOW)
+    store = ReservationStore(str(tmp_path / "res.json"))
+    store.apply_reconciled({"2026-10-20": {
+        "slots": [] if deleted else [_slot("08:00", "10:00", "Büro", "ev1")],
+        "modified_at": stamp, "deleted": deleted}})
+    return store
+
+
+def _calendar_event(stamp=AHEAD):
+    return {"date": "2026-10-20", "start": "08:00", "end": "10:00", "kategorie": "Büro",
+            "modified_at": stamp, "event_id": "ev1", "pause": 0}
+
+
+def test_a_delete_on_the_desktop_outbids_a_stamp_in_the_future(tmp_path, monkeypatch):
+    from src.reservations_sync import merge_reservations
+    store = _future_day(tmp_path, monkeypatch)
+
+    store.delete("2026-10-20")
+
+    assert store.get_all_raw()["2026-10-20"]["modified_at"] == "2026-10-13T12:00:01Z"
+    result = merge_reservations(store.get_all_raw(), [_calendar_event()], "2026-10-13T09:00:00Z")
+    assert "2026-10-20" not in result["merged"]
+    assert result["plan"]["delete"] == [{"event_id": "ev1"}]
+
+
+def test_a_change_on_the_desktop_outbids_a_stamp_in_the_future(tmp_path, monkeypatch):
+    from src.reservations_sync import merge_reservations
+    store = _future_day(tmp_path, monkeypatch)
+
+    store.save("2026-10-20", [_slot("13:00", "15:00", "Büro")])
+
+    assert store.get_all_raw()["2026-10-20"]["modified_at"] == "2026-10-13T12:00:01Z"
+    result = merge_reservations(store.get_all_raw(), [_calendar_event()], "2026-10-13T09:00:00Z")
+    day = result["merged"]["2026-10-20"]
+    assert [(s["start"], s["end"]) for s in day["slots"]] == [("13:00", "15:00")]
+    assert [u["event_id"] for u in result["plan"]["update"]] == ["ev1"]
+
+
+def test_a_new_reservation_outbids_a_tombstone_stamped_in_the_future(tmp_path, monkeypatch):
+    store = _future_day(tmp_path, monkeypatch, deleted=True)
+
+    store.save("2026-10-20", [_slot("13:00", "15:00")])
+
+    assert store.get_all_raw()["2026-10-20"]["modified_at"] == "2026-10-13T12:00:01Z"
+
+
+@pytest.mark.parametrize("stamp", [
+    "2026-10-13T08:00:00Z",                                     # Normalfall: Stempel liegt zurück
+    "2026-10-13T09:59:59Z",                                     # eine Sekunde zurück: bleibt „jetzt“
+    "kaputt", "", None, 17,                                     # unlesbar
+    "2026-02-30T00:00:00Z",                                     # Form stimmt, kein Datum
+    "9999-12-31T23:59:59Z",                                     # nicht anhebbar
+    "1970-01-01T00:00:00Z",                                     # UNKNOWN_STAMP der Lade-Reparatur
+])
+@pytest.mark.parametrize("change", ["save", "delete"])
+def test_otherwise_a_change_on_the_desktop_is_stamped_now(tmp_path, monkeypatch, stamp, change):
+    store = _future_day(tmp_path, monkeypatch, stamp)
+
+    if change == "save":
+        store.save("2026-10-20", [_slot("13:00", "15:00")])
+    else:
+        store.delete("2026-10-20")
+
+    assert store.get_all_raw()["2026-10-20"]["modified_at"] == DESKTOP_NOW
+
+
+@pytest.mark.parametrize("change", ["save", "delete"])
+def test_a_second_change_in_the_same_second_is_stamped_one_second_later(tmp_path, monkeypatch, change):
+    """Wie in der Web-App: zwei Änderungen in derselben Sekunde tragen verschiedene Stempel."""
+    store = _future_day(tmp_path, monkeypatch, DESKTOP_NOW)
+
+    if change == "save":
+        store.save("2026-10-20", [_slot("13:00", "15:00")])
+    else:
+        store.delete("2026-10-20")
+
+    assert store.get_all_raw()["2026-10-20"]["modified_at"] == "2026-10-13T10:00:01Z"
+
+
+def test_a_new_day_is_stamped_now(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.reservations.utc_now_iso", lambda: DESKTOP_NOW)
+    store = ReservationStore(str(tmp_path / "res.json"))
+
+    store.save("2026-10-20", [_slot("13:00", "15:00")])
+
+    assert store.get_all_raw()["2026-10-20"]["modified_at"] == DESKTOP_NOW
