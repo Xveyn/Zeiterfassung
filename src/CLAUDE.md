@@ -396,6 +396,10 @@ Minuten ist kein Inhalt).
   (zukünftige Soll-Zeiten, eigenes Konzept). `save`/`delete` stempeln mit „jetzt“, mindestens aber eine Sekunde
   über dem bisherigen Stand des Tages (`_change_stamp`, #641, wie am Handy, #565): trägt der Tag einen
   Stempel in der Zukunft (eine Uhr ging vor), verlöre die Änderung sonst im Kalender-Abgleich gegen seinen Termin.
+  Einen Tag mit Slots, aber ohne Termin im Kalender, verwirft der Abgleich nur, wenn einer seiner Slots schon eine
+  Termin-ID trägt und sein Stempel nicht über dem letzten Abgleich liegt (`reservations_sync._merge_one_date`, Fall 4,
+  #657): ohne ID kennt er keinen Termin, der dort gelöscht worden sein könnte, und lief der letzte Abgleich mit
+  vorgehender Uhr, läge sonst jede neue Reservierung unter dem Watermark.
   `settings.py` — Einstellungen mit Defaults.
   **Beschädigte Dateien der übrigen drei Stores (#486)** reparieren `ReservationStore`, `VacationStore`
   und `SickStore` beim Laden über denselben `LoadRepair` (Sicherung, Zurückschreiben, Hinweis; eine
@@ -415,10 +419,9 @@ Minuten ist kein Inhalt).
   (`time_utils.is_utc_stamp`): trägt ein Slot einen Kalendertermin, `reservations.UNKNOWN_STAMP`
   (1970, der Termin trägt den Stand und eine dort neuere Änderung gewinnt), sonst `last_calendar_sync_at`
   plus 1 s (`reservations._repair_stamp`, #622: `main.py` übergibt den Wert als `calendar_watermark`;
-  eine seither gemachte Handy-Änderung gewinnt, `""` ergibt `UNKNOWN_STAMP`, ohne Angabe oder bei
+  ein reparierter Tombstone schlägt so noch seinen Termin, eine seither gemachte Handy-Änderung gewinnt, `""` ergibt `UNKNOWN_STAMP`, ohne Angabe oder bei
   unbrauchbarem Wert die Reparaturzeit) —
-  nicht `""`, der Abgleich verwürfe einen Tag ohne Event, dessen Stempel nicht über seinem Watermark
-  liegt (`reservations_sync._merge_one_date`, Fall 4). Aus demselben Grund übernimmt `_adopt_remote`
+  nicht `""`, das gälte beim nächsten Laden wieder als Schaden. Aus demselben Grund übernimmt `_adopt_remote`
   für einen Termin ohne gültige Property `modified_at` `UNKNOWN_STAMP`.
   *Urlaub:* eine Periode ohne Objektform oder gültigen Zeitraum (`from` ≤ `to`, lebend auch `days` als
   Objekt) entfällt. Trug sie einen Kalendertermin, bleibt ein Tombstone mit `keep_event: true`
@@ -558,7 +561,7 @@ Minuten ist kein Inhalt).
   Der Merge ist `ReservationStore.merge_phone` im selben `data_lock` wie die Ist-Zeiten: LWW, Kalender-Ids und
   Sende-Erinnerung bleiben per Index erhalten. **Zwei Uhren:** der Stempel des Handys wird auf `last_pull_at + 1 s` angehoben
   (wie `_phone_doc`), und ein gewonnener Tag bekommt mindestens den Empfangszeitpunkt — der Kalender-Abgleich
-  (`reservations_sync._merge_one_date`, Fall 4) verwirft lokale Tage ohne Event, deren Stempel nicht über seinem Watermark liegt. Trägt ein **gelöschter** Tag einen Stempel
+  (`reservations_sync._merge_one_date`, Fall 4) verwirft einen schon übertragenen Tag ohne Termin, dessen Stempel nicht über seinem Watermark liegt. Trägt ein **gelöschter** Tag einen Stempel
   hinter `ceiling` (Empfangszeit + 15 Minuten), gewinnt eine neue Reservierung des Handys trotzdem: die Antwort nennt
   gelöschte Tage nicht, das Handy kann den Stempel also nicht überbieten (#565). Die Antwort trägt
   `reservations` (aktive Tage heute…+365) **nur** bei eingeschalteten Reservierungen — daran erkennt die PWA die Funktion.

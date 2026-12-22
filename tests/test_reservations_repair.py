@@ -234,8 +234,7 @@ def test_a_clean_file_is_neither_backed_up_nor_rewritten(tmp_path):
 
 @pytest.mark.parametrize("bad", [None, 5, "abc", "", "2029-12-01 10:00:00"])
 def test_an_unusable_modified_at_without_an_event_becomes_the_time_of_the_repair(tmp_path, bad):
-    """Nicht `""`: der Kalender-Abgleich verwürfe einen Tag ohne Event, dessen Stempel nicht
-    über seinem Watermark liegt (`reservations_sync._merge_one_date`, Fall 4)."""
+    """Nicht `""`: das gälte beim nächsten Laden wieder als Schaden."""
     path = write(tmp_path, {DAY: day(modified_at=bad)})
     before = utc_now_iso()
 
@@ -260,8 +259,9 @@ WATERMARK = "2029-12-05T08:00:00Z"                              # letzter Kalend
 
 
 def test_with_a_calendar_watermark_the_stamp_lies_just_above_it(tmp_path):
-    """#622: knapp über dem letzten Kalender-Abgleich statt der Reparaturzeit. Der Tag
-    überlebt Fall 4 und verliert gegen jede seither gemachte Änderung vom Handy."""
+    """#622: knapp über dem letzten Kalender-Abgleich statt der Reparaturzeit: ein reparierter
+    Tombstone schlägt so noch seinen Termin, und eine seither gemachte Änderung vom Handy schlägt
+    den Tag."""
     path = write(tmp_path, {DAY: day(modified_at="kaputt")})
 
     store = ReservationStore(path, calendar_watermark=WATERMARK)
@@ -269,14 +269,17 @@ def test_with_a_calendar_watermark_the_stamp_lies_just_above_it(tmp_path):
     assert store.get_all_raw()[DAY]["modified_at"] == "2029-12-05T08:00:01Z"
 
 
-def test_a_day_repaired_above_the_watermark_survives_the_calendar_reconcile(tmp_path):
-    path = write(tmp_path, {DAY: day(modified_at="kaputt")})
+def test_a_tombstone_repaired_above_the_watermark_still_deletes_its_event(tmp_path):
+    """Mit einem Stempel unter dem des Termins holte der Abgleich die gelöschte Reservierung zurück."""
+    path = write(tmp_path, {DAY: {"slots": [], "modified_at": "kaputt", "deleted": True}})
+    event = {"date": DAY, "start": "09:00", "end": "12:00", "kategorie": "", "modified_at": STAMP,
+             "event_id": "ev1", "pause": 0}
 
     raw = ReservationStore(path, calendar_watermark=WATERMARK).get_all_raw()
-    result = reservations_sync.merge_reservations(raw, [], WATERMARK)
+    result = reservations_sync.merge_reservations(raw, [event], WATERMARK)
 
-    assert result["merged"][DAY]["slots"][0]["start"] == "09:00"
-    assert [c["slot_index"] for c in result["plan"]["create"]] == [0]
+    assert DAY not in result["merged"]
+    assert result["plan"]["delete"] == [{"event_id": "ev1"}]
 
 
 PAST_WATERMARK = "2020-06-01T08:00:00Z"                         # Abgleich vor der Reparatur

@@ -115,7 +115,12 @@ def _merge_one_date(date, local, remotes, watermark, merged, plan, imported_date
 
     # Fall 4: lokal (echt), keine Remote-Events.
     if not remotes:
-        if local_mod > watermark:
+        # Ohne Termin-ID kennt der Tag keinen Termin, den jemand im Kalender gelöscht haben
+        # könnte (die ID entsteht erst beim Übertragen). Allein am Watermark gemessen ginge er
+        # verloren, wenn der letzte Abgleich mit vorgehender Uhr lief (#657).
+        never_pushed = (bool(local["slots"])
+                        and not any(s.get("gcal_event_id") for s in local["slots"]))
+        if local_mod > watermark or never_pushed:
             merged[date] = {
                 "slots": [dict(s) for s in local["slots"]],
                 "modified_at": local_mod, "deleted": False,
