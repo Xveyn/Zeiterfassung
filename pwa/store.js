@@ -218,13 +218,21 @@ const MAX_SICK_PER_REQUEST = 400;              // Gegenstück zu `MAX_SICK_DAYS`
 const FUTURE_LIMIT_MS = 14 * 60 * 1000;
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isDirty = (record) => record.dirty_version > record.synced_version;
+/** Inhalt eines Tages oder einer Reservierung, wie er gespeichert ist: `deleted` und die Slots samt Notiz und Pause in
+ *  ihrer Reihenfolge. Nicht die Form auf dem Draht: die lässt Notiz bzw. Pause weg, wenn der Desktop sie nicht kennt,
+ *  und ein Vergleich mit ihr hielte einen solchen Tag bei jedem Abgleich für geändert.
+ *  @param {{ slots: unknown[], deleted: boolean }} entry */
+const contentOf = (entry) => JSON.stringify([entry.deleted === true, entry.slots]);
 /** Ist `record` noch genau die Fassung, die der Abgleich gesendet hat? Die Versionsnummer allein reicht nicht: ein
- *  zweiter Tab zählt auf seinem eigenen Stand und kommt während der Anfrage auf dieselbe Nummer (#584).
- *  @param {{ dirty_version: number, entry: { modified_at: string } }} record
+ *  zweiter Tab zählt auf seinem eigenen Stand und kommt während der Anfrage auf dieselbe Nummer (#584). Der Stempel auch
+ *  nicht: liegt der bisherige vor der Uhr, rechnen beide Tabs „bisheriger + 1 s“ (#642). Deshalb zählt auch der Inhalt.
+ *  @param {{ dirty_version: number, entry: { modified_at: string, slots: unknown[], deleted: boolean } }} record
  *  @param {number | undefined} version
- *  @param {{ modified_at: string } | undefined} sent */
-const sentUnchanged = (record, version, sent) => version !== undefined && version === record.dirty_version
-  && sent?.modified_at === record.entry.modified_at;
+ *  @param {{ modified_at: string } | undefined} sent
+ *  @param {string | undefined} content  `contentOf` des gesendeten Stands, aus dem Schnappschuss; fehlt er, gilt der
+ *    Stand als geändert (die sichere Richtung: er geht noch einmal hinaus) */
+const sentUnchanged = (record, version, sent, content) => version !== undefined && version === record.dirty_version
+  && sent?.modified_at === record.entry.modified_at && content === contentOf(record.entry);
 const editDirty = (edit) => Boolean(edit) && edit.dirty_version > edit.synced_version;
 
 /** Die lesbaren Krankheitstage einer gespeicherten Meta; Unbrauchbares entfällt (wie bei den Tagen). */
@@ -495,13 +503,14 @@ export class Store {
     return this.days().filter((date) => isDirty(this._days.get(date)));
   }
 
-  /** Was der nächste Abgleich schickt: nur Tage ohne Fehler. `versions` merkt sich, mit
+  /** Was der nächste Abgleich schickt: nur Tage ohne Fehler. `versions` und `contents` merken sich, mit
    *  welchem Stand gesendet wurde (`applyResponse` vergleicht danach). Mit `limit` nur die
    *  neuesten `limit` Tage (der Desktop nimmt höchstens 400 je Anfrage), ohne die Tage in `skip`; der Rest bleibt
    *  „nicht übertragen“ und geht im nächsten Durchgang hinaus. */
   snapshotDirty(limit = Infinity, skip = new Set()) {
     const entries = {};
     const versions = {};
+    const contents = {};
     const dates = limit === Infinity ? this.dirtyDates() : [...this.dirtyDates()].sort().reverse();
     for (const date of dates) {
       const record = this._days.get(date);
@@ -514,8 +523,9 @@ export class Store {
         deleted: record.entry.deleted,
       };
       versions[date] = record.dirty_version;
+      contents[date] = contentOf(record.entry);
     }
-    return { entries, versions };
+    return { entries, versions, contents };
   }
 
   /** Die Slots eines Tages für die Anfrage: `notiz` an jedem Slot (`""` = keine), wenn der Desktop
@@ -1081,6 +1091,7 @@ export class Store {
   snapshotReservations(limit = MAX_RESERVATIONS_PER_REQUEST) {
     const reservations = {};
     const reservationVersions = {};
+    const reservationContents = {};
     for (const date of this.reservationDates().reverse()) {
       const record = this._reservations.get(date);
       if (!isDirty(record) || record.error) continue;
@@ -1094,8 +1105,9 @@ export class Store {
         deleted: record.entry.deleted,
       };
       reservationVersions[date] = record.dirty_version;
+      reservationContents[date] = contentOf(record.entry);
     }
-    return { reservations, reservationVersions };
+    return { reservations, reservationVersions, reservationContents };
   }
 
   /** Wendet die `reservations` der Antwort an (`null`: der Desktop bietet sie nicht an — lokal bleibt
@@ -1119,12 +1131,24 @@ export class Store {
     const remote = new Map(Object.entries(parsed.reservations));
     const horizon = addDays(today, RESERVATION_HORIZON_DAYS);
     const unchanged = (date, record) => sentUnchanged(record, snapshot.reservationVersions?.[date],
-      snapshot.reservations?.[date]);
+      snapshot.reservations?.[date], snapshot.reservationContents?.[date]);
 
+    const sentStamp = (date) => snapshot.reservations?.[date]?.modified_at;
     for (const [date, entry] of remote) {
       if (!isIsoDate(date)) continue;
       const record = this._reservations.get(date);
-      if (record && isDirty(record) && !unchanged(date, record)) continue;
+      if (record && isDirty(record) && !unchanged(date, record)) {
+        let changed = this._outbid(record, sentStamp(date), entry.modified_at);
+        if (record.synced_version === 0) {
+          // Der Desktop kennt den Tag (Regel darunter). Bliebe die Version 0, begrenzte `_reservationStamp` die
+          // nächste Änderung auf die Uhr des Handys, und sie verlöre wieder gegen den eben überbotenen Stempel.
+          record.synced_version = 1;
+          record.dirty_version = Math.max(record.dirty_version, 2);
+          changed = true;
+        }
+        if (changed) ops.push({ store: 'reservations', op: 'put', key: date, value: record });
+        continue;
+      }
       // Ein Tag vom Desktop ist ihm bekannt: Version ab 1, denn `synced_version` 0 heißt „nie bestätigt“. Einen
       // solchen Tag verwirft eine ältere PWA (offener Tab, Rollback von Pages) beim Löschen nur lokal, der nächste
       // Abgleich brächte ihn zurück; und `_reservationStamp` begrenzte seinen Stempel. Ein gespeicherter Desktop-Tag
@@ -1146,8 +1170,30 @@ export class Store {
       if (dropSent || dropClean) {
         this._reservations.delete(date);
         ops.push({ store: 'reservations', op: 'delete', key: date });
+      } else if (isDirty(record) && this._outbid(record, sentStamp(date), undefined)) {
+        ops.push({ store: 'reservations', op: 'put', key: date, value: record });
       }
     }
+  }
+
+  /** Eine Reservierung, die nach dem Senden geändert wurde (hier oder in einem zweiten Tab), muss den Stand überbieten,
+   *  den der Desktop jetzt hält: den in der Antwort genannten, sonst mindestens den gesendeten. Sie trägt danach dessen
+   *  Stempel + 1 s, wie jede Änderung an einer bestätigten Reservierung (#565); bei gleichem Stempel entschiede am
+   *  Desktop der Inhalt, und sie verlöre still (#642). Ein Stempel, der schon darüber liegt, bleibt; eine in dieser
+   *  Anfrage nicht gesendete Reservierung auch (über ihren Stand hat der Desktop nichts gesagt). Ändert nur den
+   *  Speicher; schreiben muss der Aufrufer.
+   *  @param {{ entry: { modified_at: string } }} record
+   *  @param {string | undefined} sent  Stempel der gesendeten Fassung, aus dem Schnappschuss
+   *  @param {string | undefined} listed  Stempel des Tages in der Antwort
+   *  @returns {boolean} ob der Stempel gehoben wurde */
+  _outbid(record, sent, listed) {
+    if (sent === undefined) return false;
+    const stamps = [sent, listed].map((stamp) => Date.parse(stamp ?? '')).filter(Number.isFinite);
+    if (stamps.length === 0) return false;
+    const latest = Math.max(...stamps);
+    if (Date.parse(record.entry.modified_at) > latest) return false;
+    record.entry.modified_at = utcStamp(new Date(latest + 1000));
+    return true;
   }
 
   // --- Krankheitstage --------------------------------------------------------------------------
@@ -1377,7 +1423,7 @@ export class Store {
       if (!isIsoDate(date)) continue;
       const record = this._days.get(date);
       const sent = snapshot.entries?.[date];
-      if (record && isDirty(record) && !sentUnchanged(record, snapshot.versions[date], sent)) {
+      if (record && isDirty(record) && !sentUnchanged(record, snapshot.versions[date], sent, snapshot.contents?.[date])) {
         this._forgetStaleNotes(record, entry, parsed, date, ops, sent);
         continue;
       }
@@ -1406,7 +1452,8 @@ export class Store {
         // seit dem letzten Abgleich geändert hat: das ist Arbeit, keine Wiederbelebung.
         // Sie bleibt liegen; der nächste Abgleich (last_pull_at liegt dann hinter dem
         // Watermark) nimmt sie an.
-        if (sentUnchanged(record, snapshot.versions[date], snapshot.entries?.[date]) && !parsed.excluded) {
+        if (sentUnchanged(record, snapshot.versions[date], snapshot.entries?.[date], snapshot.contents?.[date])
+          && !parsed.excluded) {
           this._drop(date, ops);
         }
       } else if ((date >= innerFrom && date <= innerTo) || date < pruneBefore || date > pruneAfter) {

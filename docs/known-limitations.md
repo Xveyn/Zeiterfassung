@@ -661,9 +661,10 @@ Augenhöhe mit den anderen beiden Plattformen.
   also ein zweites Mal. Mit eingeschalteter Automatik gilt das alles schon für den Tab, der selbst
   einspielt. Der Ablauf mit zwei Tabs ist in Chromium von Hand geprüft, nicht automatisiert.
   Der Editor warnt, wenn sich ein Tag seit dem Öffnen geändert hat (Abgleich im Hintergrund oder
-  anderer Tab): erst das zweite Speichern überschreibt. Trägt ein Tag einen Stempel, der der Uhr des
-  Handys voraus ist, und speichern zwei Tabs ihn kurz nacheinander, bekommen beide denselben
-  Stempel; die Antwort auf den Abgleich des einen kann dann den Stand des anderen ersetzen (#642).
+  anderer Tab): erst das zweite Speichern überschreibt. Trägt ein Tag einen Stempel, der auch der
+  Uhr des Desktops voraus ist, und speichern zwei Tabs ihn kurz nacheinander, bekommen beide denselben
+  Stempel; der nächste Abgleich meldet dann einen Konflikt, den der Konfliktdialog am Desktop
+  löst (#642).
 - **Keine Sperre bei Fehlversuchen.** Der Kopplungscode hat ≈139 Bit und gilt fünf Minuten und
   einmal; Gerätetoken und Geräteschlüssel haben 256 Bit. Eine Sperre schützte vor nichts und
   wäre nur ein Hebel, mit dem jemand im selben WLAN die Kopplung dauerhaft verhindern könnte.
@@ -694,11 +695,12 @@ Augenhöhe mit den anderen beiden Plattformen.
   Desktop bis 1.31.0 gilt das für jeden Stempel in der Zukunft, ab 1.31.1 nur, solange er höchstens 15 Minuten voraus
   liegt und die Uhrzeit ihn noch nicht eingeholt hat; liegt er weiter voraus, gewinnt die neue Reservierung. Einen
   solchen Stempel behält auch ein Löschen am Desktop bei, wenn der Tag ihn vorher trug (#641).
-- **Eine zweite Änderung an einer so angelegten Reservierung kann ohne Hinweis verloren gehen** (#642). Der Desktop
-  stempelt sie eine Sekunde über den gelöschten Stand, also ebenfalls in die Zukunft. Ändert man sie am Handy erneut,
-  bevor die Antwort darauf angekommen ist (während des Abgleichs oder nach einer verlorenen Antwort), kennt das Handy
-  diesen Stempel nicht: die Änderung verliert, und die erste Fassung kommt zurück, bis die Uhrzeit den Stempel
-  eingeholt hat.
+- **Eine zweite Änderung an einer so angelegten Reservierung kann nach einer verlorenen Antwort ohne Hinweis verloren
+  gehen** (#642, #662). Der Desktop stempelt sie eine Sekunde über den gelöschten Stand, also ebenfalls in die Zukunft. Geht
+  die Antwort darauf verloren und ändert man die Reservierung am Handy erneut, kennt das Handy diesen Stempel nicht: die
+  Änderung verliert, und die erste Fassung kommt zurück, bis die Uhrzeit den Stempel eingeholt hat. Kommt die Antwort an,
+  während die zweite Änderung schon gespeichert ist, überbietet die Web-App den Stempel aus der Antwort, auch mit jeder
+  weiteren Änderung bis zum nächsten Abgleich.
 - **Mit einem Desktop bis 1.31.1 kann eine dort gelöschte oder geänderte Reservierung mit Google-Kalender zurückkommen,
   wenn ihr Termin einen Stempel in der Zukunft trägt.** Der Desktop stempelte die Änderung mit der aktuellen Zeit;
   der Kalender-Abgleich hielt den Termin dann für neuer und holte den alten Stand zurück, bis die Uhrzeit den Stempel
