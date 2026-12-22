@@ -368,7 +368,13 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
   mindestens den bisherigen Stempel + 1 s, auch wenn der in der Zukunft liegt (eine Uhr ging vor): der Desktop nimmt sie
   an oder lehnt sie sichtbar ab. Begrenzt verlöre sie gegen seinen Stand still, einen Konflikt gibt es bei Reservierungen
   nicht. Nie bestätigt (`synced_version` 0) stammt der Stempel von diesem Handy: läge er mehr als 14 Minuten voraus, gilt
-  die aktuelle Zeit. Das gilt auch, wenn eine abgelehnte Reservierung unverändert erneut gespeichert wird.
+  die aktuelle Zeit. Das gilt auch, wenn eine abgelehnte Reservierung unverändert erneut gespeichert wird. Wurde eine
+  gesendete Reservierung nach dem Senden geändert (hier oder in einem zweiten Tab), hebt `_applyReservations` ihren
+  Stempel über den, den der Desktop jetzt hält (`_outbid`, #642): den aus der Antwort, sonst den gesendeten, jeweils
+  + 1 s. Bei gleichem Stempel entschiede am Desktop der Inhalt, und die Änderung verlöre still. Eine in dieser Anfrage
+  nicht gesendete Reservierung behält ihren Stempel. Nennt die Antwort einen so behaltenen Tag, rückt eine nie bestätigte
+  Reservierung auf Version 1 (der Desktop kennt den Tag): sonst begrenzte `_reservationStamp` die nächste Änderung wieder
+  auf die Uhr des Handys, und sie verlöre gegen den eben überbotenen Stempel.
 - **Ablehnung je Tag.** Der Desktop nennt den Tag vorn in der Meldung
   (`Reservierung <Datum>: …`); `SyncError.dayKind` unterscheidet das von einem
   Ist-Tag, und nur dieser Tag wird als abgelehnt markiert.
@@ -1483,15 +1489,22 @@ niedrigerem Zähler zurückgeschrieben hat). Der Zähler der Anfrage kommt aus d
 `applyResponse` wartet, bis kein Meta-Schreiben dieses Tabs läuft, und schreibt jeden Datensatz, den es berührt, bedingt;
 bei Abweichung `_settle()`, `load()`, neu rechnen (höchstens fünfmal), dann der Fehler. Liegt eine andere Kopplung im
 Speicher, wird die Antwort verworfen (`false`); ein eingefrorener Store schreibt nichts.
-„Gesendet und unverändert“ erkennt `applyResponse` bei Tagen und Reservierungen an `dirty_version` **und** `modified_at`
-(`sentUnchanged`, #584): ein veralteter Tab, der denselben Tag während der Anfrage speichert, kommt auf dieselbe
-Versionsnummer, trägt aber einen anderen Stempel, und sein Stand bleibt. Übrig sind gleiche Stempel: beide speichern in
-derselben Sekunde, oder der bisherige Stempel liegt vor der Uhr des Handys (dann rechnen beide „bisheriger + 1 s“).
+„Gesendet und unverändert“ erkennt `applyResponse` bei Tagen und Reservierungen an `dirty_version`, `modified_at` **und**
+dem Inhalt (`sentUnchanged`, #584, #642): ein veralteter Tab, der denselben Tag während der Anfrage speichert, kommt auf
+dieselbe Versionsnummer, trägt aber meist einen anderen Stempel. Denselben Stempel bekommen beide, wenn sie in derselben
+Sekunde speichern oder der bisherige Stempel vor der Uhr des Handys liegt (dann rechnen beide „bisheriger + 1 s“); dann
+unterscheidet sie der Inhalt, den der Schnappschuss je Tag mitführt (`contents`/`reservationContents`, `contentOf`). Verglichen
+wird der gespeicherte Stand, nicht die Form auf dem Draht: die lässt Notiz bzw. Pause weg, wenn der Desktop sie nicht kennt.
+Die so behaltene Fassung geht im nächsten Abgleich hinaus. Ein Tag bekommt dort einen Konflikt, wenn beide Stände nach
+dem letzten Abgleich liegen; eine Reservierung überbietet vorher den Stempel des Desktops (`_outbid`, s. „Reservierungen“),
+sonst verlöre sie bei gleichem Stempel still.
 Krankheitstage und Kategorien laufen über `updateMeta` und sind nicht betroffen. Die Bezugspunkte des Adapters bewegt nur `Store.load()`; ein `getAll`
 am Adapter des Stores außerhalb davon (heute `vault.migrate()`) verschöbe sie, ohne den Speicher zu erneuern, und schaltete
 den Schutz von `applyResponse` still ab.
 Offen: die übrigen Schreibwege eines veralteten Tabs für Tage und Reservierungen (Tag speichern, leeren, Reservierung
-speichern) schreiben weiter unbedingt auf ihren einmal gelesenen Stand.
+speichern) schreiben weiter unbedingt auf ihren einmal gelesenen Stand. Ebenso `markDayError` und `markReservationError`:
+lehnt der Desktop einen Tag ab, den ein zweiter Tab während der Anfrage gespeichert hat, schreiben sie den Stand des
+abgleichenden Tabs samt Fehler darüber (#661).
 
 ## Veröffentlichung
 

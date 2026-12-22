@@ -161,12 +161,12 @@ def phone_records(parsed: Mapping[str, Mapping[str, Any]], *,
     Desktop-Tombstone. Der Desktop-Datensatz behält so Stempel und Gerät; ein neuer Stempel
     ohne Änderung schlüge im LWW eine gleichzeitige Änderung auf einem anderen Gerät
     (`SickStore._put_days`/`delete_days`). Ebenso ein Tombstone für einen unbekannten Tag: es gibt
-    nichts zu löschen, und er reiste als Gesundheitsdatum mit dem Drive-Sync weiter. Der Stempel wird auf `floor` angehoben
-    (`last_pull_at + 1 s`, zwei Uhren: Begründung in `mobile_sync._phone_doc`), `device_id`
-    kommt aus dem Token. Bei `excluded` ist `floor` leer, weil `perform_sync` der ganzen Anfrage
-    eine Untergrenze gibt und die Einträge den Stempel dort für den Self-Heal brauchen;
-    Krankheitstage haben keinen. Einen Tombstone, den der Merge unter dem Watermark als erledigt
-    entfernt, setzt `keep_phone_deletions` wieder ein."""
+    nichts zu löschen, und er reiste als Gesundheitsdatum mit dem Drive-Sync weiter. Der Stempel
+    wird auf `floor` angehoben (`last_pull_at + 1 s`, zwei Uhren: Begründung in
+    `mobile_sync._phone_doc`), `device_id` kommt aus dem Token. Bei `excluded` ist `floor` leer,
+    weil `perform_sync` der ganzen Anfrage eine Untergrenze gibt und die Einträge den Stempel dort
+    für den Self-Heal brauchen; Krankheitstage haben keinen. Einen Tombstone, den der Merge unter
+    dem Watermark als erledigt entfernt, setzt `keep_phone_deletions` wieder ein."""
     records: dict[str, SickDay] = {}
     for date, day in parsed.items():
         deleted = bool(day["deleted"])

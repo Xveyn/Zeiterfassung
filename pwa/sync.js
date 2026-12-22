@@ -448,7 +448,7 @@ export class SyncClient {
     }
     const snapshot = this._store.snapshotDirty(limit, done);
     Object.assign(snapshot, first
-      ? this._store.snapshotReservations() : { reservations: {}, reservationVersions: {} });
+      ? this._store.snapshotReservations() : { reservations: {}, reservationVersions: {}, reservationContents: {} });
     const settings = first ? this._store.snapshotSettings() : null;
     if (settings) Object.assign(snapshot, settings); else snapshot.settingsVersion = undefined;
     // Krankheitstage nur an einen Desktop, der sie kennt: ein älterer ignorierte sie, und die Antwort bestätigte nichts.

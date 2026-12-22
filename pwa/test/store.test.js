@@ -2458,6 +2458,155 @@ for (const listed of [true, false]) {
   });
 }
 
+// Liegt der bisherige Stempel vor der Uhr des Handys, rechnen beide Tabs „bisheriger + 1 s“ und kommen auf denselben
+// Stempel, auch wenn sie Sekunden auseinander speichern (#642). Dann entscheidet der Inhalt.
+const AHEAD = '2026-10-08T12:00:40Z';                       // 40 s vor der Uhr der Tabs
+const LATE = { start: '18:00', end: '19:00', pause: 0, kategorie: '' };
+const RES_OTHER = { start: '18:00', end: '19:00', kategorie: 'Projekt' };
+
+for (const listed of [true, false]) {
+  const how = listed ? 'listed' : 'not listed';
+  bothModes(`a day another tab saved with the same version and stamp survives, ${how} (#642)`, async () => {
+    const { stores: [a, b], backend, clocks } = await tabs();
+    await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay([SLOT], { modified_at: AHEAD }) } }),
+      emptySnapshot(), TODAY);
+    await b.load();
+    await a.saveDay('2026-10-07', [OTHER]);
+    const snapshot = a.snapshotDirty();
+    clocks[1].advance(15000);
+    await b.saveDay('2026-10-07', [LATE]);                   // gleiche Versionsnummer, gleicher Stempel, anderer Inhalt
+    assert.equal(b.getDay('2026-10-07').modified_at, a.getDay('2026-10-07').modified_at);
+
+    const echo = listed ? { '2026-10-07': remoteDay([OTHER], { modified_at: '2026-10-08T12:00:41Z' }) } : {};
+    await a.applyResponse(parsedResponse({ entries: echo }), snapshot, TODAY);
+
+    for (const store of [a, await fresh(backend)]) {
+      assert.deepEqual(store.getDay('2026-10-07')?.slots, [LATE]);
+      assert.equal(store.getDay('2026-10-07').dirty, true);
+    }
+  });
+
+  bothModes(`a reservation another tab saved with the same version and stamp survives, ${how} (#642)`, async () => {
+    const { stores: [a, b], backend, clocks } = await tabs();
+    await a.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: AHEAD } }), emptySnapshot(), RES_TODAY);
+    await b.load();
+    await a.saveReservation('2026-10-20', [RES_LATE]);
+    const snapshot = emptySnapshot(a.snapshotReservations());
+    clocks[1].advance(15000);
+    await b.saveReservation('2026-10-20', [RES_OTHER]);
+    assert.equal(b.getReservation('2026-10-20').modified_at, a.getReservation('2026-10-20').modified_at);
+
+    const days = listed ? { '2026-10-20': { slots: [RES_LATE], modified_at: '2026-10-08T12:00:41Z' } } : {};
+    await a.applyResponse(parsedWith(days), snapshot, RES_TODAY);
+
+    for (const store of [a, await fresh(backend)]) {
+      assert.equal(store.getReservation('2026-10-20')?.slots[0].start, RES_OTHER.start);
+      assert.equal(store.getReservation('2026-10-20').dirty, true);
+      // Mit dem Stempel, den der Desktop schon für a hält, entschiede dort der Inhalt: b überbietet ihn.
+      assert.equal(store.getReservation('2026-10-20').modified_at, '2026-10-08T12:00:42Z');
+    }
+  });
+}
+
+test('a reservation changed during the request outbids the stamp the response names (#642)', async () => {
+  const { store } = await make();
+  await store.saveReservation('2026-10-20', [RES]);
+  const snapshot = emptySnapshot(store.snapshotReservations());
+  await store.saveReservation('2026-10-20', [RES_LATE]);        // während der Anfrage geändert
+
+  // Der Desktop hat die erste Fassung über einen gelöschten Stand in der Zukunft gehoben (#565).
+  await store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-08T12:10:00Z' } }),
+    snapshot, RES_TODAY);
+
+  const day = store.getReservation('2026-10-20');
+  assert.deepEqual([day.slots[0].start, day.dirty, day.modified_at], [RES_LATE.start, true, '2026-10-08T12:10:01Z']);
+});
+
+test('a reservation not sent in this request keeps its stamp, even below the one the response names (#642)', async () => {
+  const { store } = await make();
+  await store.saveReservation('2026-10-20', [RES]);
+  const own = store.getReservation('2026-10-20').modified_at;
+
+  await store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES_LATE], modified_at: '2026-10-08T12:10:00Z' } }),
+    emptySnapshot(), RES_TODAY);
+
+  const day = store.getReservation('2026-10-20');
+  assert.deepEqual([day.slots[0].start, day.dirty, day.modified_at], [RES.start, true, own]);
+});
+
+test('a reservation changed during the request keeps a stamp that already lies above the desktop (#642)', async () => {
+  const { store, now } = await make();
+  await store.saveReservation('2026-10-20', [RES]);
+  const snapshot = emptySnapshot(store.snapshotReservations());
+  now.advance(60000);
+  await store.saveReservation('2026-10-20', [RES_LATE]);
+  const own = store.getReservation('2026-10-20').modified_at;
+
+  await store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-08T12:00:30Z' } }),
+    snapshot, RES_TODAY);
+
+  assert.equal(store.getReservation('2026-10-20').modified_at, own);
+});
+
+test('a new reservation the desktop names keeps outbidding it on the next changes (#642)', async () => {
+  const { store, adapter, now } = await make();
+  await store.saveReservation('2026-10-20', [RES]);             // neu, vom Desktop nie bestätigt
+  const snapshot = emptySnapshot(store.snapshotReservations());
+  await store.saveReservation('2026-10-20', [RES_LATE]);        // während der Anfrage geändert
+  // Der Desktop hob die erste Fassung über einen gelöschten Stand zwei Stunden voraus, weiter als die 14 Minuten,
+  // die ein Stempel dieses Handys vorgehen darf.
+  await store.applyResponse(parsedWith({ '2026-10-20': { slots: [RES], modified_at: '2026-10-08T14:00:00Z' } }),
+    snapshot, RES_TODAY);
+
+  now.advance(5000);
+  await store.saveReservation('2026-10-20', [RES_OTHER]);
+  assert.equal(store.getReservation('2026-10-20').modified_at, '2026-10-08T14:00:02Z');
+  now.advance(5000);
+  await store.clearReservation('2026-10-20');
+
+  const again = new Store(adapter, now);
+  await again.load();
+  for (const s of [store, again]) {
+    const day = s.getReservation('2026-10-20');
+    assert.deepEqual([day.deleted, day.dirty, day.modified_at], [true, true, '2026-10-08T14:00:03Z']);
+  }
+});
+
+bothModes('a day another tab saved with the same version and stamp survives when this tab already loaded it (#642)',
+  async () => {
+    const { stores: [a, b], backend, clocks } = await tabs();
+    await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay([SLOT], { modified_at: AHEAD }) } }),
+      emptySnapshot(), TODAY);
+    await b.load();
+    await a.saveDay('2026-10-07', [OTHER]);
+    const snapshot = a.snapshotDirty();
+    clocks[1].advance(15000);
+    await b.saveDay('2026-10-07', [LATE]);
+    await a.load();                                        // a kennt den Stand von b schon: kein Umweg über StaleWriteError
+
+    await a.applyResponse(parsedResponse({ entries: { '2026-10-07': remoteDay([OTHER], { modified_at: '2026-10-08T12:00:41Z' }) } }),
+      snapshot, TODAY);
+
+    for (const store of [a, await fresh(backend)]) {
+      assert.deepEqual(store.getDay('2026-10-07')?.slots, [LATE]);
+      assert.equal(store.getDay('2026-10-07').dirty, true);
+    }
+  });
+
+test('a day with a note sent to a desktop without notes counts as confirmed (#642)', async () => {
+  const { store } = await make();
+  await store.applyResponse(notesOn({ entries: {} }), emptySnapshot(), TODAY);
+  await store.saveDay('2026-10-07', [NOTED], { notesKnown: true });
+  assert.equal(store.getDay('2026-10-07').slots[0].notiz, NOTED.notiz);
+  await store.setMeta({ slot_notes: false });              // Desktop zurückgestuft: die Anfrage trägt keine Notiz
+  const snapshot = store.snapshotDirty();
+  assert.equal(snapshot.entries['2026-10-07'].slots[0].notiz, undefined);
+
+  await store.applyResponse(parsedResponse({}), snapshot, TODAY);
+
+  assert.equal(store.getDay('2026-10-07')?.dirty ?? false, false);
+});
+
 bothModes('clearing and rejecting sick days build on the stored days', async () => {
   const { stores: [a, b], backend } = await tabs();
   await a.setMeta({ sick_capable: true });
