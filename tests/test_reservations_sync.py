@@ -34,8 +34,9 @@ def test_local_only_new_creates_event_per_slot():
 
 
 def test_local_only_stale_is_dropped():
+    """War beim letzten Abgleich im Kalender (Termin-ID), der Termin ist jetzt weg: im Kalender gelöscht."""
     res = merge_reservations(
-        {"2026-06-01": _local(modified_at="2026-05-10T10:00:00Z")},
+        {"2026-06-01": _local(slots=[_lslot(event_id="ev1")], modified_at="2026-05-10T10:00:00Z")},
         [], "2026-05-19T00:00:00Z")
     assert res["merged"] == {}
     assert res["plan"]["create"] == []
@@ -43,10 +44,46 @@ def test_local_only_stale_is_dropped():
 
 def test_local_only_exactly_at_watermark_is_dropped():
     res = merge_reservations(
-        {"2026-06-01": _local(modified_at="2026-05-19T00:00:00Z")},
+        {"2026-06-01": _local(slots=[_lslot(event_id="ev1")], modified_at="2026-05-19T00:00:00Z")},
         [], "2026-05-19T00:00:00Z")
     assert res["merged"] == {}
     assert res["plan"]["create"] == []
+
+
+def test_a_new_day_survives_a_watermark_in_the_future():
+    """Lief der letzte Abgleich mit vorgehender Uhr, liegt sein Zeitpunkt in der Zukunft. Ein danach angelegter Tag hat
+    noch keine Termin-ID, war also nie im Kalender: er wird angelegt, nicht verworfen (#657)."""
+    res = merge_reservations(
+        {"2026-10-20": _local(slots=[_lslot("08:00", "10:00", "Büro")], modified_at="2026-10-13T10:05:00Z")},
+        [], "2026-10-13T12:00:00Z")
+    assert [(s["start"], s["end"]) for s in res["merged"]["2026-10-20"]["slots"]] == [("08:00", "10:00")]
+    assert [(c["date"], c["slot_index"]) for c in res["plan"]["create"]] == [("2026-10-20", 0)]
+
+
+def test_a_pushed_day_changed_after_the_last_reconcile_is_created_again():
+    """Übertragen, danach lokal geändert, der Termin im Kalender inzwischen weg: die Änderung gewinnt."""
+    res = merge_reservations(
+        {"2026-06-01": _local(slots=[_lslot(event_id="ev1")], modified_at="2026-05-20T10:00:00Z")},
+        [], "2026-05-19T00:00:00Z")
+    assert res["merged"]["2026-06-01"]["slots"][0]["start"] == "09:00"
+    assert [c["slot_index"] for c in res["plan"]["create"]] == [0]
+
+
+def test_a_day_with_one_pushed_slot_still_goes_when_its_events_are_gone():
+    """Ein Slot mit Termin-ID genügt: der Tag war im Kalender, und dort ist jetzt keiner seiner Termine mehr."""
+    res = merge_reservations(
+        {"2026-06-01": _local(slots=[_lslot(event_id="ev1"), _lslot("18:00", "19:00")],
+                              modified_at="2026-05-10T10:00:00Z")},
+        [], "2026-05-19T00:00:00Z")
+    assert res["merged"] == {}
+    assert res["plan"]["create"] == []
+
+
+def test_a_live_day_without_slots_still_goes_below_the_watermark():
+    res = merge_reservations(
+        {"2026-06-01": _local(slots=[], modified_at="2026-05-10T10:00:00Z")},
+        [], "2026-05-19T00:00:00Z")
+    assert res["merged"] == {}
 
 
 def test_remote_only_is_imported_as_slots():
@@ -283,6 +320,38 @@ def test_reconcile_preserves_concurrent_local_save(tmp_path, monkeypatch):
     reservations_sync.reconcile_reservations(object(), "cal-1", store, settings)
 
     assert store.get("2026-07-01") == {"slots": [{"start": "10:00", "end": "18:00", "kategorie": "", "send_reminder_minutes": None, "pause": 0}]}
+
+
+def test_a_day_saved_during_a_reconcile_is_pushed_by_the_next_one(tmp_path, monkeypatch):
+    """Der Rebase behält einen während des Netzwerkteils gespeicherten Tag ohne Termin-ID, und der Watermark liegt
+    danach nicht unter seinem Stempel. Der nächste Abgleich legt ihn an, statt ihn zu verwerfen (#657)."""
+    from src import gcal, reservations, reservations_sync
+    from src.reservations import ReservationStore
+    from src.settings import Settings
+
+    monkeypatch.setattr(reservations, "utc_now_iso", lambda: "2026-06-20T10:00:00Z")
+    monkeypatch.setattr(reservations_sync, "utc_now_iso", lambda: "2026-06-20T10:00:00Z")
+    store = ReservationStore(str(tmp_path / "res.json"))
+    settings = Settings(str(tmp_path / "set.json"))
+    pending_save = [lambda: store.save("2026-07-01", [{"start": "10:00", "end": "18:00", "kategorie": ""}])]
+    created = []
+
+    def fake_list(s, c):
+        while pending_save:
+            pending_save.pop()()
+        return []
+
+    monkeypatch.setattr(gcal, "list_app_events", fake_list)
+    monkeypatch.setattr(gcal, "create_event", lambda *a: created.append(a[2]) or f"ev{len(created)}")
+    monkeypatch.setattr(gcal, "update_event", lambda *a: None)
+    monkeypatch.setattr(gcal, "delete_event", lambda *a: None)
+
+    reservations_sync.reconcile_reservations(object(), "cal-1", store, settings)
+    assert created == []                                         # der Schnappschuss kannte den Tag nicht
+    reservations_sync.reconcile_reservations(object(), "cal-1", store, settings)
+
+    assert created == ["2026-07-01"]
+    assert store.get_all_raw()["2026-07-01"]["slots"][0]["gcal_event_id"] == "ev1"
 
 
 def test_reconcile_returns_imported_dates(tmp_path, monkeypatch):

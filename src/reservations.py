@@ -140,9 +140,9 @@ def _repaired_slot(slot: Slot) -> Slot | None:
 
 def _repair_stamp(watermark: object, now: str) -> str:
     """Stempel eines reparierten Tags ohne Kalendertermin (#622): knapp über dem letzten
-    Kalender-Abgleich. So überlebt er Fall 4 (`_merge_one_date`: ein Tag ohne Event, dessen
-    Stempel nicht über dem Watermark liegt, wird verworfen) und verliert gegen jede seither
-    gemachte Änderung vom Handy. `""` (nie abgeglichen): `UNKNOWN_STAMP`, jeder Stempel liegt
+    Kalender-Abgleich. So schlägt ein reparierter Tombstone seinen Termin noch (`_merge_one_date`,
+    Fall 3), und eine seither gemachte Änderung vom Handy schlägt ihn, statt gegen die
+    Reparaturzeit zu verlieren. `""` (nie abgeglichen): `UNKNOWN_STAMP`, jeder Stempel liegt
     darüber. `None` (Aufrufer ohne Abgleich-Stand) und ein unbrauchbarer Watermark — er kommt
     aus `settings.json` — ergeben `now`."""
     if watermark == "":
@@ -169,7 +169,7 @@ def _repaired_day(entry: Reservation, stamp: str) -> tuple[Reservation | None, i
     löschbar, und der Kalender-Abgleich löschte seine Termine (ohne ihn übernimmt er sie).
     `deleted` behält seine Bedeutung (ein wahrer Wert löschte schon vorher). `modified_at`
     ohne gültigen Stempel: mit Kalendertermin `UNKNOWN_STAMP` (der Termin trägt den Stand),
-    sonst `stamp` (`_repair_stamp`) — nicht `""`, der Abgleich verwürfe den Tag (Fall 4)."""
+    sonst `stamp` (`_repair_stamp`) — nicht `""`, das gälte beim nächsten Laden wieder als Schaden."""
     out = scrub_surrogates(entry)
     slots = out.get("slots")
     if isinstance(slots, list):
@@ -393,9 +393,9 @@ class ReservationStore:
         Stempel an — das Handy schickt nur Tage, die es seit dem Abgleich geändert hat,
         eine nachgehende Handy-Uhr darf die Änderung nicht gegen eine frühere
         Desktop-Version verlieren. Und ein gewonnener Tag bekommt mindestens den
-        Empfangszeitpunkt (`now`) als Stempel: der Kalender-Abgleich verwirft lokale Tage
-        ohne Event, deren Stempel nicht über seinem Watermark liegt
-        (`reservations_sync._merge_one_date`, Fall 4), und ein offline erfasster Tag
+        Empfangszeitpunkt (`now`) als Stempel: der Kalender-Abgleich verwirft einen schon
+        übertragenen Tag ohne Termin, dessen Stempel nicht über seinem Watermark liegt
+        (`reservations_sync._merge_one_date`, Fall 4), und eine offline gemachte Änderung
         käme sonst mit altem Stempel und ginge dort verloren.
 
         Ein **gelöschter** Tag mit einem Stempel hinter `ceiling` (Empfangszeit plus Toleranz;
