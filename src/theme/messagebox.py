@@ -217,6 +217,8 @@ def themed_ask_delete_choice(parent, title: str, message: str, options, lock_ms:
 
     for cb in checkbuttons:
         cb.config(command=_refresh_delete_btn)
+        # Wie in `_ask_yes_no` (X11-Klassenbindung): sonst löschte Return die eben umgeschaltete Auswahl.
+        cb.bind("<Return>", lambda e: (click_delete(), "break")[1])
 
     if lock_ms > 0:
         def _unlock():
