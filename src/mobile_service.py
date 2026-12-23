@@ -91,16 +91,21 @@ class MobileService:
         # Räumt nach einem Widerruf die Relay-Boxen ab (`RelayService.forget_devices`, #358);
         # gesetzt über `set_box_cleanup`, weil der Relay-Dienst erst mit `context` gebaut wird.
         self._box_cleanup = box_cleanup
+        # Löst nach einer Kopplung im WLAN die Relay-Box des Geräts (`RelayService.release_after_lan_pairing`,
+        # #653); gesetzt über `set_lan_pair_hook`, aus demselben Grund wie der Aufräumer.
+        self._lan_pair_hook: Callable[[str], None] | None = None
         # Die Routen fragen `closing` unter dem Lock: nach `shutdown()` (Beenden,
         # Entfernen, Neustart) koppelt und gleicht keine Route mehr ab.
         self._on_paired_outer = context.on_paired
         self._on_pair_failed_outer = context.on_pair_failed
         self._on_unpaired_outer = context.on_unpaired
+        self._on_lan_paired_outer = context.on_lan_paired
         self._pair_failures = 0
         self._context = dataclasses.replace(context, closing=lambda: self._closed,
                                             on_paired=self._on_paired,
                                             on_pair_failed=self._on_pair_failed,
-                                            on_unpaired=self._on_unpaired)
+                                            on_unpaired=self._on_unpaired,
+                                            on_lan_paired=self._on_lan_paired)
         self._run = run
         self._on_status = on_status
         self._lan_candidates = lan_candidates
@@ -120,14 +125,19 @@ class MobileService:
 
     @property
     def context(self) -> mobile_routes.MobileContext:
-        """Der Kontext der Routen, mit `closing`/`on_paired`/`on_pair_failed` dieses Dienstes —
-        derselbe, den der Relay-Abgleich (`RelayService`) seinem Adapter gibt."""
+        """Der Kontext der Routen, mit `closing`/`on_paired`/`on_pair_failed`/`on_unpaired`/`on_lan_paired`
+        dieses Dienstes — derselbe, den der Relay-Abgleich (`RelayService`) seinem Adapter gibt."""
         return self._context
 
     def set_box_cleanup(self, cleanup: BoxCleanup | None) -> None:
         """Setzt den Aufräumer der Relay-Boxen: `revoke(id)` ruft ihn mit `[id]`, `revoke_all()`
         mit `None`, jeweils nach der Gerätesperre (Worker)."""
         self._box_cleanup = cleanup
+
+    def set_lan_pair_hook(self, hook: Callable[[str], None] | None) -> None:
+        """Setzt, wer nach einer Kopplung im WLAN die Geräte-ID erfährt (Server-Thread, außerhalb der
+        Sperren; darf nicht blockieren)."""
+        self._lan_pair_hook = hook
 
     def apply(self) -> None:
         """Bringt den Server in den Zustand der Settings. Im UI-Thread aufrufen; die
@@ -198,6 +208,14 @@ class MobileService:
             self._on_paired_outer()
         finally:
             self._run(self._migrate_keys)
+
+    def _on_lan_paired(self, device_id: str) -> None:
+        try:
+            self._on_lan_paired_outer(device_id)
+        finally:
+            hook = self._lan_pair_hook
+            if hook is not None:
+                hook(device_id)
 
     def _migrate_keys(self) -> None:
         if self._closed:

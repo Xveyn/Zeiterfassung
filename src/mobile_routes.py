@@ -79,6 +79,10 @@ def _no_unpaired(device_id: str, name: str) -> None:
     return None
 
 
+def _no_lan_paired(device_id: str) -> None:
+    return None
+
+
 def _never_closing() -> bool:
     return False
 
@@ -121,6 +125,9 @@ class MobileContext:
     # Nach einer erfolgreichen Kopplung, außerhalb der Sperren: der Dienst zieht den Schlüssel
     # damit im Worker in den Schlüsselbund um (`MobileKeyStore.migrate`).
     on_paired: Callable[[], None] = _no_change
+    # Nach einer Kopplung im WLAN (nicht über den Relay), nach `on_paired`: die Geräte-ID. Der Dienst
+    # löst damit eine noch gebundene Relay-Box des Geräts (#653); das Handy benutzt sie nicht mehr.
+    on_lan_paired: Callable[[str], None] = _no_lan_paired
     # Beim Koppeln ging etwas schief, nachdem der Code verbraucht war (Gerätedatei nicht
     # schreibbar), außerhalb der Sperren: der Koppel-Dialog zeigt es, sonst sähe der Nutzer
     # nur einen Code, der „abgelaufen“ ist.
@@ -263,6 +270,8 @@ def _pair(request: ApiRequest, ctx: MobileContext, principal: Principal) -> ApiR
         raise
     _log.info("Handy gekoppelt: %s (%s)", record["id"], record["name"])
     _notify_paired(ctx)
+    if not request.via_relay:
+        _notify_lan_paired(ctx, record["id"])
     _, response_key = mc.pair_keys(opened["code"])
     return _sealed(response_key, path="/v1/pair", device_id=opened["device_id"], seq=1, payload={
         "token": token, "expires_at": record["expires_at"], "window_days": _standard_window(ctx),
@@ -276,6 +285,15 @@ def _notify_paired(ctx: MobileContext) -> None:
         # Die Kopplung ist gespeichert; der Umzug des Schlüssels in den Schlüsselbund holt
         # der nächste Start nach. Ein Fehler hier darf sie nicht zur 500 machen.
         _log.exception("Handy-Kopplung: on_paired fehlgeschlagen")
+
+
+def _notify_lan_paired(ctx: MobileContext, device_id: str) -> None:
+    try:
+        ctx.on_lan_paired(device_id)
+    except Exception:
+        # Die Kopplung ist gespeichert; eine nicht gelöste Box bleibt verbunden, bis das Gerät
+        # widerrufen oder erneut gekoppelt wird. Ein Fehler hier darf sie nicht zur 500 machen.
+        _log.exception("Handy-Kopplung: on_lan_paired fehlgeschlagen")
 
 
 def _notify_pair_failed(ctx: MobileContext) -> None:

@@ -299,6 +299,44 @@ class RelayService:
         for secret in dropped:
             self._delete_box(secret)
 
+    # --- Neu gekoppelt im WLAN (#653) ---------------------------------------------------------
+
+    def release_after_lan_pairing(self, device_id: str) -> None:
+        """Nach einer Kopplung im WLAN (Server-Thread, Hook von `MobileService`): das Handy benutzt seine
+        Relay-Box nicht mehr. Merkt sich ohne Sperre, welche Geheimnisse dem Gerät jetzt gehören (Box
+        und ungebundener Rest), und löst im Worker, was davon das Gerät dann noch hält, auch einen
+        inzwischen gebundenen Rest; eine Box, die es bis dahin über den Relay neu bindet, bleibt.
+        Blockiert nicht: `_pair_lock` kann eine laufende Relay-Kopplung halten."""
+        held = frozenset(s for s in (self._boxes.get(device_id), self._unbound.get(device_id)) if s is not None)
+        if held:
+            self._run(lambda: self._release_lan_paired(device_id, held))
+
+    def _release_lan_paired(self, device_id: str, held: frozenset[str]) -> None:
+        dropped: list[str] = []
+        with self._pair_lock:
+            if self._closed:                      # beendet oder entfernt: `mobile_box.json` nicht neu schreiben
+                return
+            try:
+                bound = self._boxes.get(device_id)
+                if bound is not None and bound in held:
+                    self._boxes.remove(device_id)
+                    dropped.append(bound)
+                rest = self._unbound.get(device_id)
+                if rest is not None and rest in held:
+                    self._drop_unbound_locked(device_id)
+                    if self._boxes.pending() == rest:
+                        self._boxes.clear_pending()
+                    if rest not in dropped:
+                        dropped.append(rest)
+            except _STORE_ERRORS as exc:
+                log.warning("Relay: Box nach der Kopplung im WLAN nicht gelöst (%s)", type(exc).__name__)
+            keep = self._known_secrets_locked()
+            self._sync_boxes_locked()             # erst trennen, dann am Relay löschen
+        if dropped:
+            self._cursor.retain(keep)
+            for secret in dropped:
+                self._delete_box(secret)
+
     def _forgettable(self, device_id: str, *, unbound: bool = False) -> bool:
         """Unbekannt oder widerrufen, aber nicht in der Frist nach einem Widerruf am Desktop: in ihr
         bleibt die Box verbunden, damit das Handy dort `token_revoked` erfährt (#611). Ein ungebundener

@@ -255,7 +255,8 @@ class RelayAdapter:
         # Kompakt und ohne `\uXXXX`: sonst wüchse ein feindlicher Nicht-ASCII-Umschlag vor `dispatch` bis
         # auf das Dreifache (der LAN-Weg deckelt den rohen Body bei 1 MiB).
         body = json.dumps(request.envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        api_request = ApiRequest("POST", request.path, {}, body, response_capacity=RESPONSE_CAPACITY)
+        api_request = ApiRequest("POST", request.path, {}, body, response_capacity=RESPONSE_CAPACITY,
+                                 via_relay=True)
         return mobile_routes.dispatch(api_request, self._ctx, principal)
 
     def _encode(self, response: ApiResponse, request: RelayRequest) -> bytes:

@@ -360,7 +360,7 @@
    "kind": "bullet",
    "segments": [
     {
-     "text": "wenn ein Gerät über den Relay ",
+     "text": "wenn ein Gerät ",
      "style": "plain",
      "url": null
     },
@@ -370,7 +370,7 @@
      "url": null
     },
     {
-     "text": " wird (seine alte Box; koppelt es im WLAN neu, bleibt sie verbunden, bis es widerrufen wird) und wenn ein offener Kopplungscode verfällt oder der Koppel-Dialog schließt, ohne dass ein Handy gekoppelt hat (die dafür angelegte Box),",
+     "text": " wird, über den Relay oder im WLAN (seine alte Box), und wenn ein offener Kopplungscode verfällt oder der Koppel-Dialog schließt, ohne dass ein Handy gekoppelt hat (die dafür angelegte Box),",
      "style": "plain",
      "url": null
     }

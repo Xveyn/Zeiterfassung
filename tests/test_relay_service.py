@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import struct
 import threading
 
 import pytest
 
-from src import mobile_keys, mobile_pairing, relay_service
+from src import mobile_keys, mobile_pairing, mobile_routes, relay_service
+from src.api_auth import ANONYMOUS
+from src.api_routes import ApiRequest
 from src.mobile_box_cursor import MobileBoxCursor
 from src.mobile_box_store import MobileBoxReadOnly, MobileBoxStore
 from src.mobile_relay_codec import TYPE_PUT, TYPE_SLOT, relay_link
@@ -689,6 +692,178 @@ def test_an_unbound_leftover_of_a_revoked_device_never_waits_for_the_grace(env, 
 
     assert env.deleted == [secret] and secret not in env.link.boxes
     monkeypatch.undo()
+    assert env.relay.open_pairing() is not None
+
+
+# --- Neu koppeln im WLAN (#653) ------------------------------------------------------------------
+
+def paired_over_relay(env, phone=None):
+    _l, secret, code = env.open()
+    phone, payload = env.pair_payload(code, phone)
+    env.link.handler(secret, payload)
+    return phone, secret
+
+
+def pair_in_lan(env, phone):
+    """Koppelt `phone` im WLAN: `/v1/pair` ohne Relay über den Kontext des Handy-Dienstes."""
+    code = mobile_pairing.normalize_code(env.ctx.pairing.open())
+    body = json.dumps(phone.pair_request(code)).encode()
+    response = mobile_routes.dispatch(ApiRequest("POST", "/v1/pair", {}, body), env.ctx, ANONYMOUS)
+    assert response.status == 200
+    phone.open_pair_response(code, response.body)
+
+
+def deferred_env(tmp_path, monkeypatch):
+    jobs = []
+    env = Env(tmp_path, monkeypatch, run=lambda fn, on_done=None: jobs.append(fn))
+    env.mobile.set_lan_pair_hook(env.relay.release_after_lan_pairing)
+    return env, jobs
+
+
+def test_pairing_again_in_the_lan_releases_and_deletes_the_relay_box(env):
+    phone, secret = paired_over_relay(env)
+    env.cursor.advance(secret, 7)
+    env.mobile.set_lan_pair_hook(env.relay.release_after_lan_pairing)
+
+    pair_in_lan(env, phone)
+
+    assert env.boxes.get(phone.device_id) is None and env.deleted == [secret]
+    assert secret not in env.link.boxes and env.cursor.get(secret) == 0
+    assert env.relay.states_by_device() == {}
+
+
+def test_a_pairing_over_the_relay_releases_nothing(tmp_path, monkeypatch):
+    """Auch nicht beim zweiten Mal, wenn das Gerät schon eine Box hat: dort ersetzt das Binden sie selbst."""
+    env, jobs = deferred_env(tmp_path, monkeypatch)
+    phone, old = paired_over_relay(env)
+
+    _again, fresh = paired_over_relay(env, phone)
+
+    assert jobs == []
+    assert env.boxes.get(phone.device_id) == fresh and env.deleted == [old]
+    assert env.link.boxes == {fresh}
+
+
+def test_pairing_in_the_lan_after_a_revoke_in_the_grace_releases_the_box(env):
+    """#611 hält die Box nach einem Widerruf 14 Tage; koppelt das Handy im WLAN neu, braucht es sie nicht mehr."""
+    phone, secret = paired_over_relay(env)
+    env.mobile.set_box_cleanup(env.relay.forget_devices)
+    env.mobile.set_lan_pair_hook(env.relay.release_after_lan_pairing)
+    assert env.mobile.revoke(phone.device_id) and env.boxes.get(phone.device_id) == secret
+
+    pair_in_lan(env, phone)
+
+    assert env.boxes.get(phone.device_id) is None and env.deleted == [secret]
+    assert env.link.boxes == set()
+
+
+def test_pairing_again_in_the_lan_releases_the_old_box_and_a_leftover(env, monkeypatch):
+    phone, old = paired_over_relay(env)
+
+    def failing_bind(device_id, expected=None):
+        raise OSError("Platte voll")
+    monkeypatch.setattr(env.boxes, "bind", failing_bind)
+    _again, rest = paired_over_relay(env, phone)      # neues Binden scheitert: alte Box gebunden, neue ein Rest
+    assert env.boxes.get(phone.device_id) == old and env.boxes.pending() == rest
+    env.mobile.set_lan_pair_hook(env.relay.release_after_lan_pairing)
+
+    pair_in_lan(env, phone)
+
+    assert env.boxes.get(phone.device_id) is None and env.boxes.pending() is None
+    assert sorted(env.deleted) == sorted([old, rest]) and env.link.boxes == set()
+
+
+def test_a_leftover_bound_before_the_release_runs_is_released_too(tmp_path, monkeypatch):
+    env, jobs = deferred_env(tmp_path, monkeypatch)
+    original = env.boxes.bind
+    failing = [True]
+
+    def flaky(device_id, expected=None):
+        if failing[0]:
+            raise OSError("Platte voll")
+        return original(device_id, expected=expected)
+    monkeypatch.setattr(env.boxes, "bind", flaky)
+    phone, secret = paired_over_relay(env)
+    pair_in_lan(env, phone)
+    failing[0] = False
+    on_idle = env.link.on_idle
+    assert on_idle is not None
+    on_idle()                                           # bindet den Rest, bevor der Worker läuft
+    assert env.boxes.get(phone.device_id) == secret
+
+    jobs.pop()()
+
+    assert env.boxes.get(phone.device_id) is None and env.deleted == [secret]
+    assert secret not in env.link.boxes
+
+
+@pytest.mark.parametrize("error", [OSError("gesperrt"), MobileBoxReadOnly("neuer")])
+def test_a_box_that_cannot_be_released_stays_connected(env, monkeypatch, caplog, error):
+    phone, secret = paired_over_relay(env)
+    env.mobile.set_lan_pair_hook(env.relay.release_after_lan_pairing)
+
+    def failing_remove(device_id):
+        raise error
+    monkeypatch.setattr(env.boxes, "remove", failing_remove)
+
+    with caplog.at_level(logging.WARNING, logger="src.relay_service"):
+        pair_in_lan(env, phone)
+
+    assert env.boxes.get(phone.device_id) == secret and secret in env.link.boxes and env.deleted == []
+    assert "nicht gelöst" in caplog.text and str(error) not in caplog.text
+
+
+def test_a_lan_pairing_without_a_relay_box_starts_no_work(tmp_path, monkeypatch):
+    env, jobs = deferred_env(tmp_path, monkeypatch)
+
+    pair_in_lan(env, Phone())
+
+    assert jobs == [] and env.deleted == []
+
+
+def test_a_box_bound_again_before_the_release_runs_stays(tmp_path, monkeypatch):
+    """Das Lösen läuft im Worker. Koppelt das Handy davor wieder über den Relay, gilt die neue Box."""
+    env, jobs = deferred_env(tmp_path, monkeypatch)
+    phone, old = paired_over_relay(env)
+    pair_in_lan(env, phone)
+    assert len(jobs) == 1 and env.boxes.get(phone.device_id) == old
+
+    _again, fresh = paired_over_relay(env, phone)
+    jobs.pop()()
+
+    assert env.boxes.get(phone.device_id) == fresh and fresh in env.link.boxes
+    assert env.deleted == [old]                  # die alte löschte schon das neue Binden
+
+
+def test_a_release_after_shutdown_writes_nothing(tmp_path, monkeypatch):
+    env, jobs = deferred_env(tmp_path, monkeypatch)
+    phone, secret = paired_over_relay(env)
+    pair_in_lan(env, phone)
+
+    env.relay.shutdown()
+    jobs.pop()()
+
+    assert env.boxes.get(phone.device_id) == secret and env.deleted == []
+
+
+def test_pairing_again_in_the_lan_drops_an_unbound_leftover(env, monkeypatch):
+    """Ein Rest sperrte jede neue Kopplung über den Relay; nach der Kopplung im WLAN braucht ihn niemand."""
+    original = env.boxes.bind
+    failing = [True]
+
+    def flaky(device_id, expected=None):
+        if failing[0]:
+            raise OSError("Platte voll")
+        return original(device_id, expected=expected)
+    monkeypatch.setattr(env.boxes, "bind", flaky)
+    phone, secret = paired_over_relay(env)
+    env.mobile.set_lan_pair_hook(env.relay.release_after_lan_pairing)
+
+    pair_in_lan(env, phone)
+
+    assert env.boxes.pending() is None and env.deleted == [secret]
+    assert secret not in env.link.boxes
+    failing[0] = False
     assert env.relay.open_pairing() is not None
 
 

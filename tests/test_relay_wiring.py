@@ -87,6 +87,7 @@ def test_relay_is_built_after_the_mobile_service_and_cleanup_is_wired():
     assert "RelayService(" in source
     assert "self._mobile.context" in source
     assert "self._mobile.set_box_cleanup(self._relay.forget_devices)" in source
+    assert "self._mobile.set_lan_pair_hook(self._relay.release_after_lan_pairing)" in source   # #653
     assert source.index("self._mobile = MobileService(") < source.index("RelayService(")
 
 
