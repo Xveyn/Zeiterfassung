@@ -5,7 +5,8 @@ Hintergrund: ohne Stundenlohn ist der Footer schmal, mit Lohn breit
 measure_max_width die schmale Breite. Traegt der Nutzer spaeter einen Lohn ein,
 wird der Footer breit und repin_geometry waechst das Fenster. Entfernt er ihn
 wieder, darf das Fenster NICHT zurueckschrumpfen — sonst springt die Breite bei
-jedem Lohn-Ein/Aus. Tk-frei ueber ein gemocktes root."""
+jedem Lohn-Ein/Aus. Tk-frei ueber ein gemocktes root. Gepinnt wird ueber
+minsize/maxsize, nie ueber `geometry()` (#666, Begruendung bei `pin_window_size`)."""
 
 from unittest.mock import MagicMock
 
@@ -26,12 +27,29 @@ def _renderer_with_root(reqwidth, reqheight=400):
     return r, root
 
 
+def _pinned(root):
+    """Die zuletzt gepinnte Größe: minsize und maxsize müssen gleich sein."""
+    assert root.minsize.called and root.maxsize.called
+    low = root.minsize.call_args_list[-1].args
+    high = root.maxsize.call_args_list[-1].args
+    assert low == high
+    return low
+
+
 def test_repin_grows_and_pins_wide_footer():
     r, root = _renderer_with_root(reqwidth=721)
     r._fixed_width = 552  # measure_max_width hat schmal gepinnt (Start ohne Lohn)
     r.repin_geometry()
     assert r._fixed_width == 721
-    root.geometry.assert_called_once_with("721x400")
+    assert _pinned(root) == (721, 400)
+
+
+def test_repin_follows_the_requested_height():
+    r, root = _renderer_with_root(reqwidth=721, reqheight=580)
+    r.repin_geometry()          # Monatsansicht
+    root.winfo_reqheight.return_value = 192
+    r.repin_geometry()          # Wochenansicht: das Fenster wird niedriger
+    assert _pinned(root) == (721, 192)
 
 
 def test_repin_does_not_shrink_below_widest_seen():
@@ -43,7 +61,17 @@ def test_repin_does_not_shrink_below_widest_seen():
     root.winfo_reqwidth.return_value = 482
     r.repin_geometry()
     assert r._fixed_width == 721
-    assert root.geometry.call_args_list[-1].args[0] == "721x400"
+    assert _pinned(root) == (721, 400)
+
+
+def test_repin_never_uses_wm_geometry():
+    """`wm geometry` schickt eine Position mit (#666)."""
+    r, root = _renderer_with_root(reqwidth=721)
+    r.repin_geometry()
+    root.winfo_reqwidth.return_value = 800
+    r.repin_geometry()
+    root.geometry.assert_not_called()
+    root.wm_geometry.assert_not_called()
 
 
 def test_repin_suppressed_during_measure_leaves_geometry_untouched():
@@ -52,6 +80,8 @@ def test_repin_suppressed_during_measure_leaves_geometry_untouched():
     r._suppress_geometry = True
     r.repin_geometry()
     root.geometry.assert_not_called()
+    root.minsize.assert_not_called()
+    root.maxsize.assert_not_called()
     assert r._fixed_width == 552  # kein Ratchet waehrend der Vorab-Messung
 
 

@@ -110,6 +110,7 @@ from src.theme.geometry import (  # noqa: F401
     _stray_click_suppressed,
     STRAY_CLICK_GUARD_S,
     center_dialog_on_parent,
+    pin_window_size,
     scaled_window_fits,
     workarea_for,
 )
@@ -156,8 +157,8 @@ __all__ = [
     # form
     "Form", "empty_state", "pin_notebook_width", "set_enabled",
     # geometry
-    "STRAY_CLICK_GUARD_S", "center_dialog_on_parent", "scaled_window_fits",
-    "workarea_for", "_should_show_delete_button",
+    "STRAY_CLICK_GUARD_S", "center_dialog_on_parent", "pin_window_size",
+    "scaled_window_fits", "workarea_for", "_should_show_delete_button",
     "_stray_click_suppressed",
     # chrome
     "apply_app_icon", "apply_dark_titlebar", "create_dialog", "disable_min_max",

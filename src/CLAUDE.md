@@ -71,7 +71,9 @@ Rendering der Monats-/Wochenansicht inkl. Double-Buffer und Fenster-Geometrie.
   feste `width`, damit er beim Syncen nicht wandert. `measure_max_width(...)` pinnt vor
   `mainloop()` die Fensterbreite (4-Kombi-Probing).
 - **Fenster-Geometrie:** `repin_geometry()` setzt Breite (≥ gemessenes Maximum) und Höhe
-  (aktuelle reqheight) neu auf das fixe Fenster. Genutzt vom View-/Spalten-Wechsel in
+  (aktuelle reqheight) neu auf das fixe Fenster, über `theme.pin_window_size` (minsize und maxsize
+  mit demselben Wert), nie über `geometry()` (#666, Begründung dort; `workarea_for` liest danach
+  den vor dem ersten Pin festgehaltenen `wm_maxsize`). Genutzt vom View-/Spalten-Wechsel in
   `refresh()`, beim Wechsel der Footer-Reservierungsbreite (Stundenlohn zur Laufzeit
   gesetzt/entfernt — `_update_footer` reserviert 20 vs. 42 Zeichen, s.u.) **und** extern vom
   `UpdateBanner` und vom `ScaleBanner` (je als `on_resize`), deren Ein-/Ausblenden die nötige
