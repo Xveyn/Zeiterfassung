@@ -189,6 +189,21 @@ zwei Einträge im Anwendungsmenü für dieselbe AppImage. Kein Datenverlust, rei
 kosmetisch — die App schreibt ihren eigenen Eintrag unabhängig davon, weil sie
 ohne eines dieser Tools sonst gar keinen bekäme.
 
+## Linux (KDE Plasma): nach dem Tray an anderer Stelle
+
+Schließt man das Fenster mit „In den Infobereich minimieren“ ins Tray und holt es
+zurück, legt KWin es nach seiner Platzierungsregel neu ab statt an die alte
+Stelle (Debian 13, Plasma in der Wayland-Sitzung, im Test rund 230 Pixel höher).
+Ins Tray heißt `withdraw()`: der Fenstermanager gibt das Fenster ab und
+behandelt es beim Zurückholen wie ein neues. Normales Minimieren behält die
+Stelle.
+
+Die alte Position beim Zurückholen selbst zu setzen hilft nicht: KWin legt eine
+von Tk gesetzte Position als Ecke des Rahmens aus, Tk merkt sich die Ecke des
+Inhalts, und das Fenster wanderte im Test bei jedem Zyklus um eine Titelleiste
+tiefer (dieselbe Ursache wie #666, s. `theme.pin_window_size`). Unter Windows ist
+das nicht beobachtet; GNOME und macOS sind ungeprüft.
+
 ## Linux: Systemskalierung nur über `Xft.dpi`
 
 Die App folgt der Desktop-Skalierung über `Xft.dpi` (Xveyn#167; Begründung in

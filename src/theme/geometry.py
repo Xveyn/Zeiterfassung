@@ -2,15 +2,19 @@
 """Fenster-Geometrie und drei reine Funktionen.
 
 `center_dialog_on_parent` ist der Geometrie-Teil, `workarea_for` die
-Arbeitsflächen-Ermittlung darunter (auch vom Einstellungen-Dialog genutzt);
+Arbeitsflächen-Ermittlung darunter (auch vom Einstellungen-Dialog genutzt),
+`pin_window_size` pinnt die Größe des Hauptfensters;
 `_stray_click_suppressed` (Streuklick-Guard), `_should_show_delete_button`
 (macOS-✕-Regel) und `scaled_window_fits` (passt die gewählte UI-Skalierung
 noch auf den Bildschirm?) sind Tk-freie Policy-Funktionen.
 """
 
+import logging
 import platform
 import time
 import tkinter as tk
+
+log = logging.getLogger(__name__)
 
 
 def workarea_for(parent):
@@ -23,7 +27,9 @@ def workarea_for(parent):
     ctypes den richtigen Monitor des Parent ermitteln.
 
     macOS/Linux: Multi-Monitor-Workarea ist ohne externe Lib nicht sauber
-    aus Tk abrufbar — Fallback auf den Primärmonitor (`wm_maxsize`).
+    aus Tk abrufbar — Fallback auf den Primärmonitor (`wm_maxsize`). Hat
+    `pin_window_size` das Fenster gepinnt, gilt dessen Wert von vor dem ersten
+    Pin: `wm_maxsize()` liefert danach die Fenstergröße.
 
     `parent` darf ein beliebiges Widget sein: `wm_maxsize` gibt es nur auf
     Fenstern, deshalb wird zuerst auf das Toplevel aufgelöst (Xveyn#295).
@@ -77,11 +83,33 @@ def workarea_for(parent):
             pass  # Fallback unten
 
     try:
-        max_w, max_h = parent.wm_maxsize()
+        max_w, max_h = vars(parent).get(_SCREEN_MAX_ATTR) or parent.wm_maxsize()
     except tk.TclError:
         max_w = parent.winfo_screenwidth()
         max_h = parent.winfo_screenheight()
     return (0, 0, max_w, max_h)
+
+
+# Tks Standardwert von `wm maxsize` (die Bildschirmfläche), am Fenster festgehalten,
+# bevor `pin_window_size` ihn überschreibt; `workarea_for` liest ihn statt `wm_maxsize()`.
+_SCREEN_MAX_ATTR = "_zeit_screen_max"
+
+
+def pin_window_size(window, width, height):
+    """Pinnt die Größe von `window` über minsize und maxsize mit demselben Wert.
+
+    Nicht über `geometry("BxH")`: Tk hängt an jedes `wm geometry` die gemerkte
+    Position an, und KWin legt sie bei einem X11-Client als Ecke des Rahmens aus — das
+    Fenster spränge um eine Titelleiste (#666). Weil danach `wm_maxsize()` die
+    Fenstergröße liefert, wird Tks Standardwert vor dem ersten Pin festgehalten.
+    """
+    if _SCREEN_MAX_ATTR not in vars(window):
+        try:
+            setattr(window, _SCREEN_MAX_ATTR, tuple(window.wm_maxsize()))
+        except tk.TclError:
+            log.debug("Bildschirmfläche vor dem Pin nicht gelesen", exc_info=True)
+    window.minsize(width, height)
+    window.maxsize(width, height)
 
 
 STRAY_CLICK_GUARD_S = 0.2

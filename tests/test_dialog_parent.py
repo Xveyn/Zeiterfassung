@@ -66,6 +66,40 @@ def test_workarea_for_toplevel_unchanged(linux):
     assert geometry.workarea_for(top) == (0, 0, 1920, 1050)
 
 
+class _PinnableToplevelStub(_ToplevelStub):
+    """Wie Tk: `wm_maxsize()` liefert nach `maxsize(w, h)` die gesetzte Größe."""
+
+    def __init__(self):
+        self._max = (2545, 1410)
+        self.min = None
+
+    def wm_maxsize(self):
+        return self._max
+
+    def minsize(self, width, height):
+        self.min = (width, height)
+
+    def maxsize(self, width, height):
+        self._max = (width, height)
+
+
+def test_pin_window_size_sets_min_and_max(linux):
+    top = _PinnableToplevelStub()
+    geometry.pin_window_size(top, 559, 580)
+    assert top.min == (559, 580)
+    assert top.wm_maxsize() == (559, 580)
+
+
+def test_workarea_for_ignores_the_pinned_maxsize(linux):
+    """Gepinnt wird über maxsize (#666); danach liefert `wm_maxsize()` die Fenstergröße.
+    Die Arbeitsfläche bleibt der Wert von vor dem ersten Pin."""
+    top = _PinnableToplevelStub()
+    geometry.pin_window_size(top, 559, 580)
+    geometry.pin_window_size(top, 559, 192)
+    assert geometry.workarea_for(top) == (0, 0, 2545, 1410)
+    assert geometry.workarea_for(_FrameStub(top)) == (0, 0, 2545, 1410)
+
+
 def test_center_dialog_with_frame_parent_binds_to_its_toplevel(linux):
     top = _ToplevelStub()
     dialog = MagicMock()

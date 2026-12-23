@@ -31,7 +31,7 @@ from src.theme import (
     SICK_BG, SICK_BG_HOVER, SICK_ACCENT,
     CELL_BG_HOVER, WEEKEND_BG_HOVER, ENTRY_BG_HOVER, WEEKEND_ENTRY_BG_HOVER,
     FONT, FONT_BOLD, FONT_TINY, FONT_SMALL, FONT_HEADER, FONT_HEADER_SMALL,
-    px, _should_show_delete_button,
+    pin_window_size, px, _should_show_delete_button,
 )
 
 # Probe-Label-Geometrie zur Zellgrößen-Messung (aus ui.py übernommen).
@@ -181,12 +181,16 @@ class GridRenderer:
         Fenster hier einmalig auf die breite Variante. Ohne Ratchet würde es beim
         Entfernen des Lohns wieder zurückschrumpfen und bei jedem Lohn-Ein/Aus
         zwischen schmal und breit springen. Die Höhe ratcht bewusst NICHT (das
-        Update-Banner braucht sie in beide Richtungen)."""
+        Update-Banner braucht sie in beide Richtungen).
+
+        Gepinnt wird über `theme.pin_window_size` (minsize/maxsize), nie über
+        `geometry("BxH")`: das schickt eine Position mit, und unter KWin spränge das
+        Fenster um eine Titelleiste (#666, Begründung dort)."""
         self._root.update_idletasks()
         if not self._suppress_geometry:
             width = max(self._fixed_width or 0, self._root.winfo_reqwidth())
             self._fixed_width = width
-            self._root.geometry(f"{width}x{self._root.winfo_reqheight()}")
+            pin_window_size(self._root, width, self._root.winfo_reqheight())
 
     def measure_max_width(self, view_mode: str, year: int, month: int,
                           iso_year: int, current_week: int):
@@ -933,7 +937,7 @@ class GridRenderer:
             self._cell_layout_metrics(new_frame)
 
         # Auf 6 Wochen padden, damit die Fensterhöhe zwischen Monaten konstant
-        # bleibt und `geometry("")` in `refresh` keinen sichtbaren Resize auslöst.
+        # bleibt und das Blättern keinen sichtbaren Resize auslöst.
         n = self._visible_day_count()
         weeks = cal.monthdayscalendar(self._year, self._month)
         # Bei ausgeblendetem Wochenende: führende Wochen verwerfen, deren
