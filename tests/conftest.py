@@ -15,6 +15,7 @@ die Abgleich-Flows und `other_thread_can_acquire` für die Lock-Tests — beide
 von mehreren Testdateien genutzt.
 """
 import sys
+import tempfile
 import threading
 import types
 from unittest.mock import MagicMock
@@ -219,6 +220,33 @@ def _clear_keyring_cache():
     from src import keyring_store
     if hasattr(keyring_store, "_known"):
         keyring_store._known.clear()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _session_home(tmp_path_factory):
+    """Standard für die ganze Sitzung: `HOME`/`USERPROFILE` zeigen in einen Temp-Ordner, die
+    Pfad-Variablen des Rechners sind entfernt. Sonst lägen Menüeintrag, Autostart, Datenordner
+    und LaunchAgents im echten Home, und „Entfernen“ löschte im Test den Menüeintrag der
+    installierten App (#670). Zugleich der Rückfall, wenn ein Test `monkeypatch.undo()` ruft.
+    Die Windows-Registry erreicht das nicht; Registry-Tests nehmen eigene Testschlüssel."""
+    home = tmp_path_factory.mktemp("home")
+    with pytest.MonkeyPatch.context() as mp:
+        for name in ("HOME", "USERPROFILE"):
+            mp.setenv(name, str(home))
+        for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "ZEITERFASSUNG_DATA_DIR"):
+            mp.delenv(name, raising=False)
+        yield home
+
+
+@pytest.fixture(autouse=True)
+def _temp_home(monkeypatch, _session_home):
+    """Standard für JEDEN Test: ein eigenes, leeres Home (Begründung: `_session_home`).
+    `mkdtemp` statt `tmp_path`: ein Test, der `tmp_path` benutzt, bekommt so einen anderen
+    Ordner als sein Home; `tmp_path_factory.mktemp` je Test liest jedes Mal den ganzen
+    basetemp-Ordner."""
+    home = tempfile.mkdtemp(dir=_session_home)
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, home)
 
 
 @pytest.fixture(autouse=True)
