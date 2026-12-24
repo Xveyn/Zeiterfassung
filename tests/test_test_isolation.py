@@ -1,8 +1,5 @@
-"""Kein Test erreicht das echte Home des Rechners, auf dem `pytest` läuft (#670).
-
-Menüeintrag, Autostart, Datenordner und LaunchAgents leiten ihre Pfade aus `HOME`
-(unter Windows `USERPROFILE`) und den `XDG_*`-Variablen ab; „Entfernen“ löschte im
-Test sonst den Menüeintrag der installierten App. `REAL_HOME` wird beim Sammeln
+"""Wächter: kein Test erreicht das echte Home des Rechners, auf dem `pytest` läuft
+(Begründung: `_session_home` in `tests/conftest.py`, #670). `REAL_HOME` wird beim Sammeln
 ausgewertet, bevor eine Fixture läuft.
 """
 import os
@@ -17,9 +14,10 @@ def _contains(home, path):
     return os.path.commonpath([home, path]) == home
 
 
-def test_home_is_a_fresh_temp_dir():
+def test_home_is_a_fresh_temp_dir(_session_home):
     home = os.path.expanduser("~")
     assert os.path.realpath(home) != REAL_HOME
+    assert os.path.normcase(os.path.dirname(home)) == os.path.normcase(str(_session_home))
     assert os.path.isdir(home)
     assert os.listdir(home) == []
 

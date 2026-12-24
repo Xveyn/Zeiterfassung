@@ -228,7 +228,8 @@ def _session_home(tmp_path_factory):
     Pfad-Variablen des Rechners sind entfernt. Sonst lägen Menüeintrag, Autostart, Datenordner
     und LaunchAgents im echten Home, und „Entfernen“ löschte im Test den Menüeintrag der
     installierten App (#670). Zugleich der Rückfall, wenn ein Test `monkeypatch.undo()` ruft.
-    Die Windows-Registry erreicht das nicht; Registry-Tests nehmen eigene Testschlüssel."""
+    Registry und `%APPDATA%` unter Windows erreicht das nicht; die Tests dort nehmen eigene
+    Testschlüssel und patchen den Startup-Ordner."""
     home = tmp_path_factory.mktemp("home")
     with pytest.MonkeyPatch.context() as mp:
         for name in ("HOME", "USERPROFILE"):

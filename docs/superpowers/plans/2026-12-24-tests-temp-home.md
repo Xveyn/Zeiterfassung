@@ -20,7 +20,7 @@
 
 ## Review Focus
 
-- Ein Test ruft `monkeypatch.undo()` mitten im Test (zehn Stellen, z. B. `tests/test_api_auth.py:118`): danach gilt das Sitzungs-Home, nie das echte (Wächter `test_undo_falls_back_to_a_temp_home`).
+- Ein Test ruft `monkeypatch.undo()` mitten im Test (19 Aufrufe in 13 Dateien, z. B. `tests/test_api_auth.py:118`): danach gilt das Sitzungs-Home, nie das echte (Wächter `test_undo_falls_back_to_a_temp_home`).
 - Ein Entwickler hat `XDG_DATA_HOME`, `XDG_CONFIG_HOME` oder `ZEITERFASSUNG_DATA_DIR` in der Shell gesetzt: die Tests sehen keine davon (Task 1, Schritt 4 läuft mit gesetzten Variablen).
 - Windows: `expanduser` liest `USERPROFILE`, Git for Windows liest `HOME`. Echte `git`-Aufrufe stehen in `tests/test_claude_md_claims.py:286` (überspringt bei einem git-Fehler **still**) und `tests/test_api_auth.py:255`; im CI-Lauf des PR die Zahl „skipped“ je Job mit dem letzten `master`-Lauf vergleichen.
 - Ein Test setzt `HOME`/`USERPROFILE`/`XDG_*` selbst (`test_paths`, `test_autostart`, `test_desktop_entry`, `test_removal`): sein Wert gilt, die Fixtures sind nur Vorgabe (bestehende Tests, Task 2, Schritt 3).
