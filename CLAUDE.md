@@ -1404,6 +1404,8 @@ Die Test-Deps sind **exakt gepinnt** (Audit N25) — beim Bump gegen Python 3.12
 
 Lokal: `pytest` aus dem Repo-Root (Coverage: `pytest --cov=src --cov-report=term-missing`). Alle Tests müssen vor dem PR-Merge grün sein.
 
+Jeder Test läuft mit einem leeren Temp-Home (`HOME`, `USERPROFILE`) und ohne `XDG_DATA_HOME`, `XDG_CONFIG_HOME` und `ZEITERFASSUNG_DATA_DIR` des Rechners (`_session_home`/`_temp_home` in `tests/conftest.py`, Begründung dort, #670). Registry und `%APPDATA%` unter Windows erreicht das nicht; die Tests dort nehmen eigene Testschlüssel und patchen den Startup-Ordner.
+
 ### Doku-only-PRs überspringen die Tests
 
 Ein PR, der ausschließlich Dokumentation anfasst, läuft ohne Test-Matrix

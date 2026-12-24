@@ -14,12 +14,6 @@ from src.autostart import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _no_xdg_config_home(monkeypatch):
-    """Ein auf dem Entwicklungsrechner gesetztes `XDG_CONFIG_HOME` verschöbe den Autostart-Pfad aller Tests."""
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-
-
 def test_windows_run_command_matches_installer_format():
     cmd = _windows_run_command(r"C:\app\Zeiterfassung.exe", "--minimized")
     assert cmd == r'"C:\app\Zeiterfassung.exe" --minimized'

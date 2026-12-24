@@ -28,12 +28,10 @@ def _populate(base, *, credentials=True, data=True):
 
 
 @pytest.fixture
-def quiet(monkeypatch, tmp_path_factory):
-    """Schlüsselbund und Autostart sind hier nicht das Thema, und der Menüeintrag des Rechners
-    (`<XDG_DATA_HOME>/applications/Zeiterfassung.desktop`) bleibt unangetastet."""
+def quiet(monkeypatch):
+    """Schlüsselbund und Autostart sind hier nicht das Thema."""
     monkeypatch.setattr(removal.secret_migration, "forget_all", lambda base, **_: None)
     monkeypatch.setattr(removal, "disable_autostart", lambda system=None: None)
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path_factory.mktemp("xdg-data")))
 
 
 def _names(steps):
