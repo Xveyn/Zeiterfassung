@@ -9,6 +9,7 @@ import pytest
 
 from src.mobile_reminders import (
     COVER_DAYS, RELAY_SECRET_RE, build_block, parse_push, phone_covers,
+    push_disabled,
 )
 from src.mobile_sync import WINDOW_AHEAD_DAYS
 from src.settings import Settings
@@ -107,6 +108,14 @@ def test_a_valid_secret_is_read():
                                  {"relay_secret": "Q" * 42 + "\n"}, {"relay_secret": "ä" * 43}])
 def test_everything_else_is_discarded(raw):
     assert parse_push(raw) is None
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ({"enabled": False}, True), ({"enabled": False, "relay_secret": SECRET}, True),
+    (None, False), ({}, False), ([], False), ({"enabled": True}, False), ({"enabled": 0}, False),
+    ({"enabled": None}, False), ({"relay_secret": SECRET}, False)])
+def test_only_an_explicit_false_means_push_is_off(raw, expected):
+    assert push_disabled(raw) is expected
 
 
 # --- Toast unterdrücken ---------------------------------------------------------------------------

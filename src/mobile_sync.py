@@ -93,6 +93,8 @@ class SyncRequest:
     # Das Relay-Geheimnis des Handys (Teil `push` der Anfrage, #331); `None`, wenn keins kam oder
     # es unbrauchbar war. Der Handler legt es beim Gerät ab, `perform_sync` fasst es nicht an.
     relay_secret: str | None = None
+    # Das Handy meldet Benachrichtigungen als aus: der Handler entfernt das abgelegte Geheimnis.
+    push_disabled: bool = False
     # {date: {modified_at, deleted[, minutes]}} der Krankheitstage; leer, wenn das Handy keine
     # sendet. Geprüft von `mobile_sick.parse_sick`; `minutes` fehlt in der Regel (der Desktop rechnet).
     sick: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -229,8 +231,11 @@ def parse_request(body: bytes, *, now: str, today: datetime.date | None = None,
             raise SyncError(422, "invalid_entry", error.message) from None
     wish = data.get("window_days")
     window_days = wish if isinstance(wish, int) and not isinstance(wish, bool) and wish >= 1 else None
+    push = data.get("push")
+    push_off = mobile_reminders.push_disabled(push)
     return SyncRequest(str(data["client_time"]), entries, window_days, reservations, settings,
-                       mobile_reminders.parse_push(data.get("push")), sick=sick)
+                       None if push_off else mobile_reminders.parse_push(push),
+                       push_disabled=push_off, sick=sick)
 
 
 def window_cap(raw: object) -> int:

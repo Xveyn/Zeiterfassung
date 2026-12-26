@@ -97,6 +97,13 @@ def parse_push(raw: object) -> str | None:
     return None
 
 
+def push_disabled(raw: object) -> bool:
+    """Meldet der Teil `push` der Anfrage, dass am Handy keine Benachrichtigungen ankommen
+    (ausgeschaltet, im Browser gesperrt, kein Abo)? Nur ein ausdrückliches `enabled: false` zählt:
+    eine ältere Web-App und spätere Päckchen senden nichts, und das ändert nichts."""
+    return isinstance(raw, Mapping) and raw.get("enabled") is False
+
+
 def _is_current(last_sync: str, now: str, reservation_stamp: str | None) -> bool:
     """Kann ein Handy mit diesem letzten Abgleich die Erinnerung noch und in dieser Fassung kennen?"""
     if not is_utc_stamp(last_sync) or last_sync > now:

@@ -639,8 +639,10 @@ Minuten ist kein Inhalt).
   {relay_secret}` tragen (`mobile_reminders.parse_push`, Fremddaten: Unbrauchbares gilt als nicht gesendet, kein
   Fehler); der Handler legt es **nach** der Freigabe der Gerätesperre unter dem Gerät des Tokens ab
   (`MobileContext.relay_store`, `mobile_relay_store.MobileRelayStore`: gehärtet, nur bei Änderung geschrieben, nie
-  im Log). `MobileService.revoke`/`revoke_all` nehmen das Geheimnis heraus und rufen `push_relay.delete_device`
-  (best effort, außerhalb der Sperre, im Worker); `_maintain_keys` räumt Geheimnisse vergessener Geräte lokal ab.
+  im Log). `push: {enabled: false}` heißt „am Handy kommen keine Benachrichtigungen an“ (`push_disabled`, gewinnt gegen
+  ein Geheimnis): der Handler entfernt das abgelegte; ohne `push` ändert sich nichts. `MobileService.revoke`/`revoke_all` nehmen das Geheimnis heraus und rufen `push_relay.delete_device`
+  (best effort, außerhalb der Sperre, im Worker); `_maintain_keys` vergisst zuerst Geräte, deren Kopplung seit über 30 Tagen
+  abgelaufen ist (`MobileStore.prune`, nie bei nicht gelesener Gerätedatei), und räumt danach deren Schlüssel, Geheimnisse und Boxen lokal ab.
   Entfernen der App und Deinstallation löschen die Objekte aller Geräte über `secret_migration.forget_relay`
   (#606, `MobileRelayStore.all_secrets` liest ohne Sperre). Best effort auch hier: ein Handy, das danach
   noch einen Zeitplan sendet, legt sein Objekt neu an (`409 no_subscription`, `pwa/relay-client.js`).

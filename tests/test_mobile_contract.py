@@ -544,6 +544,12 @@ def test_the_relay_secret_of_the_example_request_is_accepted():
     assert parse_push(example) == example["relay_secret"]
 
 
+def test_the_example_request_with_push_switched_off_is_understood():
+    from src.mobile_reminders import push_disabled
+
+    assert push_disabled(load("reminders-contract.json")["request_push_off"]) is True
+
+
 # --- Relay-Abgleich (#358): Naht zwischen Codec und dispatch -------------------------------------
 
 def test_the_relay_request_decoder_yields_what_dispatch_expects():
