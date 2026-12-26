@@ -678,7 +678,9 @@ installiert die App ein verifiziertes Update **nicht sofort**, sondern
 merkt es sich vor (`pending_update_path`/`pending_update_sha256`/
 `pending_update_release_id`, ebenfalls gerätelokal — ein Pfad im `%TEMP%`
 eines anderen Rechners wäre dort sinnlos) und wendet es erst beim nächsten
-regulären Beenden an — nie mitten in der Arbeit.
+regulären Beenden an — nie mitten in der Arbeit. Installiert wird dabei nur,
+wenn die Automatik noch an ist und die vorgemerkte Kennung neuer ist als die
+installierte Version; sonst wird die Datei verworfen.
 
 **Die vorgemerkte Datei trägt ihre Release-Kennung** (Xveyn#176):
 `AutoUpdater.maybe_start` meldet „bereit" nur, wenn `pending_update_release_id`
