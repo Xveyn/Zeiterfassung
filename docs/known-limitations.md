@@ -815,8 +815,9 @@ läuft.
   auch keinen Weg, ein verlorenes Gerät vom Relay aus zu sperren; der Desktop löscht beim Widerruf eines
   Geräts dessen Relay-Objekt (best effort), ebenso beim Entfernen der App und bei der Deinstallation
   (#606); sonst räumt es sich nach 90 Tagen selbst auf. Das gilt nicht für Geräte, die der Desktop nach
-  30 Tagen über den Ablauf hinaus vergisst: ihr Geheimnis wird lokal entfernt, das Objekt verfällt am Relay
-  nach 90 Tagen.
+  30 Tagen über den Ablauf hinaus (also 60 Tage nach dem letzten Abgleich) beim Start der Handy-Erfassung vergisst:
+  ihr Geheimnis wird lokal entfernt, das Objekt verfällt am Relay nach 90 Tagen. Geht die Uhr des Rechners beim Start
+  um Wochen vor, trifft das auch gültige Handys; sie müssen neu koppeln.
 - **Missbrauch ist begrenzt, nicht verhindert:** jede Absender-Adresse darf höchstens 30 Anfragen pro
   Minute stellen (Rate-Limit-Binding, zählt je Cloudflare-Standort und großzügig). Das hält Einzelne vom
   Massenanlegen von Geräten ab. Viele verteilte Adressen können das Tageslimit von 100.000 Anfragen trotzdem

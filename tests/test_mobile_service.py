@@ -1,5 +1,6 @@
 # tests/test_mobile_service.py
 import dataclasses
+import datetime
 import errno
 import http.client
 import json
@@ -737,7 +738,7 @@ def test_shutdown_does_not_wait_for_a_hanging_keyring(tmp_path, ring):
     assert time.time() - started_at < 2
 
 
-def test_a_device_file_that_could_not_be_read_never_costs_the_keys(tmp_path, ring):
+def test_a_device_file_that_could_not_be_read_never_costs_the_keys(tmp_path, ring, monkeypatch):
     # Die Gerätedatei hat eine neuere schema_version (Downgrade) oder war gesperrt: der Store startet
     # read-only und leer. Das ist kein „alle Geräte sind weg“ — die Schlüssel dürfen nicht abgeräumt werden,
     # sonst muss nach dem nächsten normalen Start jedes Handy neu koppeln.
@@ -746,9 +747,12 @@ def test_a_device_file_that_could_not_be_read_never_costs_the_keys(tmp_path, rin
     ctx.keys.put("phone-0001", KEY)
     ctx.keys.migrate()
     assert ctx.devices.read_only and ctx.devices.get_all() == []
+    pruned = []
+    monkeypatch.setattr(ctx.devices, "prune", pruned.append)
 
     service._maintain_keys()
 
+    assert pruned == []
     assert ctx.keys.where() == {"phone-0001": "keyring"} and "mobile:phone-0001" in ring.items
 
 
@@ -878,6 +882,40 @@ def test_maintaining_the_keys_drops_secrets_of_devices_that_no_longer_exist(rela
     service._maintain_keys()
     assert store.known_ids() == {"phone-aaaa", "phone-bbbb"}
     assert calls == []                      # verwaiste Objekte verfallen am Relay von selbst
+
+
+def _expire(ctx, device_id, expires_at):
+    record = ctx.devices.get(device_id)
+    record["expires_at"] = expires_at
+    ctx.devices.save(record)
+
+
+def test_maintaining_the_keys_forgets_long_expired_devices(relay, caplog):
+    service, ctx, store, calls = relay
+    for device_id in ("phone-aaaa", "phone-bbbb"):
+        ctx.keys.put(device_id, bytes(range(32)))
+    _expire(ctx, "phone-aaaa", "2026-01-01T00:00:00Z")
+    seen_by_box_cleanup = []
+    service.set_box_cleanup(
+        lambda ids: seen_by_box_cleanup.append((ids, [r["id"] for r in ctx.devices.get_all()])))
+
+    with caplog.at_level(logging.INFO):
+        service._maintain_keys()
+
+    assert [r["id"] for r in ctx.devices.get_all()] == ["phone-bbbb"]
+    assert ctx.keys.get("phone-aaaa") is None and ctx.keys.get("phone-bbbb") is not None
+    assert store.known_ids() == {"phone-bbbb"}
+    assert seen_by_box_cleanup == [(None, ["phone-bbbb"])]
+    assert calls == []                      # das Objekt am Relay verfällt von selbst
+    assert "1 lange abgelaufene" in caplog.text and "phone-aaaa" not in caplog.text
+
+
+def test_a_recently_expired_device_is_kept(relay):
+    service, ctx, store, _calls = relay
+    _expire(ctx, "phone-aaaa", mobile_pairing.shift(utc_now_iso(), -datetime.timedelta(days=29)))
+    service._maintain_keys()
+    assert ctx.devices.get("phone-aaaa") is not None
+    assert store.known_ids() == {"phone-aaaa", "phone-bbbb"}
 
 
 # --- Testbenachrichtigung (#340) ----------------------------------------------------------------

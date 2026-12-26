@@ -155,7 +155,7 @@ class MobileService:
         self._run(self._maintain_keys)
 
     def _maintain_keys(self) -> None:
-        """Räumt Schlüssel unbekannter Geräte ab, lädt die Schlüsselbund-Schlüssel in den Cache
+        """Vergisst lange abgelaufene Geräte, räumt Schlüssel unbekannter Geräte ab, lädt die Schlüsselbund-Schlüssel in den Cache
         und zieht Datei-Schlüssel in den Schlüsselbund um. Blockiert (Worker). Jede Stufe für
         sich: ein Ausfall hält weder die übrigen noch den Dienst auf; was nicht geladen werden
         konnte, antwortet `503 key_unavailable` und wird beim nächsten Anfrage-Versuch
@@ -182,6 +182,8 @@ class MobileService:
                 steps.append(("relay", lambda: relay_store.retain(
                     [r["id"] for r in self._context.devices.get_all() if not r.get("revoked")])))
             steps.append(("boxes", lambda: self._clean_boxes(None)))
+            # Vor allen anderen Stufen: sie räumen ab, was zu keinem Datensatz mehr gehört.
+            steps.insert(0, ("forget", self._forget_expired))
         for name, step in steps:
             if self._closed:
                 return
@@ -189,6 +191,13 @@ class MobileService:
                 step()
             except Exception:
                 _log.warning("Handy-Erfassung: Schlüssel (%s) nicht bearbeitet", name, exc_info=True)
+
+    def _forget_expired(self) -> None:
+        """Entfernt Geräte, deren Kopplung seit mehr als `mobile_store.FORGET_AFTER` abgelaufen ist."""
+        with self._context.devices_lock:
+            removed = self._context.devices.prune(self._context.now())
+        if removed:
+            _log.info("Handy-Erfassung: %d lange abgelaufene Kopplung(en) vergessen", removed)
 
     @property
     def pair_failures(self) -> int:
