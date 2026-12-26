@@ -690,3 +690,11 @@ def test_a_new_day_is_stamped_now(tmp_path, monkeypatch):
     store.save("2026-10-20", [_slot("13:00", "15:00")])
 
     assert store.get_all_raw()["2026-10-20"]["modified_at"] == DESKTOP_NOW
+
+
+def test_stamp_is_the_last_change_of_a_living_day(store):
+    store.save("2026-07-02", [{"start": "09:00", "end": "17:00", "kategorie": "A"}])
+    assert store.stamp("2026-07-02") == store.get_all_raw()["2026-07-02"]["modified_at"] != ""
+    assert store.stamp("2026-07-03") == ""
+    store.delete("2026-07-02")
+    assert store.stamp("2026-07-02") == ""

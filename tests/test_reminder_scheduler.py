@@ -105,16 +105,16 @@ _RES = {"2026-07-02": {"slots": [{"start": "09:00", "end": "17:00", "kategorie":
 def test_no_toast_when_the_phone_covers_the_reservation_reminder():
     tray = _FakeTray()
     asked = []
-    sched = _make_covered(_RES, {}, tray, lambda kind: (asked.append(kind), True)[1])
+    sched = _make_covered(_RES, {}, tray, lambda *args: (asked.append(args), True)[1])
     fired = sched.poll(_now(16, 50))
     assert len(fired) == 1 and tray.messages == []
-    assert asked == ["reservation"]
+    assert asked == [("reservation", "2026-07-02")]
 
 
 def test_a_covered_reminder_is_still_marked_so_it_does_not_come_back_later():
     tray = _FakeTray()
     covered = {"on": True}
-    sched = _make_covered(_RES, {}, tray, lambda kind: covered["on"])
+    sched = _make_covered(_RES, {}, tray, lambda *_args: covered["on"])
     sched.poll(_now(16, 50))
     covered["on"] = False                       # das Handy fällt aus der Deckung
     assert sched.poll(_now(16, 55)) == []
@@ -123,7 +123,7 @@ def test_a_covered_reminder_is_still_marked_so_it_does_not_come_back_later():
 
 def test_the_toast_comes_when_the_phone_does_not_cover():
     tray = _FakeTray()
-    sched = _make_covered(_RES, {}, tray, lambda kind: False)
+    sched = _make_covered(_RES, {}, tray, lambda *_args: False)
     sched.poll(_now(16, 50))
     assert len(tray.messages) == 1
 

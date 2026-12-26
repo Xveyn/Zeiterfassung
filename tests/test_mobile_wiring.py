@@ -135,3 +135,4 @@ def test_both_reminder_schedulers_ask_the_app_whether_the_phone_covers_them():
     body = ast.get_source_segment(source, _function("_phone_covers"))
     assert "self._relay_store.known_ids()" in body
     assert 'r.get("revoked")' in body
+    assert 'r["last_seen"]' in body and "self.reservation_store.stamp(" in body

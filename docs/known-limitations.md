@@ -832,9 +832,12 @@ läuft.
   Abgleich den Plan korrigiert (das Handy weiß es vorher nicht). Die Erlaubnis für Benachrichtigungen
   gilt je Gerät und Browser.
 - **Der Desktop-Toast entfällt nur mit Sicherheit:** „Toast am Desktop unterdrücken“ greift nur, wenn das
-  Handy die Erinnerung bekommt (Schalter an, Art angehakt, ein gekoppeltes Gerät mit bekanntem Relay-Geheimnis).
-  Ob das Handy sie wirklich anzeigt (Berechtigung, Browser offen, Energiesparmodus), weiß der Desktop nicht;
-  deshalb ist das Unterdrücken standardmäßig aus.
+  Handy die Erinnerung haben kann (Schalter an, Art angehakt, ein gekoppeltes Gerät mit bekanntem Relay-Geheimnis,
+  letzter Abgleich höchstens 14 Tage her und nach der letzten Änderung der Reservierung). Im Zweifel melden sich
+  beide. Ob der Zeitplan den Relay erreicht hat und das Handy die Meldung wirklich anzeigt (Energiesparmodus,
+  Berechtigung seit dem letzten Abgleich entzogen), weiß der Desktop nicht; deshalb ist das Unterdrücken
+  standardmäßig aus. Geänderte Erinnerungs-Einstellungen am Desktop kennt das Handy erst nach dem nächsten Abgleich,
+  und eine Reservierung, die der Kalender-Abgleich mit einem älteren Stempel nachträgt, gilt als bekannt.
 - **Die Testbenachrichtigung prüft nur die Zustellung:** sie zeigt, dass Relay, Push-Dienst und Service Worker das Handy erreichen, nicht dass ein Zeitplan angekommen ist. Pro Gerät höchstens alle 10 Sekunden. Gegen einen Relay, der noch nicht neu ausgerollt wurde, meldet sie „Der Relay kennt den Test noch nicht“ — erst `wrangler deploy`, dann Web-App und Desktop.
 - **Nur Push-Dienste der Browser:** der Relay sendet nur an FCM, Mozilla, Apple und Windows (Liste in
   `relay/src/validate.js`). Ein neuer Dienst wird dort eingetragen.

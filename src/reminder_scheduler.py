@@ -26,9 +26,10 @@ class ReminderScheduler:
         self._reservation_store = reservation_store
         self._get_tray = get_tray
         self._now = now_provider
-        # `phone_covers(kind)` (#331): wahr, wenn das Handy diese Erinnerung sicher bekommt und der
-        # Toast entfallen darf. Ohne die Angabe kommt der Toast immer.
-        self._phone_covers = phone_covers or (lambda kind: False)
+        # `phone_covers(kind, date_str)` (#331): wahr, wenn das Handy diese Erinnerung haben kann und
+        # der Toast entfallen darf; `date_str` ist der Tag der Reservierung, an der sie hängt.
+        # Ohne den Rückruf kommt der Toast immer.
+        self._phone_covers = phone_covers or (lambda kind, date_str=None: False)
         self._after_id = None
         self._fired = set()
         self._fired_date = None
@@ -86,7 +87,7 @@ class ReminderScheduler:
         for rem in due:
             # Auch ein vom Handy abgedeckter Reminder gilt als gefeuert: fiele die Deckung später
             # weg, käme der Toast sonst nachträglich für einen längst gemeldeten Termin.
-            if not self._phone_covers("reservation"):
+            if not self._phone_covers("reservation", today):
                 tray.notify(_toast_text(rem))
             self._fired.add(rem.key)
         return due

@@ -330,6 +330,14 @@ class ReservationStore:
                 return None
             return self._user_shape(entry)
 
+    def stamp(self, date_str: str) -> str:
+        """`modified_at` eines lebenden Tages, sonst `""`."""
+        with self._lock:
+            entry = self._data.get(date_str)
+            if entry is None or entry.get("deleted"):
+                return ""
+            return str(entry.get("modified_at") or "")
+
     def save(self, date_str: str, slots: list[Slot]) -> None:
         """Legt die Reservierungs-Slots eines Tages an oder überschreibt sie.
 
