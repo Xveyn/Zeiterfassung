@@ -203,7 +203,7 @@ def test_the_sync_request_example_has_the_shape_the_phone_sends(tmp_path):
     # `reservations`/`settings`/`sick` sendet die PWA nur mit nicht übertragenen Reservierungen, geändertem
     # Kategorien-Block bzw. geänderten Krankheitstagen; die Form prüft der JS-Test (`sync.test.js`), und dass
     # der Desktop sie liest, `test_the_live_request_example_carries_…`.
-    assert (set(sent) == set(example) - {"reservations", "settings", "sick"}
+    assert (set(sent) == set(example) - {"push", "reservations", "settings", "sick"}
             and sent["protocol"] == example["protocol"] == 2)
 
 

@@ -143,3 +143,14 @@ test('an update reload waits until the history steps of closed dialogs have arri
   const views = readFileSync(new URL('../views.js', import.meta.url), 'utf8');
   assert.match(views, /export function historySettled\(\) \{\n {2}return dialogHistory === null \? Promise\.resolve\(\) : dialogHistory\.settled\(\);\n\}/);
 });
+
+test('the sync asks the browser whether notifications are active, and never waits long for the answer', () => {
+  assert.match(source, /client\.setPushProbe\(async \(\) => \(await capped\(\(\) => this\.pushState\(\)\)\) === 'on'\)/);
+});
+
+test('switching off tells the desktop at once, but unpairing (which also switches off) starts no sync', () => {
+  const setPush = /setPush: async \(on\) => \{([\s\S]*?)\n {6}\},/.exec(source);
+  assert.ok(setPush, 'setPush fehlt');
+  assert.match(setPush[1], /await this\.disablePush\(\);\s*this\.trigger\('manual'\)/);
+  assert.doesNotMatch(method('async disablePush'), /trigger\(/);
+});

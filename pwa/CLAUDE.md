@@ -972,8 +972,12 @@ fällig wird. Deshalb:
 **Testbenachrichtigung (#340).** Im Abschnitt „Benachrichtigungen“ (nur im Zustand `on` mit Relay-Geheimnis) sendet „Testbenachrichtigung senden“ über `RelayClient.sendTest` (`POST /v1/test`) sofort einen Push, ohne den Zeitplan anzufassen. Der Relay schickt die feste, unverschlüsselte Nutzlast `TEST_PAYLOAD` (`push-message.js`, ein Test hält sie gleich der des Relays, s. `relay/CLAUDE.md`); der Service Worker erkennt sie **vor** dem Entschlüsseln und zeigt `describeTest()`, eine ältere Web-App zeigt die allgemeine Benachrichtigung. Das Ergebnis steht als Text im Abschnitt (`testResultText`, gleiche Texte wie am Desktop, `tab_rules.test_push_text`). Die `RelayError`-Arten der Testroute: `gone`, `too_soon`, `rate_limited`, `unknown_route` (alter Relay), `push_failed`; die beiden `429` trennt der Fehlercode im Body. Bei `push_failed` trägt `RelayError.cause` die Ursache aus dem Body (Status des Push-Dienstes, `network`, `build`), `testResultText(kind, cause)` hängt sie an („… nicht angenommen (Antwort 403).“; #473).
 
 **Feature-Erkennung.** Ohne `reminders` in der Antwort (älterer Desktop) plant die PWA keine Reservierungs- und
-Sende-Erinnerungen und schickt dem Desktop kein Relay-Geheimnis: die Anfrage trägt `push: {relay_secret}` nur, wenn die
-letzte Antwort einen `reminders`-Block hatte. Hat der Desktop die Erinnerungen fürs Handy aus, kommt der Block leer
+Sende-Erinnerungen und schickt dem Desktop keinen Teil `push`: den trägt die Anfrage (nur im ersten Päckchen) erst, wenn die
+letzte Antwort einen `reminders`-Block hatte. Er ist `{relay_secret}`, wenn Benachrichtigungen wirklich ankommen
+(`pushState()` ist `on`), sonst `{enabled: false}`, auch wenn der Browser sie sperrt oder nicht binnen 2 s antwortet: der
+Desktop vergisst dann das Geheimnis und unterdrückt seine Toasts nicht mehr. `SyncClient` fragt über `setPushProbe`. Das
+Ausschalten stößt danach einen Abgleich an, aber in `setPush`, nicht in `disablePush`: das ruft auch das Trennen, und dort
+ersetzte ein Abgleich die Abmeldung in der Relay-Box. Hat der Desktop die Erinnerungen fürs Handy aus, kommt der Block leer
 (`reservation.enabled` und `send.enabled` falsch): das Geheimnis geht hinaus, geplant wird daraus nichts. Die Erinnerungen
 von Check-in & Check-out hängen an keinem von beiden: sie plant und sendet das Handy auch ohne Block oder mit leerem
 (s. „Check-in & Check-out“). Gegenstück am Desktop:

@@ -1223,6 +1223,18 @@ test('a rejected sick day is marked as rejected, not a work day of the same date
   assert.deepEqual(Object.keys(store.snapshotSick().sick), ['2026-10-06']);
 });
 
+test('the push part goes out only with the first chunk', async () => {
+  const { store, client, fetchFn } = await make();
+  const empty = { entries: {}, versions: {}, reservations: {}, reservationVersions: {} };
+  await store.applyResponse(parseSyncResponse(withReminders(REMINDERS)), empty, '2026-10-08');
+  await store.setMeta({ token: 'T0' });
+  for (let i = 0; i < 401; i += 1) {
+    await store.saveDay(new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10), [SLOT]);
+  }
+  await client.sync();
+  assert.deepEqual(fetchFn.calls.map((call) => 'push' in call.plain), [true, false]);
+});
+
 test('sick days go out only with the first chunk', async () => {
   const { store, client, fetchFn } = await make();
   await store.setMeta({ sick_capable: true });
@@ -1498,20 +1510,33 @@ async function pushOf(setup) {
   const empty = { entries: {}, versions: {}, reservations: {}, reservationVersions: {} };
   await store.applyResponse(parseSyncResponse(withReminders(setup.block)), empty, '2026-10-08');
   await store.setMeta({ token: 'T0', last_pull_at: '', relay_secret: setup.secret });
+  if (setup.probe) client.setPushProbe(setup.probe);
   await client.sync();
   return fetchFn.calls[0].plain;
 }
 
 test('the relay secret goes to the desktop only after it has sent a reminders block', async () => {
   const secret = fixture('reminders-contract.json').request_push.relay_secret;
-  assert.deepEqual((await pushOf({ block: REMINDERS, secret })).push, { relay_secret: secret });
-  assert.ok(!('push' in await pushOf({ block: undefined, secret })));
-  assert.ok(!('push' in await pushOf({ block: REMINDERS, secret: '' })));
+  const probe = async () => true;
+  assert.deepEqual((await pushOf({ block: REMINDERS, secret, probe })).push, { relay_secret: secret });
+  assert.ok(!('push' in await pushOf({ block: undefined, secret, probe })));
 });
 
-test('the request before the reminders had no push field and the live example still has none', () => {
+test('a phone without active notifications says so instead of sending its secret', async () => {
+  const contract = fixture('reminders-contract.json');
+  const secret = contract.request_push.relay_secret;
+  const off = contract.request_push_off;
+  const failing = async () => { throw new Error('gesperrt'); };
+  assert.deepEqual((await pushOf({ block: REMINDERS, secret, probe: async () => false })).push, off);
+  assert.deepEqual((await pushOf({ block: REMINDERS, secret, probe: failing })).push, off);
+  assert.deepEqual((await pushOf({ block: REMINDERS, secret })).push, off);
+  assert.deepEqual((await pushOf({ block: REMINDERS, secret: '', probe: async () => true })).push, off);
+  assert.ok(!('push' in await pushOf({ block: undefined, secret, probe: async () => false })));
+});
+
+test('the request before the reminders had no push field, the live example says it is off', () => {
   assert.ok(!('push' in fixture('compat/sync-request-pre-reminders.json')));
-  assert.ok(!('push' in fixture('sync-request.json')));
+  assert.deepEqual(fixture('sync-request.json').push, fixture('reminders-contract.json').request_push_off);
 });
 
 // --- Abgleich über den Relay (#358) -------------------------------------------------------------

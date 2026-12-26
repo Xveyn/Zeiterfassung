@@ -83,6 +83,7 @@ class App {
     this.root = root;
     this.store = store;
     this.client = client;
+    client.setPushProbe(async () => (await capped(() => this.pushState())) === 'on');
     this.screen = 'week';
     this.anchor = localIsoDate(new Date());
     this.online = navigator.onLine !== false;
@@ -937,7 +938,12 @@ class App {
       testPush: () => this.sendTestPush(),
       persist: () => this.askPersistentStorage(),
       setPush: async (on) => {
-        if (on) await this.enablePush(); else await this.disablePush();
+        if (on) {
+          await this.enablePush();
+        } else {
+          await this.disablePush();
+          this.trigger('manual');                       // der Desktop zeigt seine Toasts wieder selbst
+        }
         return this.pushModelNow();
       },
       watchPush: (fn) => {
