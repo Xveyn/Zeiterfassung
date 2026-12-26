@@ -154,3 +154,7 @@ test('switching off tells the desktop at once, but unpairing (which also switche
   assert.match(setPush[1], /await this\.disablePush\(\);\s*this\.trigger\('manual'\)/);
   assert.doesNotMatch(method('async disablePush'), /trigger\(/);
 });
+
+test('a renewed subscription is reported to the desktop, which was told "off" meanwhile', () => {
+  assert.match(method('async sendPushPlan'), /if \(state === 'on'\) this\.trigger\('manual'\)/);
+});

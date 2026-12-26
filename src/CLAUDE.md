@@ -642,15 +642,18 @@ Minuten ist kein Inhalt).
   im Log). `push: {enabled: false}` heißt „am Handy kommen keine Benachrichtigungen an“ (`push_disabled`, gewinnt gegen
   ein Geheimnis): der Handler entfernt das abgelegte; ohne `push` ändert sich nichts. `MobileService.revoke`/`revoke_all` nehmen das Geheimnis heraus und rufen `push_relay.delete_device`
   (best effort, außerhalb der Sperre, im Worker); `_maintain_keys` vergisst zuerst Geräte, deren Kopplung seit über 30 Tagen
-  abgelaufen ist (`MobileStore.prune`, nie bei nicht gelesener Gerätedatei), und räumt danach deren Schlüssel, Geheimnisse und Boxen lokal ab.
+  abgelaufen ist (`MobileStore.prune`, nie bei nicht gelesener Gerätedatei), und räumt danach deren Schlüssel, Geheimnisse und Boxen ab
+  (die Boxen auch am Relay).
   Entfernen der App und Deinstallation löschen die Objekte aller Geräte über `secret_migration.forget_relay`
   (#606, `MobileRelayStore.all_secrets` liest ohne Sperre). Best effort auch hier: ein Handy, das danach
   noch einen Zeitplan sendet, legt sein Objekt neu an (`409 no_subscription`, `pwa/relay-client.js`).
   **Testbenachrichtigung (#340):** `MobileService.send_test(device_id)` ruft `push_relay.send_test` mit dem Relay-Geheimnis des Geräts (`no_secret` ohne eins, bei widerrufenen oder unbekannten Geräten; `can_test` liest nur Speicher und darf im UI-Thread laufen). Der Relay sendet bei `POST /v1/test` sofort die feste Nutzlast, ohne den Zeitplan des Handys anzufassen (10 s Abkühlzeit je Gerät, `relay/CLAUDE.md`); Knopf und Ergebnistext im Reiter „Mobil“ (`tab_mobile._test`, Worker über den Runner, Texte `tab_rules.test_push_text`). Ein Relay vor #340 antwortet `404`: `unknown_route`. Bei `push_failed` nennt der Relay die Ursache (`cause`), `push_relay.send_test` liefert sie als `push_failed:<Status|network|build>` und `test_push_text` macht den Text daraus (#473).
   Die Einstellungen `mobile_push_enabled`/`_reservation`/`_send`/`_suppress_toast` sind gerätelokal. Der Desktop-Toast
   entfällt nur, wenn `App._phone_covers` (Speicher, UI-Thread) wahr liefert; dazu verlangt
-  `mobile_reminders.phone_covers` einen Abgleich, der höchstens `COVER_DAYS` (14, gleich `WINDOW_AHEAD_DAYS` und
-  `HORIZON_DAYS` der PWA) alt ist und nicht vor dem `modified_at` der Reservierung liegt (`ReservationStore.stamp`) — beide Scheduler markieren einen
+  `mobile_reminders.phone_covers` einen Abgleich, der höchstens `COVER_DAYS` (14, gleich `HORIZON_DAYS` der PWA) alt
+  ist (`last_pull_at`, nicht `last_seen`: das setzt schon das Koppeln) und nicht vor der letzten Änderung der Reservierung
+  und, bei der Reservierungs-Erinnerung, der Ist-Zeit des Tages liegt (`ReservationStore.stamp`; `save` lässt den Stempel
+  eines unveränderten Tages stehen) — beide Scheduler markieren einen
   abgedeckten Termin trotzdem als gefeuert.
   `build_response` ist rein: Fenster `[heute − Fenster, heute + WINDOW_AHEAD_DAYS]` (14 Tage nach vorn, nicht im Budget; gewährt über `grant_window`, vom Budget `fit_window` gekürzt, #250/#292; mit `capacity` (Relay, #538) ist das Budget höchstens `capacity` minus der Größe aller übrigen Teile — gemessen am Fenster mit voller Länge für Konflikte und Krankheitstage, also eine obere Schranke —, nie unter dem Standardfenster) plus gesendete Tage, offene Eintrags-Konflikte
   mit Gerätenamen aus der Registry, alle Slots über `storage.sanitize_slot`. `on_change` ruft die Route

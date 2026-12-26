@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any, Literal
 
 from src.send_reminder import upcoming_send_times
@@ -23,8 +23,8 @@ from src.time_utils import is_utc_stamp, local_date_of_iso
 RELAY_SECRET_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 DEFAULT_MINUTES_BEFORE = 15
 MAX_MINUTES_BEFORE = 1440
-# So viele Kalendertage nach dem letzten Abgleich gilt eine Erinnerung als abgedeckt: weiter reichen weder die
-# übertragenen Reservierungen (`mobile_sync.WINDOW_AHEAD_DAYS`) noch der Plan des Handys (`HORIZON_DAYS`).
+# So viele Kalendertage nach dem letzten Abgleich gilt eine Erinnerung als abgedeckt: weiter voraus plant das
+# Handy nicht (`HORIZON_DAYS` in `pwa/reminders-plan.js`).
 COVER_DAYS = 14
 
 
@@ -104,7 +104,14 @@ def push_disabled(raw: object) -> bool:
     return isinstance(raw, Mapping) and raw.get("enabled") is False
 
 
-def _is_current(last_sync: str, now: str, reservation_stamp: str | None) -> bool:
+def sync_times(devices: Iterable[Mapping[str, Any]], relay_device_ids: Collection[str]) -> list[str]:
+    """Letzter Abgleich der Handys, die Benachrichtigungen bekommen: nicht widerrufen, Relay-Geheimnis
+    bekannt. Nicht `last_seen`: das setzt schon das Koppeln, und da kennt das Handy noch nichts."""
+    return [str(device["last_pull_at"]) for device in devices
+            if not device.get("revoked") and device["id"] in relay_device_ids]
+
+
+def _is_current(last_sync: str, now: str, stamps: Collection[str]) -> bool:
     """Kann ein Handy mit diesem letzten Abgleich die Erinnerung noch und in dieser Fassung kennen?"""
     if not is_utc_stamp(last_sync) or last_sync > now:
         return False
@@ -112,26 +119,25 @@ def _is_current(last_sync: str, now: str, reservation_stamp: str | None) -> bool
     if synced is None or today is None or (today - synced).days > COVER_DAYS:
         return False
     # Gleichstand zählt als bekannt: eine vom Handy übertragene Änderung trägt den Zeitpunkt des Abgleichs.
-    return reservation_stamp is None or (is_utc_stamp(reservation_stamp) and reservation_stamp <= last_sync)
+    return all(is_utc_stamp(stamp) and stamp <= last_sync for stamp in stamps)
 
 
 def phone_covers(settings: Settings, last_syncs: Collection[str],
                  kind: Literal["reservation", "send"], *, now: str,
-                 reservation_stamp: str | None = None) -> bool:
+                 stamps: Collection[str] = ()) -> bool:
     """Darf der Desktop-Toast dieser Art entfallen? Nur, wenn ein Handy die Erinnerung nach allem,
     was der Desktop weiß, haben kann: Schalter und „Toast unterdrücken“ an, die Art angehakt
-    (Reservierungen dafür eingeschaltet) und ein Abgleich, der jung genug ist und die letzte
-    Änderung der Reservierung kennt. Schlimmstenfalls zwei Meldungen, nie keine.
+    (Reservierungen dafür eingeschaltet) und ein Abgleich, der jung genug ist und alles kennt,
+    woran die Erinnerung hängt. Schlimmstenfalls zwei Meldungen, nie keine.
 
-    `last_syncs`: `last_seen` der gekoppelten Handys mit bekanntem Relay-Geheimnis; `now` und
-    `reservation_stamp` (`modified_at`) sind UTC-Stempel. `None` heißt „hängt an keiner
-    Reservierung“ und gilt nur für die monatliche Sende-Erinnerung."""
+    `last_syncs` liefert `sync_times`; `now` und `stamps` (`modified_at` der Reservierung und der
+    Ist-Zeit) sind UTC-Stempel. Ohne Stempel geht nur die monatliche Sende-Erinnerung."""
     if not (settings.get("mobile_push_enabled") and settings.get("mobile_push_suppress_toast")):
         return False
     if kind == "reservation":
-        if reservation_stamp is None:
+        if not stamps:
             return False
         ticked = settings.get("mobile_push_reservation") and settings.get("reservations_enabled")
     else:
         ticked = settings.get("mobile_push_send")
-    return bool(ticked) and any(_is_current(sync, now, reservation_stamp) for sync in last_syncs)
+    return bool(ticked) and any(_is_current(sync, now, stamps) for sync in last_syncs)

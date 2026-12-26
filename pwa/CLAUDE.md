@@ -977,7 +977,7 @@ letzte Antwort einen `reminders`-Block hatte. Er ist `{relay_secret}`, wenn Bena
 (`pushState()` ist `on`), sonst `{enabled: false}`, auch wenn der Browser sie sperrt oder nicht binnen 2 s antwortet: der
 Desktop vergisst dann das Geheimnis und unterdrückt seine Toasts nicht mehr. `SyncClient` fragt über `setPushProbe`. Das
 Ausschalten stößt danach einen Abgleich an, aber in `setPush`, nicht in `disablePush`: das ruft auch das Trennen, und dort
-ersetzte ein Abgleich die Abmeldung in der Relay-Box. Hat der Desktop die Erinnerungen fürs Handy aus, kommt der Block leer
+ersetzte ein Abgleich die Abmeldung in der Relay-Box. Auch ein still erneuertes Abo stößt einen an. Hat der Desktop die Erinnerungen fürs Handy aus, kommt der Block leer
 (`reservation.enabled` und `send.enabled` falsch): das Geheimnis geht hinaus, geplant wird daraus nichts. Die Erinnerungen
 von Check-in & Check-out hängen an keinem von beiden: sie plant und sendet das Handy auch ohne Block oder mit leerem
 (s. „Check-in & Check-out“). Gegenstück am Desktop:

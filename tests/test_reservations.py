@@ -698,3 +698,34 @@ def test_stamp_is_the_last_change_of_a_living_day(store):
     assert store.stamp("2026-07-03") == ""
     store.delete("2026-07-02")
     assert store.stamp("2026-07-02") == ""
+
+
+def test_saving_an_unchanged_day_keeps_its_stamp(tmp_path):
+    path = tmp_path / "res.json"
+    slot = {"start": "09:00", "end": "17:00", "kategorie": "A", "send_reminder_minutes": 10}
+    path.write_text(json.dumps({"2026-07-02": {
+        "slots": [{**slot, "gcal_event_id": "ev"}], "modified_at": "2026-07-01T08:00:00Z", "deleted": False}}),
+        encoding="utf-8")
+    store = ReservationStore(str(path))
+    store.save("2026-07-02", [slot])
+    assert store.stamp("2026-07-02") == "2026-07-01T08:00:00Z"
+    assert store.get_all_raw()["2026-07-02"]["slots"][0]["gcal_event_id"] == "ev"
+    store.save("2026-07-02", [{**slot, "end": "16:00"}])
+    assert store.stamp("2026-07-02") > "2026-07-01T08:00:00Z"
+
+
+def test_saving_the_same_slots_again_after_a_deletion_is_a_change(store):
+    slot = {"start": "09:00", "end": "17:00", "kategorie": "A"}
+    store.save("2026-07-02", [slot])
+    store.delete("2026-07-02")
+    deleted_at = store.get_all_raw()["2026-07-02"]["modified_at"]
+    store.save("2026-07-02", [slot])
+    assert store.stamp("2026-07-02") > deleted_at
+
+
+def test_an_unchanged_save_is_written_again_after_a_failed_one(store):
+    slot = {"start": "09:00", "end": "17:00", "kategorie": "A"}
+    with mock.patch.object(store, "_save_to_disk", side_effect=OSError("voll")), pytest.raises(OSError):
+        store.save("2026-07-02", [slot])
+    store.save("2026-07-02", [slot])
+    assert ReservationStore(store.filepath).get("2026-07-02") is not None

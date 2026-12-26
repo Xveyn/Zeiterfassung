@@ -12,8 +12,8 @@ Erinnerung kennt, zählt nicht. In vier Fällen meldet sich deshalb niemand:
    Schlüssel und Relay-Geheimnis bleiben für immer.
 2. **Benachrichtigungen am Handy ausgeschaltet.** Die Web-App schickt das Geheimnis weiter mit
    (`pwa/sync.js`), auch wenn sie nur im Browser gesperrt wurden.
-3. **Web-App länger als 14 Tage nicht geöffnet.** Reservierungen reisen nur bis 14 Tage voraus
-   (`WINDOW_AHEAD_DAYS`), und weiter plant das Handy auch nicht (`HORIZON_DAYS`).
+3. **Web-App länger als 14 Tage nicht geöffnet.** Weiter als 14 Tage voraus plant das
+   Handy nicht (`HORIZON_DAYS`).
 4. **Reservierung am Desktop nach dem letzten Abgleich angelegt oder geändert.** Das Handy kennt sie nicht.
 
 ## Ziel
@@ -25,7 +25,7 @@ Es gilt die Zusage aus `phone_covers`: schlimmstenfalls zwei Meldungen, nie kein
 - **A: nur Fall 1 und 2.** Kleinster Umbau; Fall 3 und 4 bleiben, `prune` greift erst 60 Tage nach dem
   letzten Abgleich.
 - **B: A plus Frische-Prüfung am Desktop (gewählt).** Braucht nur Werte, die der Desktop schon hat
-  (`last_seen` des Geräts, `modified_at` der Reservierung). Preis: gelegentlich eine doppelte Meldung.
+  (`last_pull_at` des Geräts, `modified_at` der Reservierung). Preis: gelegentlich eine doppelte Meldung.
 - **C: das Handy bestätigt jeden Termin.** Genauer, aber neue Daten auf beiden Seiten; s. „Mögliche Erweiterung“.
 
 ## Verhalten
@@ -34,17 +34,18 @@ Es gilt die Zusage aus `phone_covers`: schlimmstenfalls zwei Meldungen, nie kein
 
 Ein Handy deckt eine Erinnerung nur ab, wenn alle bisherigen Bedingungen gelten und zusätzlich:
 
-- der letzte Abgleich (`last_seen`) höchstens `COVER_DAYS` = 14 Kalendertage zurückliegt, gerechnet in Ortszeit;
+- der letzte Abgleich (`last_pull_at`) höchstens `COVER_DAYS` = 14 Kalendertage zurückliegt, gerechnet in Ortszeit;
 - bei Erinnerungen, die an einer Reservierung hängen (Reservierungs-Erinnerung, Sende-Erinnerung am
-  markierten Slot): `modified_at` der Reservierung nicht nach `last_seen` liegt. Gleichstand zählt als
-  bekannt: eine vom Handy übertragene Änderung trägt denselben Zeitpunkt wie der Abgleich.
+  markierten Slot): `modified_at` der Reservierung nicht nach dem letzten Abgleich liegt, bei der
+  Reservierungs-Erinnerung ebenso das der Ist-Zeit des Tages (eine erfasste Kategorie nimmt ihre Erinnerung
+  heraus). Unverändertes Speichern hebt den Stempel nicht. Gleichstand zählt als bekannt: eine vom Handy übertragene Änderung trägt denselben Zeitpunkt wie der Abgleich.
 
 Ein unlesbarer oder in der Zukunft liegender Zeitpunkt gilt als „nicht abgedeckt“. Bei mehreren Handys
 genügt eines, das alles erfüllt. Die 14 Tage gelten auch für die monatliche Sende-Erinnerung, obwohl deren
 Zeitpunkte 62 Tage voraus reisen: eine Regel statt zweier.
 
-Die Entscheidung bleibt Tk-frei in `mobile_reminders.phone_covers`, mit den Geräten samt `last_seen`, der
-Uhrzeit und dem Stempel der Reservierung als Argumenten. Die Scheduler reichen den Stempel durch. Gelesen
+Die Entscheidung bleibt Tk-frei in `mobile_reminders.phone_covers`, mit den
+Abgleichszeiten der Geräte, der Uhrzeit und den Stempeln als Argumenten. Die Scheduler reichen den Tag durch. Gelesen
 wird weiter nur Speicher (UI-Thread). Ein abgedeckter Termin gilt wie bisher als gefeuert.
 
 ### 2. Das Handy meldet „aus“

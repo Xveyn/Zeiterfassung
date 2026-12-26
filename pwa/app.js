@@ -503,7 +503,10 @@ class App {
             logFailure('Benachrichtigungen erneuern', error);
             return 'failed';
           });
-          if (renewed === 'renewed') state = await this.pushState();
+          if (renewed === 'renewed') {
+            state = await this.pushState();
+            if (state === 'on') this.trigger('manual');   // ein Abgleich seit dem Verlust meldete dem Desktop „aus“
+          }
         }
       }
       const result = await syncPushPlan({

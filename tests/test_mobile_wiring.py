@@ -130,9 +130,23 @@ def test_the_relay_store_is_built_in_main_and_reaches_the_mobile_context():
 
 
 def test_both_reminder_schedulers_ask_the_app_whether_the_phone_covers_them():
-    source = UI.read_text(encoding="utf-8")
-    assert source.count("phone_covers=self._phone_covers") == 2
-    body = ast.get_source_segment(source, _function("_phone_covers"))
-    assert "self._relay_store.known_ids()" in body
-    assert 'r.get("revoked")' in body
-    assert 'r["last_seen"]' in body and "self.reservation_store.stamp(" in body
+    assert UI.read_text(encoding="utf-8").count("phone_covers=self._phone_covers") == 2
+
+
+def test_a_reservation_reminder_also_depends_on_the_recorded_time_of_the_day(monkeypatch):
+    from types import SimpleNamespace
+
+    from src import ui
+
+    asked = []
+    monkeypatch.setattr(ui, "phone_covers", lambda *_args, **kwargs: asked.append(kwargs["stamps"]))
+    app = SimpleNamespace(
+        settings=None, _relay_store=SimpleNamespace(known_ids=lambda: {"a"}),
+        _mobile=SimpleNamespace(list_devices=lambda: []),
+        reservation_store=SimpleNamespace(stamp=lambda date: f"R {date}"),
+        storage=SimpleNamespace(get_all_raw=lambda: {"2026-07-02": {"modified_at": "E", "deleted": True}}))
+    ui.App._phone_covers(app, "reservation", "2026-07-02")
+    ui.App._phone_covers(app, "reservation", "2026-07-03")
+    ui.App._phone_covers(app, "send", "2026-07-02")
+    ui.App._phone_covers(app, "send")
+    assert asked == [["R 2026-07-02", "E"], ["R 2026-07-03"], ["R 2026-07-02"], []]

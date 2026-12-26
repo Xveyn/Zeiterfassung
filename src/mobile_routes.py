@@ -519,8 +519,8 @@ def _file_relay_secret(ctx: MobileContext, device_id: str, secret: str | None, *
                        disabled: bool) -> None:
     """Legt das Relay-Geheimnis des Handys beim Gerät ab (nur bei einer Änderung schreibt der
     Speicher) oder entfernt es, wenn dort keine Benachrichtigungen mehr ankommen (`disabled`): ohne
-    Geheimnis deckt das Gerät keinen Desktop-Toast ab. Das Objekt am Relay löscht das Handy selbst. Der Abgleich ist angewendet: scheitert das Ablegen, geht es im nächsten Abgleich
-    erneut, und der Abgleich selbst darf deshalb nicht scheitern."""
+    Geheimnis deckt das Gerät keinen Desktop-Toast ab. Das Objekt am Relay löscht das Handy selbst.
+    Der Abgleich ist angewendet und darf an der Ablage nicht scheitern; der nächste holt sie nach."""
     if ctx.relay_store is None or not (secret or disabled):
         return
     try:
@@ -530,7 +530,8 @@ def _file_relay_secret(ctx: MobileContext, device_id: str, secret: str | None, *
             ctx.relay_store.set(device_id, secret)
     except Exception:
         # Ohne Geheimnis im Log: es steht nur im Ausnahmetext des Speichers, nicht hier.
-        _log.warning("Relay-Geheimnis von Gerät %s konnte nicht abgelegt werden", device_id,
+        _log.warning("Relay-Geheimnis von Gerät %s konnte nicht %s werden", device_id,
+                     "entfernt" if disabled else "abgelegt",
                      exc_info=False)
 
 

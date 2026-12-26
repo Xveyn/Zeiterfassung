@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-27-handy-erinnerung-deckung-design.md`
 
+**Nach dem Review geändert:** `phone_covers` nimmt `stamps` statt `reservation_stamp` (die Ist-Zeit des Tages zählt mit), der letzte Abgleich ist `last_pull_at` (`sync_times`), und `ReservationStore.save` lässt den Stempel eines unveränderten Tages stehen. Maßgeblich ist die Spec.
+
 ## Global Constraints
 
 - Schlimmstenfalls zwei Meldungen, nie keine: unlesbar, unbekannt oder in der Zukunft heißt „nicht abgedeckt“.
