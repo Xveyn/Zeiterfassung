@@ -271,3 +271,16 @@ def test_the_active_log_file_is_the_one_written_to(tmp_path, isolated_logging):
     path = setup_logging(str(tmp_path), console=False)
 
     assert active_log_file() == path
+
+
+@pytest.mark.parametrize("name", [
+    "requests_oauthlib.oauth2_session", "oauthlib.oauth2", "google_auth_oauthlib.flow"])
+def test_oauth_libraries_never_log_tokens_even_on_debug(
+        tmp_path, isolated_logging, monkeypatch, name):
+    monkeypatch.setenv("ZEITERFASSUNG_LOG_LEVEL", "DEBUG")
+    log_path = setup_logging(str(tmp_path), console=False)
+    logging.getLogger(name).info("Obtained token %s.", "geheim-123")
+    logging.getLogger(name).warning("sichtbar")
+    content = _logged(log_path)
+    assert "geheim-123" not in content
+    assert "sichtbar" in content

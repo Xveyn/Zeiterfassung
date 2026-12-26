@@ -27,20 +27,23 @@ LOG_FORMAT = "%(asctime)s [%(levelname)s] %(threadName)s %(name)s: %(message)s"
 
 # Fremd-Logger, die das Logfile ohne Erkenntnis fluten (Xveyn#401): der
 # discovery_cache meldet bei jedem `build()` „file_cache is only supported
-# with oauth2client<4.0.0" (1800 Zeilen in rund 500 Starts), und der OAuth-Flow
-# schreibt die komplette Autorisierungs-URL auf INFO. Unter DEBUG bleibt alles
-# sichtbar. `googleapiclient.http` ist bewusst NICHT hier: seine 403-Warnungen
+# with oauth2client<4.0.0" (1800 Zeilen in rund 500 Starts). Unter DEBUG bleibt
+# es sichtbar. `googleapiclient.http` ist bewusst NICHT hier: seine 403-Warnungen
 # sind das Signal für einen fehlenden Scope (#45).
 QUIET_LOGGERS = {
     "googleapiclient.discovery_cache": logging.ERROR,
-    "google_auth_oauthlib.flow": logging.WARNING,
 }
 
 # Fremd-Logger, die auch unter DEBUG gedeckelt bleiben: der Inhalt eines
 # Berichts (mit „Krankheit ausweisen“ auch Gesundheitsdaten) darf nie ins Log.
 # `xhtml2pdf.document` schreibt auf DEBUG das ganze Quell-HTML der PDF; die
-# Kinder-Logger erben den Deckel vom Paket-Logger.
+# Kinder-Logger erben den Deckel vom Paket-Logger. Die OAuth-Bibliotheken
+# schreiben auf DEBUG Refresh-Token und Access-Token im Klartext, der Flow auf
+# INFO die Autorisierungs-URL und die Antwort des Browsers samt Auth-Code.
 PRIVATE_LOGGERS = {
+    "google_auth_oauthlib": logging.WARNING,
+    "oauthlib": logging.WARNING,
+    "requests_oauthlib": logging.WARNING,
     "xhtml2pdf": logging.WARNING,
 }
 
