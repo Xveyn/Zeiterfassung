@@ -216,7 +216,9 @@ def _merge_one(local: dict[str, Any] | None, remote: dict[str, Any] | None,
             "id": str(uuid.uuid4()),
             "kind": kind,
             "key": key,
-            "candidates": [_strip_for_candidate(local), _strip_for_candidate(remote)],
+            # Vollständige Kopien: die Auflösung braucht jedes Feld, auch `notes`
+            # (`slot_notes.resolution_notes`).
+            "candidates": [dict(local), dict(remote)],
             "detected_at": utc_now_iso(),
             "resolved": False,
             "resolution": None,
@@ -255,11 +257,6 @@ def _merge_entry(loc: Entry | None, rem: Entry | None, last_pull_at: str,
         if bumped is not None:
             winner = {**winner, "modified_at": bumped}
     return winner, conflict
-
-
-def _strip_for_candidate(item: dict[str, Any]) -> dict[str, Any]:
-    """Reduziert ein Entry/Setting auf das, was im conflict.candidates landen soll."""
-    return {k: v for k, v in item.items()}
 
 
 def _merge_conflict_pair(a: Conflict, b: Conflict) -> Conflict:
