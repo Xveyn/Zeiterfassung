@@ -1,8 +1,9 @@
 import json
 import socket
 from datetime import date
+from http.client import BadStatusLine, IncompleteRead
 from io import BytesIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -574,6 +575,9 @@ class TestClassifyFetchError:
         (OSError("boom"), "offline"),
         (json.JSONDecodeError("bad", "", 0), "other"),
         (KeyError("tag_name"), "other"),
+        (IncompleteRead(b"x"), "offline"),
+        (BadStatusLine("x"), "offline"),
+        (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"), "other"),
     ])
     def test_kind(self, exc, kind):
         assert classify_fetch_error(exc) == kind
@@ -647,3 +651,15 @@ class TestFailureTexts:
         release = Release(version="1.19.0", html_url="https://x", assets=())
         result = resolve_check_result("1.18.0", release, "offline")
         assert result["status_text"] == "Version 1.19.0 verfügbar"
+
+
+@pytest.mark.parametrize("include_prereleases", [False, True])
+@pytest.mark.parametrize("read, kind", [
+    (Mock(side_effect=IncompleteRead(b"{")), "offline"),
+    (Mock(return_value=b"\xff\xfe"), "other"),
+])
+def test_broken_response_body_is_a_failure_not_an_exception(include_prereleases, read, kind):
+    with patch("src.updater.urlopen") as urlopen:
+        urlopen.return_value.__enter__.return_value.read = read
+        outcome = check_for_update_outcome("o/r", include_prereleases)
+    assert (outcome.release, outcome.failure) == (None, kind)

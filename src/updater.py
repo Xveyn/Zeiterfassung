@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any, Protocol
 from datetime import date
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -140,7 +141,8 @@ def classify_fetch_error(exc: BaseException) -> str:
         if exc.code >= 500:
             return FAILURE_SERVER
         return FAILURE_OTHER
-    if isinstance(exc, OSError):  # URLError ist ein OSError, ebenso Timeouts
+    # URLError ist ein OSError, ebenso Timeouts; HTTPException ist eine abgerissene Antwort.
+    if isinstance(exc, (OSError, HTTPException)):
         return FAILURE_OFFLINE
     return FAILURE_OTHER
 
@@ -278,7 +280,10 @@ _API_ROOT = "https://api.github.com/repos"
 
 # URLError fängt auch HTTPError (4xx/5xx); OSError fängt socket.timeout etc.
 # TypeError/KeyError/AttributeError fangen kaputte Payload-Strukturen ab.
-_FETCH_ERRORS = (URLError, OSError, json.JSONDecodeError, TypeError, KeyError, AttributeError)
+# HTTPException: die Antwort reißt beim Lesen ab (IncompleteRead), das ist weder
+# URLError noch OSError.
+_FETCH_ERRORS = (URLError, OSError, HTTPException, UnicodeDecodeError, json.JSONDecodeError,
+                 TypeError, KeyError, AttributeError)
 
 
 def _fetch_json(url: str, timeout: float) -> Any:
