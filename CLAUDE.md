@@ -904,6 +904,8 @@ Rechtsklick löscht nie ohne Bestätigung; liegt an einem Tag mehr als eine
 löschbare Einheit (Ist-Slots, Reservierungs-Slots, ein Urlaub, ein Krankheitsblock), fragt ein
 Checkbox-Dialog (`themed_ask_delete_choice`), was gelöscht wird. Gebunden an `<Button-3>` auf allen Zelltypen
 (`src/ui.py::_delete_day`, für Eintrags-, Leer- und Feiertagszellen).
+Hat der Tag einen ungelösten Sync-Konflikt, öffnen Links- wie Rechtsklick stattdessen den
+Konfliktdialog (`App._open_conflict_dialog`).
 
 Der Tages-Dialog (`src/dialogs/entry_dialog.py`) ist deshalb bewusst **rein
 zum Speichern** — er hat **keine** Lösch-Buttons.

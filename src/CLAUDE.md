@@ -1462,7 +1462,8 @@ auf `token.json` — so zieht sie sowohl nach einem Re-Consent als auch nach dem
 Umlegen der Sync-/Kalender-Schalter nach, ohne zweiten Timer und ohne die Datei
 zweimal pro Sekunde zu lesen.
 
-`App._open_dialog` (Linksklick-Handler) prüft zuerst `conflicts_store.unresolved_entry_keys()`:
+`App._open_dialog` (Linksklick) und `App._delete_day` (Rechtsklick) prüfen über
+`App._open_conflict_dialog` zuerst `conflicts_store.unresolved_entry_keys()`:
 liegt für den Tag ein ungelöster Sync-Konflikt (Ist-Zeit zwischen zwei Geräten
 widersprüchlich), öffnet sich `ConflictsDialog` mit `filter_key=date_str` statt des
 normalen `entry_dialog` — die Ist-Zeit steht buchstäblich zur Debatte, normales

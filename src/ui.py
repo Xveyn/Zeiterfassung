@@ -964,6 +964,24 @@ class App:
         self._renderer.refresh(
             self.view_mode, self.year, self.month, self.iso_year, self.current_week)
 
+    def _open_conflict_dialog(self, date_str):
+        """Öffnet den Konfliktdialog für genau diesen Tag und liefert True,
+        wenn seine Ist-Zeit einen ungelösten Sync-Konflikt hat; sonst False.
+
+        Ein solcher Tag lässt sich weder bearbeiten noch löschen: die Ist-Zeit
+        steht zur Debatte, jede Änderung vor der Auflösung überschriebe einen
+        der beiden Kandidaten."""
+        if (self.conflicts_store is None
+                or date_str not in self.conflicts_store.unresolved_entry_keys()):
+            return False
+        from src.dialogs.conflicts_dialog import ConflictsDialog
+        ConflictsDialog(
+            self.root, self.storage, self.settings, self.conflicts_store,
+            data_lock=self._data_lock, filter_key=date_str,
+            on_resolved=self._refresh,
+        )
+        return True
+
     def _delete_day(self, date_str):
         """Rechtsklick-Löschen für einen Tag. Löscht NIE ohne Bestätigung.
 
@@ -981,9 +999,13 @@ class App:
         (_reservations_active); eine Reservierungs-Änderung stößt den Kalender-
         Abgleich an.
         """
+        if self._removal.active:
+            return  # Entfernen läuft (#50): nichts mehr ändern
         if _stray_click_suppressed(getattr(self.root, "_dialog_closed_at", 0),
                                    time.monotonic()):
             return  # Rechtsklick schlägt von einem eben geschlossenen Dialog durch (#44).
+        if self._open_conflict_dialog(date_str):
+            return
         entry = self.storage.get(date_str)
         reservation = (
             self.reservation_store.get(date_str)
@@ -1055,19 +1077,7 @@ class App:
         if _stray_click_suppressed(getattr(self.root, "_dialog_closed_at", 0),
                                    time.monotonic()):
             return  # Linksklick schlägt von einem eben geschlossenen Dialog durch (#44).
-        # Ein Tag mit ungelöstem Sync-Konflikt (Ist-Zeit zwischen zwei Geräten
-        # widersprüchlich) öffnet den ConflictsDialog statt des normalen
-        # Tages-Dialogs — die Ist-Zeit steht buchstäblich zur Debatte, sie vor
-        # der Auflösung normal zu editieren würde einen der beiden Kandidaten
-        # überschreiben. Gefiltert auf genau diesen Tag (filter_key), statt die
-        # volle Liste aller offenen Konflikte zu zeigen.
-        if self.conflicts_store is not None and date_str in self.conflicts_store.unresolved_entry_keys():
-            from src.dialogs.conflicts_dialog import ConflictsDialog
-            ConflictsDialog(
-                self.root, self.storage, self.settings, self.conflicts_store,
-                data_lock=self._data_lock, filter_key=date_str,
-                on_resolved=self._refresh,
-            )
+        if self._open_conflict_dialog(date_str):
             return
         sick = (self.sick_store.block_for(date_str)
                 if self.sick_store is not None else None)
