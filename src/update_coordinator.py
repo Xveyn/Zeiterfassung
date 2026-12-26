@@ -217,9 +217,23 @@ class UpdateCoordinator:
         überschriebe sie, `sweep_appimage_backup` räumt nur `.old`.
         """
         expected = self._settings.get("pending_update_sha256")
+        release_id = self._settings.get("pending_update_release_id")
+        if not self._settings.get("auto_update_enabled"):
+            unwanted = "Automatik aus"
+        elif not is_newer(installed_release_id(), release_id):
+            # Inzwischen kann von Hand eine neuere Version installiert sein;
+            # eine Datei ohne lesbare Kennung ist nicht als neuer belegbar.
+            unwanted = "nicht neuer als die installierte Version"
+        else:
+            unwanted = ""
         self._settings.set_many({"pending_update_path": "",
                                  "pending_update_sha256": "",
                                  "pending_update_release_id": ""})
+        if unwanted:
+            logging.getLogger(__name__).info(
+                "Vorbereitetes Update verworfen (%s)", unwanted)
+            discard_download(path)
+            return
         if not os.path.exists(path) or not verify_file(path, expected):
             logging.getLogger(__name__).info(
                 "Vorbereitetes Update verworfen (Datei fehlt oder Hash "

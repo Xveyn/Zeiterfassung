@@ -9,7 +9,7 @@ import io
 import logging
 import os
 
-from src.oauth_utils import REAUTH_REQUIRED_MSG, forget_token
+from src.oauth_utils import REAUTH_REQUIRED_MSG, forget_token, run_consent_flow
 from src.token_store import load_credentials, save_credentials
 
 SYNC_FILENAME = "zeiterfassung-sync.json"
@@ -113,7 +113,7 @@ def get_drive_service(credentials_path, token_path, gcal_enabled=False,
                 f"credentials.json nicht gefunden unter:\n{credentials_path}"
             )
         flow = InstalledAppFlow.from_client_secrets_file(credentials_path, scopes)
-        creds = flow.run_local_server(port=0)
+        creds = run_consent_flow(flow)
         save_credentials(creds, token_path)
 
     return build("drive", "v3", credentials=creds)

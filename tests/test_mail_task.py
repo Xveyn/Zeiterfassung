@@ -39,3 +39,12 @@ def test_classify_keyring_unavailable_has_no_traceback():
     except TokenKeyringUnavailable as e:
         res = classify_mail_error(e)
     assert res["kind"] == "keyring" and res["tb"] is None
+
+
+def test_classify_unfinished_consent_without_traceback():
+    from src.oauth_utils import ConsentAborted
+    try:
+        raise ConsentAborted()
+    except Exception as e:
+        res = classify_mail_error(e)
+    assert (res["ok"], res["kind"], res["tb"]) == (False, "consent", None)

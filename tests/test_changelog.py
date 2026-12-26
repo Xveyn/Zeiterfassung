@@ -1,4 +1,5 @@
 import socket
+from http.client import IncompleteRead
 from io import BytesIO
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -468,3 +469,9 @@ def test_release_notes_for_display_keeps_a_url_that_is_the_whole_title():
     # URLs — ein Titel ohne beides bleibt unangetastet.
     md = "## What's Changed\n* fix: Tippfehler in der README\n"
     assert release_notes_for_display(md) == "* fix: Tippfehler in der README"
+
+
+def test_fetch_changelog_entry_incomplete_read_is_none():
+    with patch("src.changelog.urlopen") as urlopen:
+        urlopen.return_value.__enter__.return_value.read.side_effect = IncompleteRead(b"#")
+        assert fetch_changelog_entry("o/r", "1.0.0") is None

@@ -306,6 +306,7 @@ _KIND_TEXTS = {
     "config": "Konfiguration ungültig",
     "keyring": "Schlüsselbund nicht erreichbar",
     "keyring_missing": "Zugangsdaten fehlen im Schlüsselbund",
+    "consent": "Anmeldung nicht abgeschlossen",
     "error": "unerwarteter Fehler",
 }
 

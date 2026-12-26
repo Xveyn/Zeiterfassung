@@ -10,6 +10,7 @@ deren Abschnitt.
 from __future__ import annotations
 
 import re
+from http.client import HTTPException
 from typing import Any
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -74,7 +75,7 @@ def fetch_changelog_entry(repo: str, version: str,
     try:
         with urlopen(request, timeout=timeout) as response:
             text = response.read().decode("utf-8")
-    except (URLError, OSError, UnicodeDecodeError):
+    except (URLError, OSError, HTTPException, UnicodeDecodeError):
         return None
     return extract_version_section(text, version)
 

@@ -3,9 +3,12 @@ eines vorbereiteten Auto-Updates beim Beenden (Task 9, seit R11 im
 Coordinator). Die Assertions sind beim Umzug aus `App` wortgleich geblieben.
 """
 
+import hashlib
 import os
 import platform
 from unittest.mock import MagicMock
+
+import pytest
 
 from src.update_coordinator import UpdateCoordinator
 
@@ -28,7 +31,10 @@ class _FakeApp:
     `App` fanden; `coordinator` ist das Objekt unter Test."""
 
     def __init__(self, settings_data):
-        self.settings = _FakeSettings(settings_data)
+        # Vorgabe: ein erwünschtes, neueres Update; einzelne Tests überschreiben das.
+        self.settings = _FakeSettings({
+            "auto_update_enabled": True,
+            "pending_update_release_id": "99.0.0", **settings_data})
         self.coordinator = UpdateCoordinator(
             self.settings, MagicMock(), MagicMock(), lambda: None)
 
@@ -265,3 +271,32 @@ def test_apply_pending_on_quit_applies_exactly_the_pending_file(monkeypatch, tmp
     fake.coordinator.apply_pending_on_quit()
 
     assert calls == [(sys.executable, str(path), os.getpid(), False)]
+
+
+@pytest.mark.parametrize("overrides, installed", [
+    ({"auto_update_enabled": False}, "1.31.2"),
+    ({"pending_update_release_id": "1.31.1"}, "1.31.2"),
+    ({"pending_update_release_id": "1.31.2"}, "1.31.2"),
+    ({"pending_update_release_id": "1.31.2"}, "1.31.2-pre.1"),
+    ({"pending_update_release_id": ""}, "1.31.2"),
+    ({"pending_update_release_id": "kaputt"}, "1.31.2"),
+])
+def test_unwanted_or_older_pending_update_is_discarded(
+        monkeypatch, tmp_path, overrides, installed):
+    path = tmp_path / "setup.exe"
+    path.write_bytes(b"Update")
+    monkeypatch.setenv("APPIMAGE", "/pfad/zur/app.AppImage")
+    monkeypatch.setattr("src.update_coordinator.installed_release_id", lambda: installed)
+    calls = []
+    monkeypatch.setattr("src.update_coordinator.apply_windows",
+                        lambda *a: calls.append(a) or True)
+    monkeypatch.setattr("src.update_coordinator.apply_linux", lambda *a: calls.append(a))
+    fake = _FakeApp({"pending_update_path": str(path),
+                     "pending_update_sha256": hashlib.sha256(b"Update").hexdigest(),
+                     **overrides})
+
+    fake.coordinator.apply_pending_on_quit()
+
+    assert calls == []
+    assert not path.exists()
+    assert fake.settings.get("pending_update_path") == ""

@@ -125,6 +125,40 @@ bekannter Fehler, also kurz und ohne Traceback (Konvention „bekannt-themed /
 unerwartet-nativ"). Eine Quelle für Sync-Meldungen und Einstellungsdialog."""
 
 
+CONSENT_TIMEOUT_SECONDS = 300
+CONSENT_ABORTED_TITLE = "Anmeldung nicht abgeschlossen"
+CONSENT_ABORTED_MSG = (
+    "Die Google-Anmeldung im Browser wurde nicht abgeschlossen. "
+    "Bitte versuche es erneut.")
+
+
+class ConsentAborted(Exception):
+    """Die Google-Anmeldung im Browser wurde abgelehnt oder nicht innerhalb
+    von `CONSENT_TIMEOUT_SECONDS` abgeschlossen."""
+
+    def __init__(self) -> None:
+        super().__init__(CONSENT_ABORTED_MSG)
+
+
+def run_consent_flow(flow: Any) -> Any:
+    """Führt den Consent-Flow im Browser aus und liefert die Credentials.
+
+    Wartet höchstens `CONSENT_TIMEOUT_SECONDS` auf die erste Verbindung des
+    Browsers, gehört also in einen Worker. Ohne Zeitlimit wartete ein
+    geschlossenes Browserfenster für immer.
+    Wirft `ConsentAborted`, wenn die Anmeldung nicht zustande kam."""
+    from google_auth_oauthlib.flow import WSGITimeoutError
+    from oauthlib.oauth2 import AccessDeniedError
+
+    try:
+        return flow.run_local_server(
+            port=0, timeout_seconds=CONSENT_TIMEOUT_SECONDS)
+    # Nicht `AttributeError`, von dem `WSGITimeoutError` erbt: ein echter
+    # Programmfehler soll sichtbar bleiben.
+    except (WSGITimeoutError, AccessDeniedError) as e:
+        raise ConsentAborted() from e
+
+
 def is_keyring_unavailable(error: object) -> bool:
     """Ist `error` (Exception oder deren Text) der Schlüsselbund-Ausfall?
 

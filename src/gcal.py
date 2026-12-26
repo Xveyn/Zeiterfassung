@@ -10,7 +10,8 @@ import datetime
 
 from src.mail import get_scopes
 from src.oauth_utils import (
-    REAUTH_REQUIRED_MSG, discard_token_for_scope_upgrade, token_lacks_scopes,
+    REAUTH_REQUIRED_MSG, discard_token_for_scope_upgrade, run_consent_flow,
+    token_lacks_scopes,
 )
 from src.time_utils import clip_to_day
 from src.token_store import load_credentials, save_credentials
@@ -199,7 +200,7 @@ def get_calendar_service(credentials_path="credentials.json",
                 f"credentials.json nicht gefunden unter:\n{credentials_path}"
             )
         flow = InstalledAppFlow.from_client_secrets_file(credentials_path, scopes)
-        creds = flow.run_local_server(port=0)
+        creds = run_consent_flow(flow)
         save_credentials(creds, token_path)
 
     return build("calendar", "v3", credentials=creds)

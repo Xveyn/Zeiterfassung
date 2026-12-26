@@ -678,7 +678,9 @@ installiert die App ein verifiziertes Update **nicht sofort**, sondern
 merkt es sich vor (`pending_update_path`/`pending_update_sha256`/
 `pending_update_release_id`, ebenfalls gerätelokal — ein Pfad im `%TEMP%`
 eines anderen Rechners wäre dort sinnlos) und wendet es erst beim nächsten
-regulären Beenden an — nie mitten in der Arbeit.
+regulären Beenden an — nie mitten in der Arbeit. Installiert wird dabei nur,
+wenn die Automatik noch an ist und die vorgemerkte Kennung neuer ist als die
+installierte Version; sonst wird die Datei verworfen.
 
 **Die vorgemerkte Datei trägt ihre Release-Kennung** (Xveyn#176):
 `AutoUpdater.maybe_start` meldet „bereit" nur, wenn `pending_update_release_id`
@@ -902,6 +904,8 @@ Rechtsklick löscht nie ohne Bestätigung; liegt an einem Tag mehr als eine
 löschbare Einheit (Ist-Slots, Reservierungs-Slots, ein Urlaub, ein Krankheitsblock), fragt ein
 Checkbox-Dialog (`themed_ask_delete_choice`), was gelöscht wird. Gebunden an `<Button-3>` auf allen Zelltypen
 (`src/ui.py::_delete_day`, für Eintrags-, Leer- und Feiertagszellen).
+Hat der Tag einen ungelösten Sync-Konflikt, öffnen Links- wie Rechtsklick stattdessen den
+Konfliktdialog (`App._open_conflict_dialog`).
 
 Der Tages-Dialog (`src/dialogs/entry_dialog.py`) ist deshalb bewusst **rein
 zum Speichern** — er hat **keine** Lösch-Buttons.
@@ -1577,7 +1581,7 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
   `oauth_utils`, hier re-exportiert); `load_credentials` nimmt ihn bewusst
   nicht, liest aber nach einem `ValueError` einmal neu, falls der Umzug die
   Datei gerade umgeschrieben hat
-- `src/oauth_utils.py` — gemeinsame OAuth-Helfer der Google-Wrapper, ohne Fremdbibliothek: `TOKEN_LOCK`, der Schreibpfad `write_token_json` (gehärtet über `secure_file`), `forget_token` (Datei und Schlüsselbund-Eintrag), Scope-Upgrade-Erkennung und die Fehlertexte `REAUTH_REQUIRED_MSG` (Anmeldung erforderlich) bzw. `KEYRING_UNAVAILABLE_MSG` (Schlüsselbund nicht erreichbar)
+- `src/oauth_utils.py` — gemeinsame OAuth-Helfer der Google-Wrapper, ohne Fremdbibliothek: `TOKEN_LOCK`, der Schreibpfad `write_token_json` (gehärtet über `secure_file`), `forget_token` (Datei und Schlüsselbund-Eintrag), Scope-Upgrade-Erkennung und die Fehlertexte `REAUTH_REQUIRED_MSG` (Anmeldung erforderlich) bzw. `KEYRING_UNAVAILABLE_MSG` (Schlüsselbund nicht erreichbar). `run_consent_flow` ist der einzige Aufruf der Browser-Anmeldung: Zeitlimit 5 Minuten bis zur Rückmeldung des Browsers, abgelehnt oder abgelaufen wirft `ConsentAborted` (themed, ohne Traceback)
 - `src/sync.py` — Sync-Engine (pure Logik: LWW-Merge der Entries/Settings, Konflikterkennung); importiert `SYNCED_SETTING_KEYS` aus `settings.py` (Single Source of Truth, nicht hier neu definieren); `validate_remote_doc` prüft ein Remote-Doc auf die Merge-Invarianten vor dem Merge (Audit M5)
 - `src/sync_runtime.py` — Sync-/Kompaktierungs-/Reconcile-**Runtime**: `run_pull_in_background`, `run_push_blocking`, `run_compaction_blocking`, `run_calendar_reconcile`, `run_vacation_purge`. Die Flows über der Engine `sync.py`; Google-Wrapper lazy in den Funktionen (CI). Aufrufer: `main.py`, `sync_orchestrator.py`, `background_tasks.py`, `tab_google.py`
 - `src/sync_journal.py` — Crash-Recovery für `sync.apply_merged_doc` via Write-Ahead-Journal (`sync-apply.journal`); beim Start holt `recover_pending_apply` einen abgebrochenen Apply nach (Audit M6), per `sync.merge` statt durch Ersetzen: was seither erfasst wurde, bleibt (#638)
@@ -1875,7 +1879,7 @@ nicht mehr als „offen" führen — der Verweis lautet auf diese Grenze.
 - `src/self_update.py` — lädt das Release-Asset, prüft es gegen `SHA256SUMS` und wendet es an (`apply_windows` über ein Helfer-Skript, `apply_linux` durch Ersetzen der laufenden AppImage). Tk-frei, stdlib-only; die Regeln dazu — kein `DETACHED_PROCESS`, eigener Zielname je Download, was die Hash-Prüfung leistet — stehen oben unter „Update-Weg"
 - `src/platform_open.py` — `os.startfile`/`open`/`xdg-open`-Wrapper
 - `src/startup_info.py` — die zwei Startzeilen des Logs (Xveyn#401): Build/Kanal/Plattform/Python/Tk (`describe_environment`, vor den Stores) und die an/aus-Schalter (`describe_features`, nach dem Laden der Settings). Tk-frei, alles als Argument; nie Namen, Pfade oder Adressen im Log
-- `src/logging_setup.py` — File-Logging + globale Excepthooks (Hauptthread, Tk-Callbacks, Threads; Setup-Fehler sind **nicht-fatal**, siehe `main.py`); ein abgestürzter Thread steht nur mit Fehlertyp und Stack im Log, weil der Text der Ausnahme ein Geheimnis tragen kann (#639); aus dem Quellcode (`python -m src.main`, nicht frozen) loggt es zusätzlich nach stderr; `ZEITERFASSUNG_LOG_LEVEL=DEBUG` hebt das Level an (Konsole und Logfile); `xhtml2pdf` bleibt auch dann bei WARNING (`PRIVATE_LOGGERS`: es schriebe auf DEBUG das Quell-HTML jeder PDF ins Log, mit „Krankheit ausweisen“ also Gesundheitsdaten)
+- `src/logging_setup.py` — File-Logging + globale Excepthooks (Hauptthread, Tk-Callbacks, Threads; Setup-Fehler sind **nicht-fatal**, siehe `main.py`); ein abgestürzter Thread steht nur mit Fehlertyp und Stack im Log, weil der Text der Ausnahme ein Geheimnis tragen kann (#639); aus dem Quellcode (`python -m src.main`, nicht frozen) loggt es zusätzlich nach stderr; `ZEITERFASSUNG_LOG_LEVEL=DEBUG` hebt das Level an (Konsole und Logfile); `xhtml2pdf` bleibt auch dann bei WARNING (`PRIVATE_LOGGERS`: es schriebe auf DEBUG das Quell-HTML jeder PDF ins Log, mit „Krankheit ausweisen“ also Gesundheitsdaten), ebenso `oauthlib`, `requests_oauthlib` und `google_auth_oauthlib` (Google-Tokens und Auth-Code im Klartext)
 - `src/privacy_doc.py` — die Datenschutzhinweise der App, Tk-frei: parst die gebündelte `docs/datenschutz.md` in anzeigefertige Blöcke (Titel, Überschriften, Absätze, Listen, Zitat, fett, Code, Links; Unbekanntes bleibt lesbarer Text), Links nur für `http(s)` (`is_web_url`), `load_privacy_doc` (wirft nie, `None` bei fehlender Datei) und `fallback_blocks` (Ersatztext mit Link auf das Dokument im Projekt). Die Datei geht per `--add-data` in jeden Build; Anzeige: `src/dialogs/privacy_dialog.py`
 - `src/theme/` — Dark-Theme als Paket (R3): `palette` (Konstanten), `fonts` (benannte Tk-Fonts + Skalierung), `widgets` (Widget-Fabriken, ttk-Styles), `geometry` (Zentrierung + die Tk-freien Prädikate `_stray_click_suppressed`/`_should_show_delete_button`), `chrome` (Win32-Fensterchrome, `create_dialog`, `take_modal_grab`, `restore_app_focus`) mit der Tk-freien Grab-Kette in `grab_chain` (s. „Dialog-Styling“), `messagebox` (themed Drop-ins), `form` (Formular-Bausteine `Form`/`set_enabled`/`empty_state`, #132) mit der Tk-freien Logik in `form_logic`. `__init__.py` re-exportiert die Oberfläche — Aufrufer importieren unverändert `from src.theme import …`, nicht aus den Teilmodulen
 - `src/tooltip.py` — Hover-Tooltips (`attach_tooltip`, verzögert um `SHOW_DELAY_MS`; s. „Tooltips“)

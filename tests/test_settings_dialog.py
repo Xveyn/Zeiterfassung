@@ -209,3 +209,11 @@ def test_show_known_google_failure_returns_false_for_unknown(monkeypatch):
     assert sd.show_known_google_failure("dlg", RuntimeError("x"), "/d", "X") is False
     assert sd.show_known_google_failure(
         "dlg", ConnectionError("down"), "/d", "X") is True
+
+
+def test_unfinished_consent_is_a_themed_message_without_traceback(monkeypatch):
+    from src.oauth_utils import CONSENT_ABORTED_MSG, CONSENT_ABORTED_TITLE, ConsentAborted
+    native, themed, missing, var = _run_failing(monkeypatch, ConsentAborted())
+    assert native == [] and missing == []
+    assert themed == [("dlg", CONSENT_ABORTED_TITLE, CONSENT_ABORTED_MSG)]
+    assert var.value is False

@@ -386,3 +386,8 @@ def test_slot_modus_aus_den_einstellungen_geht_an_pdf_und_json(monkeypatch):
                            webhooks=[_hook("A", json_=True, pdf=True)]))
     assert seen["pdf"]["slot_order"] == "category"
     assert seen["json"]["slot_order"] == "category"
+
+
+def test_summary_names_an_unfinished_consent():
+    assert format_result_summary([{"name": "Gmail", "ok": False, "kind": "consent"}]) == (
+        "✗  Gmail — Anmeldung nicht abgeschlossen")
