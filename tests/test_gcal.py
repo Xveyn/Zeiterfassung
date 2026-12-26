@@ -328,7 +328,7 @@ def test_calendar_service_interactive_still_runs_the_flow(monkeypatch, tmp_path)
             started.append(True)
             return _Flow()
 
-        def run_local_server(self, port=0):
+        def run_local_server(self, port=0, timeout_seconds=None):
             return "CREDS"
 
     monkeypatch.setattr(flow_mod, "InstalledAppFlow", _Flow)
@@ -390,7 +390,7 @@ def test_calendar_service_interactive_replaces_a_token_missing_a_scope(
             started.append(scopes)
             return _Flow()
 
-        def run_local_server(self, port=0):
+        def run_local_server(self, port=0, timeout_seconds=None):
             return _FakeCreds(valid=True, expired=False)
 
     monkeypatch.setattr(flow_mod, "InstalledAppFlow", _Flow)

@@ -7,7 +7,9 @@ ein Result-Dict. Export nutzt sie NICHT (kein Netz-Pfad).
 import traceback
 
 from src.mail import is_offline_error
-from src.oauth_utils import KEYRING_UNAVAILABLE_MSG, TokenKeyringUnavailable
+from src.oauth_utils import (
+    KEYRING_UNAVAILABLE_MSG, ConsentAborted, TokenKeyringUnavailable,
+)
 
 
 def classify_mail_error(e):
@@ -16,6 +18,8 @@ def classify_mail_error(e):
 
     - TokenKeyringUnavailable -> kind "keyring" (Schlüsselbund nicht
       erreichbar; kein Traceback).
+    - ConsentAborted -> kind "consent" (Google-Anmeldung im Browser nicht
+      abgeschlossen; kein Traceback).
     - FileNotFoundError -> kind "filenotfound" (fehlende credentials.json,
       erwartet; kein Traceback).
     - is_offline_error  -> kind "offline" (kein Netz; kein Traceback).
@@ -26,6 +30,8 @@ def classify_mail_error(e):
     if isinstance(e, TokenKeyringUnavailable):
         return {"ok": False, "kind": "keyring", "error": e, "tb": None,
                 "detail": KEYRING_UNAVAILABLE_MSG}
+    if isinstance(e, ConsentAborted):
+        return {"ok": False, "kind": "consent", "error": e, "tb": None}
     if isinstance(e, FileNotFoundError):
         return {"ok": False, "kind": "filenotfound", "error": e, "tb": None}
     if is_offline_error(e):

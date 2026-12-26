@@ -5,7 +5,9 @@ import socket
 from collections import namedtuple
 
 from src.mime_message import build_message
-from src.oauth_utils import TokenKeyringUnavailable, discard_token_for_scope_upgrade
+from src.oauth_utils import (
+    TokenKeyringUnavailable, discard_token_for_scope_upgrade, run_consent_flow,
+)
 from src.token_store import load_credentials, save_credentials
 
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
@@ -369,7 +371,7 @@ def get_gmail_service(credentials_path="credentials.json", token_path="token.jso
                 "und lade die OAuth2 Client-ID dort ab."
             )
         flow = InstalledAppFlow.from_client_secrets_file(credentials_path, scopes)
-        creds = flow.run_local_server(port=0)
+        creds = run_consent_flow(flow)
         save_credentials(creds, token_path)
 
     return build("gmail", "v1", credentials=creds)

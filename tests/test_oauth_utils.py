@@ -417,3 +417,57 @@ def test_is_keyring_unavailable_recognises_exception_and_text():
     assert _ou.is_keyring_unavailable(f"{type(error).__name__}: {error}")
     assert not _ou.is_keyring_unavailable(RuntimeError("kaputt"))
     assert not _ou.is_keyring_unavailable(None)
+
+
+# --- run_consent_flow: Zeitlimit und abgelehnte Anmeldung ---
+
+def test_consent_flow_passes_the_time_limit():
+    flow = MagicMock()
+    flow.run_local_server.return_value = "CREDS"
+    assert _ou.run_consent_flow(flow) == "CREDS"
+    flow.run_local_server.assert_called_once_with(port=0, timeout_seconds=300)
+
+
+def _unfinished(kind):
+    if kind == "timeout":
+        from google_auth_oauthlib.flow import WSGITimeoutError
+        return WSGITimeoutError("t")
+    from oauthlib.oauth2 import AccessDeniedError
+    return AccessDeniedError()
+
+
+@pytest.mark.parametrize("kind", ["timeout", "denied"])
+def test_unfinished_consent_is_consent_aborted(kind):
+    flow = MagicMock()
+    flow.run_local_server.side_effect = _unfinished(kind)
+    with pytest.raises(_ou.ConsentAborted, match="nicht abgeschlossen"):
+        _ou.run_consent_flow(flow)
+
+
+def test_other_consent_errors_pass_through():
+    """`WSGITimeoutError` erbt von `AttributeError`; ein echter bleibt sichtbar."""
+    flow = MagicMock()
+    flow.run_local_server.side_effect = AttributeError("Bug")
+    with pytest.raises(AttributeError):
+        _ou.run_consent_flow(flow)
+
+
+@pytest.mark.parametrize("wrapper", ["gmail", "drive", "calendar"])
+def test_every_google_wrapper_reports_an_unfinished_consent(monkeypatch, tmp_path, wrapper):
+    import google_auth_oauthlib.flow as flow_mod
+    from src import drive, gcal, mail
+    flow_cls = MagicMock()
+    flow_cls.from_client_secrets_file.return_value.run_local_server.side_effect = (
+        _unfinished("timeout"))
+    monkeypatch.setattr(flow_mod, "InstalledAppFlow", flow_cls)
+    monkeypatch.setattr(drive, "InstalledAppFlow", flow_cls, raising=False)
+    creds, token = tmp_path / "credentials.json", tmp_path / "token.json"
+    creds.write_text("{}")
+    call = {
+        "gmail": lambda: mail.get_gmail_service(str(creds), str(token)),
+        "drive": lambda: drive.get_drive_service(str(creds), str(token), interactive=True),
+        "calendar": lambda: gcal.get_calendar_service(str(creds), str(token), interactive=True),
+    }[wrapper]
+    with pytest.raises(_ou.ConsentAborted):
+        call()
+    assert not token.exists()
