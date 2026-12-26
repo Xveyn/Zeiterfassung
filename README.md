@@ -117,6 +117,8 @@ xattr -dr com.apple.quarantine /Applications/Zeiterfassung.app
 
 Der Build ist nicht signiert — dieser Schritt ist einmalig nötig.
 
+> **Hinweis:** Die macOS-Version wird derzeit nicht von Hand getestet, weil kein Mac zur Verfügung steht (s. [Plattform-Kompatibilität](#plattform-kompatibilität)).
+
 **Linux**
 Lade `Zeiterfassung-<ver>-x86_64.AppImage` herunter:
 
@@ -518,6 +520,8 @@ Im WLAN scheitert der Abgleich in Safari (in Firefox aus demselben Grund erwarte
 ## Plattform-Kompatibilität
 
 Die App läuft auf **Windows, macOS und Linux**. Plattformspezifische Features werden automatisch erkannt:
+
+> **macOS ohne Gewähr:** Für macOS steht derzeit kein Testgerät zur Verfügung. Jedes Release enthält einen macOS-Build, und die automatischen Tests laufen auch auf macOS, sofern GitHub dafür einen Rechner bereitstellt. Bedienung und Darstellung prüft dort aber niemand von Hand; ein ✓ in der Spalte macOS heißt deshalb „umgesetzt“, nicht „auf einem Mac geprüft“. Fehlerberichte sind willkommen: [Issue anlegen](../../issues/new/choose).
 
 | Feature | Windows | macOS | Linux |
 |---------|---------|-------|-------|

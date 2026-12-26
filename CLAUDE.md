@@ -344,11 +344,23 @@ Das Ruleset erzwingt: kein Löschen, kein Force-Push, PR-Pflicht (0 Reviews —
 ein Solo-Maintainer kann den eigenen PR nicht approven) und diese Required
 Checks:
 
-    changes, test, lint, typecheck, coverage, test-macos, test-windows, typecheck-js, gitleaks
+    changes, test, lint, typecheck, coverage, test-windows, typecheck-js, gitleaks
 
-**Das Ruleset liegt außerhalb des Repos und driftet lautlos.** Bis 2026-09-25
-nannte diese Liste `test-macos`/`test-windows`, das Ruleset verlangte sie aber
-längst nicht mehr (seither stehen sie wieder in beiden) — `tests/test_claude_md_claims.py` prüft die Liste nur gegen
+**`test-macos` steht bewusst nicht darin (Xveyn#678).** Der Job läuft weiter,
+bekommt auf GitHub aber oft keinen Runner und wird dann nach rund 15 Minuten
+abgebrochen; als Required Check blockierte er Merges ohne Bezug zum Code. Ist er
+rot, zuerst nachsehen, ob er überhaupt lief:
+
+    gh api repos/Xveyn/Zeiterfassung/actions/jobs/<id> --jq '.conclusion, (.steps|length)'
+
+`cancelled` mit 0 Schritten heißt „kein Runner“ und hält den Merge nicht auf.
+Liefen Schritte, ist es ein echter Fehler und wird vor dem Merge behoben —
+GitHub erzwingt das nicht mehr. **Releases bleiben an macOS gebunden:** `publish`
+in `release.yml` braucht `build-macos-arm`. Bekommt der keinen Runner, erscheint
+nichts; dann später „Re-run failed jobs“, kein Release ohne DMG.
+
+**Das Ruleset liegt außerhalb des Repos und driftet lautlos.**
+`tests/test_claude_md_claims.py` prüft die Liste nur gegen
 die Jobs in `test.yml` und `gitleaks.yml`, nicht gegen GitHub. Wer die Liste oder das Ruleset
 ändert, gleicht beides mit dem `gh api`-Aufruf oben ab.
 
@@ -365,6 +377,10 @@ und ist gegen solche Änderungen stabil.
 Entwickelt wird primär unter Windows; macOS und Linux (inkl. Desktop-Umgebungs-
 Spezialfälle wie KDE, siehe margenheld/Zeiterfassung#42) sind vollwertige
 Zielplattformen, aber auf der Windows-Dev-Maschine nicht direkt verifizierbar.
+**Für macOS steht derzeit gar kein Testgerät zur Verfügung:** ein Pre-Release
+belegt dort nur, dass der Build durchläuft, solange ihn niemand mit einem Mac
+ausprobiert. Was an macOS ungeprüft ist, steht so im PR (s.
+`docs/known-limitations.md`, „macOS: derzeit nicht von Hand geprüft“).
 Betrifft ein PR Code, der sich nur auf macOS, Linux oder eine bestimmte Linux-
 Desktop-Umgebung auswirkt (z. B. `src/tray/mac.py`, plattformspezifische Zweige
 in `theme/chrome.py`/`grid_renderer.py`/`autostart.py`), soll vorgeschlagen werden,
@@ -1397,7 +1413,7 @@ Die Test-Deps sind **exakt gepinnt** (Audit N25) — beim Bump gegen Python 3.12
   (Details unten, „Coverage-Untergrenze: nur Tk-frei"). Die Gesamtzahl bleibt
   Reporting, **kein** `fail_under` (Config: `pyproject.toml [tool.coverage]`,
   Audit N24).
-- **test-macos** / **test-windows** — Plattform-Verifikation (je 3.12; macOS zieht zusätzlich `pyobjc-framework-Cocoa`).
+- **test-macos** / **test-windows** — Plattform-Verifikation (je 3.12; macOS zieht zusätzlich `pyobjc-framework-Cocoa`). `test-macos` ist **kein** Required Check (s. „Branch Protection“).
 - **lint** — `ruff check .`. **typecheck** — `pyright` (gepinnt `1.1.411`).
 - **lint-js** — `biome lint --error-on-warnings` über `pwa/`, `relay/src`, `relay/test`, `relay/scripts` und `tests/*.mjs` (Xveyn#501). Biome kommt als gepinntes Release-Binary mit SHA256-Prüfung (wie gitleaks), nicht als npm-Paket: die PWA bleibt ohne Abhängigkeiten; beim Bump Version, Summe und `$schema` in `biome.json` zusammen ändern. `biome.json` im Root schaltet Formatierung und Import-Sortierung aus und die Stil-Regeln ab, die keinen Fehler finden; an sind die empfohlenen Regeln plus `noUndeclaredVariables`, `noUnusedVariables`, `noUnusedImports`, `noFloatingPromises` und `noMisusedPromises`. Ein bewusst nicht abgewartetes Versprechen trägt `void` davor. Ebenfalls **nicht** in der Liste der Required Checks (Aufnahme entscheidet der Maintainer, dann beides abgleichen). Lokal: Binary laden und `biome lint` im Repo-Root.
 - **typecheck-js** — `tsc --noEmit` per JSDoc (Xveyn#513), kein Build, die Dateien bleiben `.js`. In `pwa/` prüft nur, wer `// @ts-check` am Dateianfang trägt (`checkJs` ist aus): die Liste wächst pro PR, Muster `tests/test_type_annotations.py`; heute `pwa/store.js` (`@typedef Meta`: die `null`-Felder stehen als `X | null`, `null` heißt dort „älterer Desktop“). Dazu kommen `pwa/sync.js` und `pwa/view-model.js` (Fremddaten-Grenze und Anzeigemodell) sowie `pwa/slot-order.js`, `pwa/sick.js`, `pwa/write-guard.js` und `pwa/checkin.js`; Optionsobjekte mit Vorgabe `= {}` brauchen ein `@param`, sonst leitet `tsc` den Typ `{}` ab. In `relay/` wird `src/` vollständig geprüft (nicht `test/` und `scripts/`, `relay/tsconfig.json`); die `Env`-Typen erzeugt `wrangler types --strict-vars false` aus `wrangler.toml` (Datei gitignored, `npm run typecheck` erzeugt sie), die Secrets `VAPID_PRIVATE`/`VAPID_SUBJECT` stehen von Hand in `relay/env.d.ts`. TypeScript ist in `pwa/` die einzige devDependency, in `relay/` steht daneben `wrangler`; beide exakt gepinnt (`npm ci` im Job); zur Laufzeit bleibt die PWA ohne Abhängigkeiten, `pages.yml` veröffentlicht weder `package-lock.json` noch `tsconfig.json`. **Required Check** (seit der Aufnahme ins Ruleset). Lokal: `npm run typecheck` in `pwa/` bzw. `relay/` (Node ≥ 22).

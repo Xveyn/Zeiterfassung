@@ -272,12 +272,15 @@ gilt dagegen eine Untergrenze (`FLOOR` in `scripts/coverage_gate.py`); die CI
 bricht ab, wenn sie unterschritten wird. Neue Logik gehört also in ein
 Tk-freies Modul **und** getestet.
 
-`pytest` ist das Gate: **alle Tests müssen grün sein, bevor ein PR gemerged wird.**
+`pytest` ist das Gate: **alle Tests müssen grün sein, bevor ein PR gemerged wird**
+(einzige Ausnahme: `test-macos` ohne Runner, s. unten).
 Wer testbares Verhalten ändert (Feature wie Bugfix), schreibt einen passenden Test
 mit — bei Bugfixes idealerweise erst einen Test, der den Fehler reproduziert.
 
 In der CI läuft die Test-Suite gegen Python 3.12–3.14 sowie zusätzlich auf Windows
-und macOS; dazu kommen `ruff check .` (Lint) und `pyright` (Typen), für `pwa/` und `relay/` `biome lint` (Lint) und `tsc` (Typen per JSDoc).
+und macOS. Der macOS-Job (`test-macos`) blockiert den Merge nicht, weil GitHub oft keinen
+macOS-Runner bereitstellt (Abbruch nach rund 15 Minuten, 0 Schritte). Liefen seine Tests und
+sind rot, ist das ein echter Fehler und wird behoben. Dazu kommen `ruff check .` (Lint) und `pyright` (Typen), für `pwa/` und `relay/` `biome lint` (Lint) und `tsc` (Typen per JSDoc).
 
 ### PWA (`pwa/`)
 
