@@ -3,7 +3,6 @@ import datetime
 import itertools
 import re
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -179,8 +178,8 @@ def test_one_phone_must_meet_both_conditions(tmp_path):
 
 
 def test_the_days_are_counted_in_local_time(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.time_utils.local_zone", lambda: ZoneInfo("Europe/Berlin"))
-    # 23:30 UTC ist in Berlin schon der 13.12.
+    monkeypatch.setattr("src.time_utils.local_zone", lambda: datetime.timezone(datetime.timedelta(hours=1)))
+    # 23:30 UTC ist bei UTC+1 schon der 13.12.
     assert covers(tmp_path, last_syncs=("2026-12-12T23:30:00Z",), stamps=("2026-12-01T00:00:00Z",)) is True
 
 
