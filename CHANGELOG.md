@@ -2,6 +2,41 @@
 
 Ältere Versionen stehen im [Archiv](CHANGELOG-archive.md).
 
+## 1.31.2 — 2026-12-26
+
+Ein widerrufenes Handy erfährt jetzt auch über den Relay, dass es widerrufen
+ist. Reservierungen gehen nicht mehr verloren, wenn die Uhr einmal vorging, und
+unter KDE springt das Fenster beim Ansichtswechsel nicht mehr.
+
+### Geändert
+- **Gerät widerrufen**: Gleicht ein widerrufenes Handy in den nächsten
+  14 Tagen über den Relay ab, meldet es, dass es widerrufen ist. Bisher hieß es
+  nur „Der Desktop hat nicht geantwortet“. Für ein verlorenes oder gestohlenes
+  Handy gibt es in der Rückfrage ein Häkchen: dann löscht die App die Box am
+  Relay sofort.
+- **Ansprache**: App und Web-App duzen jetzt durchgehend, einige Texte siezten
+  noch.
+
+### Behoben
+- **Fenster springt unter KDE**: Beim ersten Wechsel zwischen Monat und Woche
+  rutschte das Hauptfenster um eine Titelleiste nach unten, nach dem Start und
+  nach jedem Zurückholen aus dem Infobereich.
+- **Löschen mit der Eingabetaste (Linux)**: Lag die Tastatur im Lösch-Dialog
+  auf einem Häkchen, schaltete die Eingabetaste es erst um und löschte dann die
+  geänderte Auswahl. Jetzt wird gelöscht, was angezeigt ist.
+- **Reservierungen und Google Kalender**: Ging die Uhr des Rechners einmal vor,
+  konnte eine danach angelegte Reservierung beim nächsten Abgleich ohne Hinweis
+  verschwinden, und eine gelöschte oder geänderte mit dem alten Stand
+  zurückkommen. Eine Reservierung, die während eines Abgleichs gespeichert
+  wurde, konnte auch bei richtiger Uhr verloren gehen.
+- **Handy im WLAN neu gekoppelt**: War es vorher über den Relay gekoppelt,
+  blieb die alte Verbindung bestehen, und die Geräteliste zeigte weiter „Relay:
+  verbunden“. Jetzt löst die App sie und löscht die Box am Relay.
+- **Web-App in mehreren Tabs**: Speicherten zwei Tabs denselben Tag während
+  eines Abgleichs, konnte die Eingabe des einen ohne Hinweis verloren gehen.
+  Nach einem Update laden die übrigen Tabs jetzt selbst neu, statt mit altem
+  Stand weiterzulaufen. Die Web-App ist seit dem 22.12. so.
+
 ## 1.31.1 — 2026-12-16
 
 Die App sagt jetzt Bescheid, wenn sie nicht starten kann, modale Dialoge
