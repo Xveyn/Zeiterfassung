@@ -460,6 +460,25 @@ Grenzen:
   Schritt sagt das, sobald es Push-Geräte gab. Die Deinstallation unter
   Windows sagt es nicht (sie zeigt keine Zusammenfassung).
 
+## macOS: derzeit nicht von Hand geprüft
+
+Für macOS steht kein Testgerät zur Verfügung (Stand Dezember 2026). Dass dort
+alles funktioniert, lässt sich deshalb nicht garantieren (Xveyn#678).
+
+- **Automatisch geprüft:** Jedes Release enthält ein DMG; ohne erfolgreichen
+  macOS-Build erscheint es nicht. Der CI-Job `test-macos` lässt die Test-Suite
+  auf macOS laufen, blockiert aber keinen Merge: GitHub stellt oft keinen
+  macOS-Runner bereit. Ein Stand kann also ohne macOS-Testlauf in `master` und
+  in ein Release kommen.
+- **Nicht geprüft:** alles, was die Test-Suite nicht abdeckt (s. „Tests: die
+  Tk-/UI-Schicht ist bewusst nicht automatisiert getestet“), also Fenster und
+  Dialoge, Löschen über das ✕ in der Tageszelle, Autostart nach der Anmeldung,
+  Rückfragen des Schlüsselbunds, die Installation aus dem DMG und „Zeiterfassung
+  entfernen“. Das Infobereich-Icon bleibt deshalb hinter `ZEIT_MACOS_TRAY=1`.
+
+Wer einen Mac hat, hilft mit einem Fehlerbericht oder einer Rückmeldung zu einem
+Pre-Release.
+
 ## macOS: kein Selbst-Update
 
 Windows und Linux laden ein Update in der App, prüfen es gegen die

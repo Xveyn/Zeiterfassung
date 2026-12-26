@@ -172,6 +172,9 @@ jobs:
       - run: python scripts/coverage_gate.py coverage.json
 
   test-macos:
+    # Bewusst KEIN Required Check (Xveyn#678): GitHub stellt oft keinen macOS-Runner,
+    # der Job endet dann nach rund 15 min als `cancelled` mit 0 Schritten. Kein
+    # `continue-on-error`: ein echter Testfehler soll sichtbar rot bleiben.
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
