@@ -3883,10 +3883,10 @@ bothModes('restamping a day from the future never overwrites what another tab sa
   await b.load();
   await b.saveDay('2026-10-07', [LATE]);
 
-  assert.deepEqual(await a.restampFutureDays(), []);          // a kennt den Stand von b nicht: nichts schreiben, neu laden
+  assert.deepEqual(await a.restampFutureDays('2026-10-07'), []);          // a kennt den Stand von b nicht: nichts schreiben, neu laden
 
   for (const store of [a, await fresh(backend)]) assert.deepEqual(store.getDay('2026-10-07').slots, [LATE]);
-  assert.deepEqual(await a.restampFutureDays(), ['2026-10-07']);
+  assert.deepEqual(await a.restampFutureDays('2026-10-07'), ['2026-10-07']);
   assert.deepEqual((await fresh(backend)).getDay('2026-10-07').slots, [LATE]);
 });
 
@@ -3897,8 +3897,19 @@ test('restamping leaves transferred days and stamps within the allowed lead alon
     '2026-10-07': remoteDay([OTHER], { modified_at: '2026-10-08T12:10:00Z' }) } }), store.snapshotDirty(), TODAY);
   await store.saveDay('2026-10-07', [SLOT]);                  // überbietet den Stand des Desktops: 12:10:01
 
-  assert.deepEqual(await store.restampFutureDays(), []);
+  assert.deepEqual(await store.restampFutureDays('2026-10-05'), []);
 
   assert.equal(store.getDay('2026-10-06').modified_at, '2026-10-09T12:00:00Z');
   assert.equal(store.getDay('2026-10-07').modified_at, '2026-10-08T12:10:01Z');
+});
+
+test('restamping leaves the day of a running checkout alone', async () => {
+  const { store, now } = await make();
+  now.advance(3600000);
+  await store.saveDay('2026-10-07', [SLOT]);
+  now.advance(-3600000);
+  store._checkoutDay = '2026-10-07';
+  assert.deepEqual(await store.restampFutureDays('2026-10-07'), []);
+  store._checkoutDay = null;
+  assert.deepEqual(await store.restampFutureDays('2026-10-07'), ['2026-10-07']);
 });

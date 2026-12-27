@@ -37,7 +37,6 @@ import { blockSignature, categoryRows, validateCategoryRows } from './categories
 import { checkNote } from './notes.js';
 import { checkoutNotes, cleanShift, normalizeCheckinOffset } from './checkin.js';
 import { MAX_SICK_BLOCK_DAYS, sickRange } from './sick.js';
-import { isStampRejection } from './sync-errors.js';
 import { StaleWriteError } from './write-guard.js';
 
 /** @typedef {import('./checkin.js').Shift} Shift */
@@ -798,22 +797,24 @@ export class Store {
   }
 
   /** Stempelt nicht übertragene Tage neu, deren Stempel zu weit in der Zukunft liegt (die Uhr dieses Handys ging beim
-   *  Speichern vor), und gibt wegen des Stempels abgelehnte wieder frei. Liefert die Tage. Nur rufen, wenn der Desktop
-   *  die Uhr gerade bestätigt hat: bei nachgehender Uhr gälten sonst richtige Stempel als zu weit voraus. Der neue
-   *  Stempel verliert nicht gegen einen unveränderten Stand des Desktops: der hebt ihn über `last_pull_at`.
-   *  Tage in `skip` und ein Tag, der gerade ausgecheckt wird (s. `markDayError`), bleiben, wie sie sind. Hat ein anderer
-   *  Tab einen der Tage geändert, schreibt es nichts, lädt neu und liefert keinen.
+   *  Speichern vor), dazu den gerade deswegen abgelehnten Tag `rejected`. Liefert die Tage. Nur rufen, wenn der Desktop
+   *  die Uhr gerade bestätigt hat: bei nachgehender Uhr gälten sonst richtige Stempel als zu weit voraus.
+   *  Ein schon früher als abgelehnt markierter Tag bleibt liegen: seither können Abgleiche `last_pull_at` über eine
+   *  Änderung am Desktop gerückt haben, und die alte Fassung überschriebe sie ohne Konflikt. Erst erneutes Speichern
+   *  gibt ihn frei. Tage in `skip` und ein Tag, der gerade ausgecheckt wird (s. `markDayError`), bleiben ebenso. Hat ein
+   *  anderer Tab einen der Tage geändert, schreibt es nichts, lädt neu und liefert keinen.
+   *  @param {string} rejected
    *  @param {Set<string>} [skip]
    *  @returns {Promise<string[]>} */
-  async restampFutureDays(skip = new Set()) {
+  async restampFutureDays(rejected, skip = new Set()) {
     const now = this._now();
     const ops = [];
     for (const [date, record] of this._days) {
-      if (!isDirty(record) || skip.has(date) || date === this._checkoutDay) continue;
+      if (!isDirty(record) || record.error || skip.has(date) || date === this._checkoutDay) continue;
+      // Den abgelehnten Tag immer: geht die Handy-Uhr etwas vor, liegt er hier noch unter der Grenze.
       const ahead = Date.parse(record.entry.modified_at) > now.getTime() + FUTURE_LIMIT_MS;
-      if (record.error ? !isStampRejection(record.error) : !ahead) continue;
+      if (!ahead && date !== rejected) continue;
       record.entry.modified_at = utcStamp(now);
-      record.error = null;
       ops.push({ store: 'entries', op: 'put', key: date, value: record });
     }
     if (ops.length === 0) return [];

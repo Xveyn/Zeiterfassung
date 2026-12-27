@@ -660,6 +660,7 @@ Augenhöhe mit den anderen beiden Plattformen.
   als 15 Minuten lehnt der Abgleich ab.
   Arbeitszeit, die bei vorgehender Uhr gespeichert wurde, bekommt beim ersten Abgleich mit richtiger Uhr die aktuelle
   Zeit als Stempel. Hat der Desktop den Tag seit dem letzten Abgleich auch geändert, entsteht wie sonst ein Konflikt.
+  Ein Tag, den eine ältere Web-App deswegen schon als abgelehnt markiert hat, geht erst nach erneutem Speichern hinaus.
   Eine schon übertragene Reservierung, die bei vorgehender Uhr geändert wurde, bleibt dagegen als abgelehnt stehen, bis
   die Uhrzeit ihren Stempel eingeholt hat: neu gestempelt könnte sie still verlieren, Reservierungen kennen keinen
   Konflikt.

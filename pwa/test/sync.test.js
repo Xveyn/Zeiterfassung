@@ -1989,15 +1989,33 @@ test('days stamped by a fast clock go out in the same sync once the clock is rig
   assert.equal(fetchFn.calls[1].plain.entries['2026-10-04'].modified_at, NOW);
 });
 
-test('a day rejected for its stamp by an earlier version is repaired after a successful sync', async () => {
+test('a day marked earlier is not sent on its own, saving it again unchanged repairs it', async () => {
+  // Automatisch gesendet überschriebe die alte Fassung eine inzwischen am Desktop gemachte Eingabe ohne Konflikt.
   const { store, client, saveAhead } = await makeClocked();
   await saveAhead(['2026-10-06']);
   await store.markDayError('2026-10-06', '2026-10-06: modified_at liegt in der Zukunft.');
+  await saveAhead(['2026-10-05']);
+  const before = store.getDay('2026-10-06').modified_at;
 
   await client.sync();
+  assert.deepEqual(store.dirtyDates(), ['2026-10-06']);
+  assert.equal(store.getDay('2026-10-06').modified_at, before);
 
+  await store.saveDay('2026-10-06', [SLOT]);
+  await client.sync();
   assert.deepEqual(store.dirtyDates(), []);
   assert.equal(store.errorCount(), 0);
+});
+
+test('a rejected reservation or sick day does not restamp the days', async () => {
+  for (const prefix of ['Reservierung ', 'Krankheit ']) {
+    const { store, client, fetchFn } = await make({ handler: () => reply(422, { error: { code: 'invalid_entry',
+      message: `${prefix}2026-10-07: modified_at liegt in der Zukunft.` } }, { sealed: true }) });
+    await store.saveDay('2026-10-07', [SLOT]);
+    await assert.rejects(client.sync(), (e) => e.kind === 'invalid_entry');
+    assert.equal(fetchFn.calls.length, 1);
+    assert.equal(store.getDay('2026-10-07').error, null);
+  }
 });
 
 test('a cleared day with a future stamp is repaired as well', async () => {

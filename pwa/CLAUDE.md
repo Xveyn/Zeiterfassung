@@ -1475,9 +1475,11 @@ sonst könnte ein Dritter im WLAN einen Tag als abgelehnt markieren lassen).
 
 **Stempel in der Zukunft.** Ging die Handy-Uhr beim Speichern vor, lehnt der Desktop den Ist-Tag ab, und jede weitere
 Änderung setzte auf dem falschen Stempel auf. `SyncClient._run` lässt solche Tage deshalb neu stempeln
-(`Store.restampFutureDays`) und sendet sie im selben Lauf noch einmal, jeden höchstens einmal. **Nur nachdem der Desktop
-die Uhr bestätigt hat**, also nach einer Ablehnung wegen des Stempels (er prüft die Uhr davor) oder nach einer Antwort;
-vor dem Senden hielte ein Handy mit nachgehender Uhr richtige Stempel für falsch. Den Grund erkennt `isStampRejection`
+(`Store.restampFutureDays`) und sendet sie im selben Lauf noch einmal, jeden höchstens einmal. **Nur nach
+einer Ablehnung wegen des Stempels**: der Desktop prüft die Uhr davor, sie stimmt dann also; vor dem Senden hielte ein
+Handy mit nachgehender Uhr richtige Stempel für falsch. Ein schon früher markierter Tag geht nicht von selbst hinaus,
+erst erneutes Speichern gibt ihn frei: `last_pull_at` kann seither über eine Änderung am Desktop gerückt sein, und die
+alte Fassung überschriebe sie ohne Konflikt. Den Grund erkennt `isStampRejection`
 am Wortlaut des Desktops, den `tests/test_mobile_sync.py` festhält. Reservierungen und Krankheitstage bleiben außen vor:
 sie kennen keinen Konflikt, eine neu gestempelte Änderung könnte still verlieren.
 

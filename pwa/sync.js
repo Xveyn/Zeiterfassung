@@ -48,6 +48,11 @@ const SYNC_LOCK = 'zeiterfassung-sync';
 // Tag als abgelehnt (er würde nicht mehr gesendet) und `clock_skew`/`busy` führten in die Irre.
 const SEALED_ONLY_CODES = new Set(['invalid_entry', 'clock_skew', 'busy']);
 
+/** Ein Ist-Tag, den der Desktop wegen eines Stempels in der Zukunft ablehnt und den dieser Lauf noch nicht neu
+ *  gestempelt hat (`restamped`). */
+const repairable = (error, restamped) => error instanceof SyncError && error.dayKind === 'entry'
+  && isStampRejection(error.message) && !restamped.has(error.day);
+
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const protocolError = (message) => new SyncError({ kind: 'protocol', message });
 
@@ -438,26 +443,24 @@ export class SyncClient {
    *  Token behalten: das erneute Senden ist dort idempotent (`src/mobile_routes.py`, `_sync`).
    *
    *  Tage mit einem Stempel zu weit in der Zukunft (die Handy-Uhr ging beim Speichern vor) stempelt der Lauf neu und
-   *  sendet sie noch einmal, jeden höchstens einmal. Erst dann, wenn der Desktop die Uhr bestätigt hat: er prüft sie
-   *  vor den Tagen, eine Ablehnung wegen des Stempels heißt also ebenso wie eine Antwort, dass sie jetzt stimmt. */
+   *  sendet sie noch einmal, jeden höchstens einmal. Erst nach einer Ablehnung wegen des Stempels: der Desktop prüft die
+   *  Uhr vor den Tagen, sie stimmt dann also wieder. */
   async _run() {
     let total = { sent: 0, conflicts: 0, excluded: false };
     const done = new Set();         // schon gesendet: bei `excluded` bleiben sie „offen“, gingen sonst endlos hinaus
     let first = true;               // Reservierungen und Einstellungen gehen nur im ersten Päckchen hinaus
     let limit = MAX_DAYS_PER_REQUEST;
     const restamped = new Set();
-    const restamp = async () => {
-      const dates = await this._store.restampFutureDays(restamped);
-      for (const date of dates) restamped.add(date);
-      return dates.length > 0;
-    };
     for (;;) {
       let result;
       try {
-        result = await this._runOnce(limit, done, first);
+        result = await this._runOnce(limit, done, first, restamped);
       } catch (error) {
-        if (error instanceof SyncError && error.dayKind === 'entry' && isStampRejection(error.message)
-          && await restamp()) continue;
+        if (repairable(error, restamped)) {
+          const dates = await this._store.restampFutureDays(error.day, restamped);
+          for (const date of dates) restamped.add(date);
+          if (dates.length > 0) continue;
+        }
         const pending = Object.keys(this._store.snapshotDirty(limit, done).entries).length;
         if (!tooLarge(error) || pending <= 1) throw error;
         limit = Math.floor(pending / 2);
@@ -467,13 +470,11 @@ export class SyncClient {
       if (result.discarded) return result;
       total = { ...result, sent: total.sent + result.sent };
       if (result.sent < limit
-        || Object.keys(this._store.snapshotDirty(1, done).entries).length === 0) {
-        if (result.excluded || !(await restamp())) return total;
-      }
+        || Object.keys(this._store.snapshotDirty(1, done).entries).length === 0) return total;
     }
   }
 
-  async _runOnce(limit, done, first = false) {
+  async _runOnce(limit, done, first = false, restamped = new Set()) {
     const meta = this._store.getMeta();
     if (!isPaired(meta)) throw new SyncError({ kind: 'not_paired', message: 'Noch nicht gekoppelt.' });
     if (!KEY_RE.test(meta.key || '')) {
@@ -523,7 +524,7 @@ export class SyncClient {
           await this._store.markReservationError(error.day, error.message, snapshot.reservationVersions[error.day]);
         } else if (error.dayKind === 'sick') {
           await this._store.markSickError(error.day, error.message, snapshot.sickVersions[error.day]);
-        } else {
+        } else if (!repairable(error, restamped)) {      // sonst stempelt `_run` ihn neu, statt ihn zu markieren
           await this._store.markDayError(error.day, error.message, snapshot.versions[error.day]);
         }
       }
