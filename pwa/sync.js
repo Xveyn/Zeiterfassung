@@ -19,7 +19,7 @@ import {
 import { logFailure } from './diagnose.js';
 import { parseSickBlock } from './sick.js';
 import { RelayTransport } from './relay-transport.js';
-import { SyncError, classifyHttpError, classifyNetworkError } from './sync-errors.js';
+import { SyncError, classifyHttpError, classifyNetworkError, isStampRejection } from './sync-errors.js';
 import { StaleWriteError } from './write-guard.js';
 import { LanTransport, endpointOf, isPaired } from './transport.js';
 
@@ -435,17 +435,29 @@ export class SyncClient {
    *  anstehenden Tage noch einmal hinaus und der Rest des Laufs in dieser Größe; erst ein einzelner
    *  Tag, der nicht passt, beendet den Lauf mit dem Fehler. Eine zu große Anfrage ist nicht angewendet,
    *  bei einer zu großen Antwort hat der Desktop die Tage schon übernommen, aber `last_pull_at` und
-   *  Token behalten: das erneute Senden ist dort idempotent (`src/mobile_routes.py`, `_sync`). */
+   *  Token behalten: das erneute Senden ist dort idempotent (`src/mobile_routes.py`, `_sync`).
+   *
+   *  Tage mit einem Stempel zu weit in der Zukunft (die Handy-Uhr ging beim Speichern vor) stempelt der Lauf neu und
+   *  sendet sie noch einmal, jeden höchstens einmal. Erst dann, wenn der Desktop die Uhr bestätigt hat: er prüft sie
+   *  vor den Tagen, eine Ablehnung wegen des Stempels heißt also ebenso wie eine Antwort, dass sie jetzt stimmt. */
   async _run() {
     let total = { sent: 0, conflicts: 0, excluded: false };
     const done = new Set();         // schon gesendet: bei `excluded` bleiben sie „offen“, gingen sonst endlos hinaus
     let first = true;               // Reservierungen und Einstellungen gehen nur im ersten Päckchen hinaus
     let limit = MAX_DAYS_PER_REQUEST;
+    const restamped = new Set();
+    const restamp = async () => {
+      const dates = await this._store.restampFutureDays(restamped);
+      for (const date of dates) restamped.add(date);
+      return dates.length > 0;
+    };
     for (;;) {
       let result;
       try {
         result = await this._runOnce(limit, done, first);
       } catch (error) {
+        if (error instanceof SyncError && error.dayKind === 'entry' && isStampRejection(error.message)
+          && await restamp()) continue;
         const pending = Object.keys(this._store.snapshotDirty(limit, done).entries).length;
         if (!tooLarge(error) || pending <= 1) throw error;
         limit = Math.floor(pending / 2);
@@ -455,7 +467,9 @@ export class SyncClient {
       if (result.discarded) return result;
       total = { ...result, sent: total.sent + result.sent };
       if (result.sent < limit
-        || Object.keys(this._store.snapshotDirty(1, done).entries).length === 0) return total;
+        || Object.keys(this._store.snapshotDirty(1, done).entries).length === 0) {
+        if (result.excluded || !(await restamp())) return total;
+      }
     }
   }
 

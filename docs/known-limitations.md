@@ -658,6 +658,11 @@ Augenhöhe mit den anderen beiden Plattformen.
 - **Die Uhr des Handys zählt.** Bei gleichzeitigen Änderungen am selben Tag gewinnt der
   neuere Zeitstempel (bei Änderungen auf beiden Seiten zunächst als Konflikt). Weicht die Uhr um mehr als 2 Minuten ab, warnt die Web-App; bei mehr
   als 15 Minuten lehnt der Abgleich ab.
+  Arbeitszeit, die bei vorgehender Uhr gespeichert wurde, bekommt beim ersten Abgleich mit richtiger Uhr die aktuelle
+  Zeit als Stempel. Hat der Desktop den Tag seit dem letzten Abgleich auch geändert, entsteht wie sonst ein Konflikt.
+  Eine schon übertragene Reservierung, die bei vorgehender Uhr geändert wurde, bleibt dagegen als abgelehnt stehen, bis
+  die Uhrzeit ihren Stempel eingeholt hat: neu gestempelt könnte sie still verlieren, Reservierungen kennen keinen
+  Konflikt.
 - **Das Handy kennt standardmäßig die letzten 90 Tage und die nächsten 14.** Es kann bis zur
   Obergrenze, die der Desktop vorgibt (Einstellungen → Mobil, höchstens 365 Tage), ältere Zeiten
   nachladen. Tage vor dem geladenen Fenster und mehr als 14 Tage nach heute wirken dort leer, auch

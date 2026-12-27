@@ -37,6 +37,7 @@ import { blockSignature, categoryRows, validateCategoryRows } from './categories
 import { checkNote } from './notes.js';
 import { checkoutNotes, cleanShift, normalizeCheckinOffset } from './checkin.js';
 import { MAX_SICK_BLOCK_DAYS, sickRange } from './sick.js';
+import { isStampRejection } from './sync-errors.js';
 import { StaleWriteError } from './write-guard.js';
 
 /** @typedef {import('./checkin.js').Shift} Shift */
@@ -794,6 +795,37 @@ export class Store {
     if (version !== undefined && record.dirty_version !== version) return;
     record.error = String(message);
     await this._commit([{ store: 'entries', op: 'put', key: date, value: record }]);
+  }
+
+  /** Stempelt nicht übertragene Tage neu, deren Stempel zu weit in der Zukunft liegt (die Uhr dieses Handys ging beim
+   *  Speichern vor), und gibt wegen des Stempels abgelehnte wieder frei. Liefert die Tage. Nur rufen, wenn der Desktop
+   *  die Uhr gerade bestätigt hat: bei nachgehender Uhr gälten sonst richtige Stempel als zu weit voraus. Der neue
+   *  Stempel verliert nicht gegen einen unveränderten Stand des Desktops: der hebt ihn über `last_pull_at`.
+   *  Tage in `skip` und ein Tag, der gerade ausgecheckt wird (s. `markDayError`), bleiben, wie sie sind. Hat ein anderer
+   *  Tab einen der Tage geändert, schreibt es nichts, lädt neu und liefert keinen.
+   *  @param {Set<string>} [skip]
+   *  @returns {Promise<string[]>} */
+  async restampFutureDays(skip = new Set()) {
+    const now = this._now();
+    const ops = [];
+    for (const [date, record] of this._days) {
+      if (!isDirty(record) || skip.has(date) || date === this._checkoutDay) continue;
+      const ahead = Date.parse(record.entry.modified_at) > now.getTime() + FUTURE_LIMIT_MS;
+      if (record.error ? !isStampRejection(record.error) : !ahead) continue;
+      record.entry.modified_at = utcStamp(now);
+      record.error = null;
+      ops.push({ store: 'entries', op: 'put', key: date, value: record });
+    }
+    if (ops.length === 0) return [];
+    try {
+      await this._commit(ops, { expect: this._baselines(ops) });
+    } catch (error) {
+      if (!(error instanceof StaleWriteError)) throw error;
+      await this._settle();
+      await this.load();
+      return [];
+    }
+    return ops.map(({ key }) => key);
   }
 
   // --- Check-in & Check-out (#582) -------------------------------------------------------------
