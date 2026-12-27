@@ -76,15 +76,15 @@ function fakeFetch(handler, { deviceKey = DEVICE_KEY } = {}) {
 
 const PAIR_ANSWER = () => ({ ...fixture('pair-response.json'), key: b64e(NEW_KEY) });
 
-async function make({ handler = () => reply(200, fixture('sync-response.json')), paired = true, adapter } = {}) {
-  const store = new Store(adapter ?? createMemoryAdapter(), () => new Date(NOW));
+async function make({ handler = () => reply(200, fixture('sync-response.json')), paired = true, adapter, now = () => new Date(NOW) } = {}) {
+  const store = new Store(adapter ?? createMemoryAdapter(), now);
   await store.load();
   if (paired) {
     await store.setMeta({ device_id: DEVICE_ID, token: 'T0', key: KEY_TEXT, seq: 0,
       address: { host: '192.168.1.20', port: 17654 } });
   }
   const fetchFn = fakeFetch(handler);
-  const client = new SyncClient({ store, fetchFn, now: () => new Date(NOW), timeoutMs: 1000, locks: null });
+  const client = new SyncClient({ store, fetchFn, now, timeoutMs: 1000, locks: null });
   return { store, client, fetchFn };
 }
 
@@ -1942,4 +1942,125 @@ test('the unpair plaintext and the answer are the shared contract examples', asy
 
   assert.deepEqual(await client.unpair(), { state: 'sent' });
   assert.deepEqual(fetchFn.calls[0].plain, fixture('unpair-request.json'));
+});
+
+// --- Tage mit Zukunftsstempel (die Uhr des Handys ging beim Speichern vor) -------------------------------
+
+const STAMP_LIMIT_MS = 15 * 60 * 1000;
+
+/** Ein Desktop, der wie der echte den ersten Tag (in der Reihenfolge der Anfrage) mit Zukunftsstempel ablehnt.
+ *  `refuse`: diesen Tag lehnt er immer ab. */
+function strictDesktop(clock, { refuse = null } = {}) {
+  return (_url, _init, _count, { plain }) => {
+    const limit = clock.real + STAMP_LIMIT_MS;
+    const bad = Object.keys(plain.entries)
+      .find((date) => date === refuse || Date.parse(plain.entries[date].modified_at) > limit);
+    if (bad) {
+      return reply(422, { error: { code: 'invalid_entry', message: `${bad}: modified_at liegt in der Zukunft.` } }, { sealed: true });
+    }
+    return reply(200, { ...fixture('sync-response.json'), entries: Object.fromEntries(Object.entries(plain.entries)
+      .map(([date, entry]) => [date, { ...entry, device_id: DEVICE_ID }])) });
+  };
+}
+
+/** Handy und Desktop mit gemeinsamer echter Zeit; `phone` ist der Vorsprung der Handy-Uhr. */
+async function makeClocked(options) {
+  const clock = { real: Date.parse(NOW), phone: 0 };
+  const made = await make({ handler: strictDesktop(clock, options), now: () => new Date(clock.real + clock.phone) });
+  const saveAhead = async (dates) => {
+    clock.phone = 60 * 60 * 1000;
+    for (const date of dates) await made.store.saveDay(date, [SLOT]);
+    clock.phone = 0;
+  };
+  return { ...made, clock, saveAhead };
+}
+
+test('days stamped by a fast clock go out in the same sync once the clock is right', async () => {
+  const { store, client, fetchFn, saveAhead } = await makeClocked();
+  await saveAhead(['2026-10-04', '2026-10-05', '2026-10-06']);
+  await store.saveDay('2026-10-07', [SLOT]);
+
+  const result = await client.sync();
+
+  assert.equal(result.sent, 4);
+  assert.deepEqual(store.dirtyDates(), []);
+  assert.equal(store.errorCount(), 0);
+  assert.equal(fetchFn.calls.length, 2);                              // eine Ablehnung heilt alle betroffenen Tage
+  assert.equal(fetchFn.calls[1].plain.entries['2026-10-04'].modified_at, NOW);
+});
+
+test('a day marked earlier is not sent on its own, saving it again unchanged repairs it', async () => {
+  // Automatisch gesendet überschriebe die alte Fassung eine inzwischen am Desktop gemachte Eingabe ohne Konflikt.
+  const { store, client, saveAhead } = await makeClocked();
+  await saveAhead(['2026-10-06']);
+  await store.markDayError('2026-10-06', '2026-10-06: modified_at liegt in der Zukunft.');
+  await saveAhead(['2026-10-05']);
+  const before = store.getDay('2026-10-06').modified_at;
+
+  await client.sync();
+  assert.deepEqual(store.dirtyDates(), ['2026-10-06']);
+  assert.equal(store.getDay('2026-10-06').modified_at, before);
+
+  await store.saveDay('2026-10-06', [SLOT]);
+  await client.sync();
+  assert.deepEqual(store.dirtyDates(), []);
+  assert.equal(store.errorCount(), 0);
+});
+
+test('a rejected reservation or sick day does not restamp the days', async () => {
+  for (const prefix of ['Reservierung ', 'Krankheit ']) {
+    const { store, client, fetchFn } = await make({ handler: () => reply(422, { error: { code: 'invalid_entry',
+      message: `${prefix}2026-10-07: modified_at liegt in der Zukunft.` } }, { sealed: true }) });
+    await store.saveDay('2026-10-07', [SLOT]);
+    await assert.rejects(client.sync(), (e) => e.kind === 'invalid_entry');
+    assert.equal(fetchFn.calls.length, 1);
+    assert.equal(store.getDay('2026-10-07').error, null);
+  }
+});
+
+test('a cleared day with a future stamp is repaired as well', async () => {
+  const { store, client, clock, fetchFn } = await makeClocked();
+  await store.saveDay('2026-10-06', [SLOT]);
+  clock.phone = 60 * 60 * 1000;
+  await store.clearDay('2026-10-06');
+  clock.phone = 0;
+
+  await client.sync();
+
+  assert.equal(fetchFn.calls.at(-1).plain.entries['2026-10-06'].deleted, true);
+  assert.deepEqual(store.dirtyDates(), []);
+});
+
+test('a day the desktop keeps rejecting for its stamp is repaired once, then stays marked', async () => {
+  const { store, client, fetchFn } = await makeClocked({ refuse: '2026-10-06' });
+  await store.saveDay('2026-10-06', [SLOT]);
+
+  await assert.rejects(client.sync(), (e) => e.kind === 'invalid_entry' && e.day === '2026-10-06');
+
+  assert.equal(fetchFn.calls.length, 2);
+  assert.match(store.getDay('2026-10-06').error, /liegt in der Zukunft/);
+});
+
+test('without a confirmed clock no stamp is touched', async () => {
+  const { store, client } = await make({ handler: () => reply(409, { error: { code: 'clock_skew', message: 'x' } }, { sealed: true }) });
+  await store.saveDay('2026-10-07', [SLOT]);
+  await store.markDayError('2026-10-07', '2026-10-07: modified_at liegt in der Zukunft.');
+  const before = store.getDay('2026-10-07').modified_at;
+
+  await assert.rejects(client.sync(), (e) => e.kind === 'clock_skew');
+
+  assert.equal(store.getDay('2026-10-07').modified_at, before);
+  assert.notEqual(store.getDay('2026-10-07').error, null);
+});
+
+test('a day rejected for another reason keeps its error and its stamp', async () => {
+  const { store, client, saveAhead } = await makeClocked();
+  await saveAhead(['2026-10-06']);
+  const before = store.getDay('2026-10-06').modified_at;
+  await store.markDayError('2026-10-06', '2026-10-06: Endzeit muss nach Startzeit liegen');
+
+  await client.sync();
+
+  assert.equal(store.getDay('2026-10-06').modified_at, before);
+  assert.match(store.getDay('2026-10-06').error, /Endzeit/);
 });

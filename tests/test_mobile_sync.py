@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import types
+from pathlib import Path
 
 import pytest
 
@@ -104,6 +105,14 @@ def test_a_skewed_clock_is_reported_as_skew_not_as_an_invalid_entry():
     late = "2026-10-08T13:00:00Z"
     error = rejected(body({"2026-10-08": day(modified_at=late)}, client_time=late))
     assert (error.status, error.code) == (409, "clock_skew")
+
+
+def test_the_wording_of_a_future_stamp_is_a_contract_with_the_web_app():
+    # `pwa/sync-errors.js` (`isStampRejection`) erkennt den Grund am Wortlaut und stempelt den Tag dann neu.
+    error = rejected(body({"2026-10-08": day(modified_at="2026-10-08T12:15:01Z")}))
+    assert error.message == "2026-10-08: modified_at liegt in der Zukunft."
+    source = (Path(__file__).parent.parent / "pwa" / "sync-errors.js").read_text(encoding="utf-8")
+    assert "endsWith(': modified_at liegt in der Zukunft.')" in source
 
 
 @pytest.mark.parametrize("modified_at,ok", [

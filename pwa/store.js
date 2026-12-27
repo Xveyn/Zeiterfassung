@@ -796,6 +796,39 @@ export class Store {
     await this._commit([{ store: 'entries', op: 'put', key: date, value: record }]);
   }
 
+  /** Stempelt nicht übertragene Tage neu, deren Stempel zu weit in der Zukunft liegt (die Uhr dieses Handys ging beim
+   *  Speichern vor), dazu den gerade deswegen abgelehnten Tag `rejected`. Liefert die Tage. Nur rufen, wenn der Desktop
+   *  die Uhr gerade bestätigt hat: bei nachgehender Uhr gälten sonst richtige Stempel als zu weit voraus.
+   *  Ein schon früher als abgelehnt markierter Tag bleibt liegen: seither können Abgleiche `last_pull_at` über eine
+   *  Änderung am Desktop gerückt haben, und die alte Fassung überschriebe sie ohne Konflikt. Erst erneutes Speichern
+   *  gibt ihn frei. Tage in `skip` und ein Tag, der gerade ausgecheckt wird (s. `markDayError`), bleiben ebenso. Hat ein
+   *  anderer Tab einen der Tage geändert, schreibt es nichts, lädt neu und liefert keinen.
+   *  @param {string} rejected
+   *  @param {Set<string>} [skip]
+   *  @returns {Promise<string[]>} */
+  async restampFutureDays(rejected, skip = new Set()) {
+    const now = this._now();
+    const ops = [];
+    for (const [date, record] of this._days) {
+      if (!isDirty(record) || record.error || skip.has(date) || date === this._checkoutDay) continue;
+      // Den abgelehnten Tag immer: geht die Handy-Uhr etwas vor, liegt er hier noch unter der Grenze.
+      const ahead = Date.parse(record.entry.modified_at) > now.getTime() + FUTURE_LIMIT_MS;
+      if (!ahead && date !== rejected) continue;
+      record.entry.modified_at = utcStamp(now);
+      ops.push({ store: 'entries', op: 'put', key: date, value: record });
+    }
+    if (ops.length === 0) return [];
+    try {
+      await this._commit(ops, { expect: this._baselines(ops) });
+    } catch (error) {
+      if (!(error instanceof StaleWriteError)) throw error;
+      await this._settle();
+      await this.load();
+      return [];
+    }
+    return ops.map(({ key }) => key);
+  }
+
   // --- Check-in & Check-out (#582) -------------------------------------------------------------
 
   /** Legt die laufende Schicht an (`updateMeta`) und liefert die geschriebene Meta. Wirft `CheckinError`: `running`,

@@ -78,3 +78,8 @@ export function classifyNetworkError(error) {
     code: error?.name ?? '',
   });
 }
+
+/** Nennt die Meldung einen Stempel in der Zukunft als Grund? Der Wortlaut kommt vom Desktop
+ *  (`src/mobile_sync.py`, `_parse_entry`) und ist seit der ersten Handy-Erfassung derselbe. */
+export const isStampRejection = (message) => typeof message === 'string'
+  && message.endsWith(': modified_at liegt in der Zukunft.');
