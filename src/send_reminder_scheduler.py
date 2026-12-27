@@ -37,9 +37,10 @@ class SendReminderScheduler:
         self._get_tray = get_tray
         self._reservation_store = reservation_store
         self._now = now_provider
-        # `phone_covers(kind)` (#331): wahr, wenn das Handy diese Erinnerung sicher bekommt und der
-        # Toast entfallen darf. Ohne die Angabe kommt der Toast immer.
-        self._phone_covers = phone_covers or (lambda kind: False)
+        # `phone_covers(kind, date_str)` (#331): wahr, wenn das Handy diese Erinnerung haben kann und
+        # der Toast entfallen darf; `date_str` ist der Tag der Reservierung, an der sie hängt.
+        # Ohne den Rückruf kommt der Toast immer.
+        self._phone_covers = phone_covers or (lambda kind, date_str=None: False)
         self._after_id = None
         # Tagesbezogener Kanal: Dedup nur im Speicher, tageweise
         # zurückgesetzt (Muster von ReminderScheduler). Ein persistierter
@@ -132,7 +133,7 @@ class SendReminderScheduler:
         rem = send_reminder.due_day_reminder(slots, now_dt)
         if rem is None:
             return False
-        if not self._phone_covers("send"):
+        if not self._phone_covers("send", today):
             tray.notify(_day_toast_text(rem))
         self._day_fired = True
         return True

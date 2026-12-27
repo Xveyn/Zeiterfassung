@@ -17,7 +17,7 @@ const REPAIR_FALLBACK = 'Die Kopplung wird vom Desktop nicht mehr akzeptiert (ne
 const OFFLINE = 'Der Desktop ist nicht erreichbar. Läuft die App am Rechner, und sind Handy und Rechner im selben WLAN?';
 const BLOCKED = 'Der Desktop ist nicht erreichbar. Läuft die App am Rechner und sind beide im selben WLAN, sperrt dieser Browser vermutlich die Verbindung: die Seite kommt über https, der Rechner spricht http. Bitte Chrome auf Android verwenden — oder am Desktop unter Einstellungen → Mobil „Über Relay koppeln“ wählen und dieses Handy dort neu koppeln.';
 const RELAY_OFFLINE = 'Der Relay ist nicht erreichbar. Bitte die Internetverbindung des Handys prüfen und erneut versuchen.';
-const DESKTOP_SILENT = 'Der Relay hat die Anfrage angenommen, aber der Desktop hat nicht geantwortet. Läuft die Zeiterfassung am Rechner (nicht im Ruhezustand), und ist dort die Handy-Erfassung eingeschaltet? Wurde dieses Handy am Desktop widerrufen oder neu gekoppelt, hilft nur neu koppeln: Einstellungen → Verbindung → „QR neu scannen / Neu koppeln“.';
+const DESKTOP_SILENT = 'Der Relay hat die Anfrage angenommen, aber der Desktop hat nicht geantwortet. Läuft die Zeiterfassung am Rechner (nicht im Ruhezustand), und ist dort die Handy-Erfassung eingeschaltet? Wurde dieses Handy am Desktop widerrufen oder neu gekoppelt oder hast du es lange nicht benutzt, hilft nur neu koppeln: Einstellungen → Verbindung → „QR neu scannen / Neu koppeln“.';
 const THROTTLED = 'Zu viele Anfragen auf einmal. Bitte eine Minute warten und erneut versuchen.';
 const REPLACED = 'Eine zweite Verbindung dieser Web-App hat übernommen. Bitte erneut versuchen.';
 // Beide erst, wenn das Halbieren der Päckchen nicht mehr hilft (`sync.js`, `_run`): erneut versuchen ändert nichts.

@@ -12,16 +12,20 @@ from __future__ import annotations
 
 import datetime
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any, Literal
 
 from src.send_reminder import upcoming_send_times
 from src.settings import Settings, parse_reminder_minutes
+from src.time_utils import is_utc_stamp, local_date_of_iso
 
 # 32 Zufallsbytes als base64url ohne Auffüllung — die Form, die der Relay als Bearer erwartet.
 RELAY_SECRET_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 DEFAULT_MINUTES_BEFORE = 15
 MAX_MINUTES_BEFORE = 1440
+# So viele Kalendertage nach dem letzten Abgleich gilt eine Erinnerung als abgedeckt: weiter voraus plant das
+# Handy nicht (`HORIZON_DAYS` in `pwa/reminders-plan.js`).
+COVER_DAYS = 14
 
 
 def _reservations_on(settings: Settings) -> bool:
@@ -93,16 +97,47 @@ def parse_push(raw: object) -> str | None:
     return None
 
 
-def phone_covers(settings: Settings, relay_device_ids: Collection[str],
-                 kind: Literal["reservation", "send"]) -> bool:
-    """Darf der Desktop-Toast dieser Art entfallen? Nur, wenn das Handy ihn mit Sicherheit
-    bekommt: Schalter und „Toast unterdrücken“ an, die Art angehakt (Reservierungen dafür
-    eingeschaltet) und mindestens ein gekoppeltes Gerät mit bekanntem Relay-Geheimnis.
-    Schlimmstenfalls zwei Meldungen, nie keine."""
+def push_disabled(raw: object) -> bool:
+    """Meldet der Teil `push` der Anfrage, dass am Handy keine Benachrichtigungen ankommen
+    (ausgeschaltet, im Browser gesperrt, kein Abo)? Nur ein ausdrückliches `enabled: false` zählt:
+    eine ältere Web-App und spätere Päckchen senden nichts, und das ändert nichts."""
+    return isinstance(raw, Mapping) and raw.get("enabled") is False
+
+
+def sync_times(devices: Iterable[Mapping[str, Any]], relay_device_ids: Collection[str]) -> list[str]:
+    """Letzter Abgleich der Handys, die Benachrichtigungen bekommen: nicht widerrufen, Relay-Geheimnis
+    bekannt. Nicht `last_seen`: das setzt schon das Koppeln, und da kennt das Handy noch nichts."""
+    return [str(device["last_pull_at"]) for device in devices
+            if not device.get("revoked") and device["id"] in relay_device_ids]
+
+
+def _is_current(last_sync: str, now: str, stamps: Collection[str]) -> bool:
+    """Kann ein Handy mit diesem letzten Abgleich die Erinnerung noch und in dieser Fassung kennen?"""
+    if not is_utc_stamp(last_sync) or last_sync > now:
+        return False
+    synced, today = local_date_of_iso(last_sync), local_date_of_iso(now)
+    if synced is None or today is None or (today - synced).days > COVER_DAYS:
+        return False
+    # Gleichstand zählt als bekannt: eine vom Handy übertragene Änderung trägt den Zeitpunkt des Abgleichs.
+    return all(is_utc_stamp(stamp) and stamp <= last_sync for stamp in stamps)
+
+
+def phone_covers(settings: Settings, last_syncs: Collection[str],
+                 kind: Literal["reservation", "send"], *, now: str,
+                 stamps: Collection[str] = ()) -> bool:
+    """Darf der Desktop-Toast dieser Art entfallen? Nur, wenn ein Handy die Erinnerung nach allem,
+    was der Desktop weiß, haben kann: Schalter und „Toast unterdrücken“ an, die Art angehakt
+    (Reservierungen dafür eingeschaltet) und ein Abgleich, der jung genug ist und alles kennt,
+    woran die Erinnerung hängt. Schlimmstenfalls zwei Meldungen, nie keine.
+
+    `last_syncs` liefert `sync_times`; `now` und `stamps` (`modified_at` der Reservierung und der
+    Ist-Zeit) sind UTC-Stempel. Ohne Stempel geht nur die monatliche Sende-Erinnerung."""
     if not (settings.get("mobile_push_enabled") and settings.get("mobile_push_suppress_toast")):
         return False
-    if not relay_device_ids:
-        return False
     if kind == "reservation":
-        return bool(settings.get("mobile_push_reservation") and settings.get("reservations_enabled"))
-    return bool(settings.get("mobile_push_send"))
+        if not stamps:
+            return False
+        ticked = settings.get("mobile_push_reservation") and settings.get("reservations_enabled")
+    else:
+        ticked = settings.get("mobile_push_send")
+    return bool(ticked) and any(_is_current(sync, now, stamps) for sync in last_syncs)

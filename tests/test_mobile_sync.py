@@ -904,6 +904,12 @@ def test_without_a_categories_argument_the_response_reads_the_settings(env):
 SECRET = "Q" * 43
 
 
+def test_push_switched_off_wins_over_a_secret():
+    request = parse(push={"enabled": False, "relay_secret": SECRET})
+    assert request.push_disabled is True and request.relay_secret is None
+    assert parse().push_disabled is False
+
+
 def test_a_valid_relay_secret_is_read_from_the_push_part():
     assert parse(push={"relay_secret": SECRET}).relay_secret == SECRET
 

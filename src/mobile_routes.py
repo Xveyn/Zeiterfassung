@@ -429,7 +429,7 @@ def _sync(request: ApiRequest, ctx: MobileContext, principal: Principal) -> ApiR
               "empfangen in %.1f s", "angewendet, Antwort für den Relay zu groß" if too_large else "ok",
               record["id"], len(parsed.entries), len(parsed.reservations), len(parsed.settings),
               time.monotonic() - started)
-    _file_relay_secret(ctx, record["id"], parsed.relay_secret)
+    _file_relay_secret(ctx, record["id"], parsed.relay_secret, disabled=parsed.push_disabled)
     if notify:
         _notify(ctx)
         if report.reservations_changed:
@@ -515,17 +515,23 @@ def _notify_unpaired(ctx: MobileContext, device_id: str, name: str) -> None:
         _log.exception("Handy-Abmeldung: on_unpaired fehlgeschlagen")
 
 
-def _file_relay_secret(ctx: MobileContext, device_id: str, secret: str | None) -> None:
+def _file_relay_secret(ctx: MobileContext, device_id: str, secret: str | None, *,
+                       disabled: bool) -> None:
     """Legt das Relay-Geheimnis des Handys beim Gerät ab (nur bei einer Änderung schreibt der
-    Speicher). Der Abgleich ist angewendet: scheitert das Ablegen, geht es im nächsten Abgleich
-    erneut, und der Abgleich selbst darf deshalb nicht scheitern."""
-    if not secret or ctx.relay_store is None:
+    Speicher) oder entfernt es, wenn dort keine Benachrichtigungen mehr ankommen (`disabled`): ohne
+    Geheimnis deckt das Gerät keinen Desktop-Toast ab. Das Objekt am Relay löscht das Handy selbst.
+    Der Abgleich ist angewendet und darf an der Ablage nicht scheitern; der nächste holt sie nach."""
+    if ctx.relay_store is None or not (secret or disabled):
         return
     try:
-        ctx.relay_store.set(device_id, secret)
+        if disabled:
+            ctx.relay_store.remove(device_id)
+        else:
+            ctx.relay_store.set(device_id, secret)
     except Exception:
         # Ohne Geheimnis im Log: es steht nur im Ausnahmetext des Speichers, nicht hier.
-        _log.warning("Relay-Geheimnis von Gerät %s konnte nicht abgelegt werden", device_id,
+        _log.warning("Relay-Geheimnis von Gerät %s konnte nicht %s werden", device_id,
+                     "entfernt" if disabled else "abgelegt",
                      exc_info=False)
 
 

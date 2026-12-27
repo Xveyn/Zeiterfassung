@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from src.time_utils import (
-    format_iso_date, get_week_dates,
+    format_iso_date, get_week_dates, utc_now_iso,
 )
 
 from src.version import VERSION, installed_release_id, version_label
@@ -21,7 +21,7 @@ from src.api_routes import ApiContext
 from src.api_service import ApiService, RefreshCoalescer
 from src.devices import default_device_name
 from src.mobile_pairing import PairingSession
-from src.mobile_reminders import phone_covers
+from src.mobile_reminders import phone_covers, sync_times
 from src.mobile_routes import MobileContext
 from src.mobile_service import MobileService
 from src.unpair_notice import unpair_notice_channel, unpair_notice_text, unpair_toast_text
@@ -427,15 +427,21 @@ class App:
         self.iso_year = iso[0]
         self.current_week = iso[1]
 
-    def _phone_covers(self, kind):
+    def _phone_covers(self, kind, date_str=None):
         """Darf der Desktop-Toast dieser Art entfallen, weil das Handy die Erinnerung bekommt (#331)?
-        Nur mit mindestens einem gekoppelten, nicht widerrufenen Handy, dessen Relay-Geheimnis
-        bekannt ist; die übrigen Bedingungen prüft `mobile_reminders.phone_covers`. Liest nur
-        Speicher (läuft im UI-Thread)."""
+        `date_str` ist der Tag der Reservierung, an der sie hängt. Ob an eine Reservierung erinnert
+        wird, hängt auch an der Ist-Zeit des Tages (erfasste Kategorien entfallen); deshalb zählt dort
+        deren letzte Änderung mit, auch das Löschen. Liest nur Speicher (läuft im UI-Thread)."""
         if self._mobile is None or self._relay_store is None:
             return False
-        active = {r["id"] for r in self._mobile.list_devices() if not r.get("revoked")}
-        return phone_covers(self.settings, self._relay_store.known_ids() & active, kind)
+        stamps = []
+        if date_str is not None:
+            stamps.append(self.reservation_store.stamp(date_str) if self.reservation_store is not None else "")
+            entry = self.storage.get_all_raw().get(date_str) if kind == "reservation" else None
+            if entry is not None:
+                stamps.append(entry.get("modified_at") or "")
+        return phone_covers(self.settings, sync_times(self._mobile.list_devices(), self._relay_store.known_ids()),
+                            kind, now=utc_now_iso(), stamps=stamps)
 
     def _reservations_active(self):
         """True, wenn Reservierungen angezeigt/bearbeitet werden dürfen: ein

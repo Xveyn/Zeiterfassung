@@ -815,8 +815,9 @@ läuft.
   auch keinen Weg, ein verlorenes Gerät vom Relay aus zu sperren; der Desktop löscht beim Widerruf eines
   Geräts dessen Relay-Objekt (best effort), ebenso beim Entfernen der App und bei der Deinstallation
   (#606); sonst räumt es sich nach 90 Tagen selbst auf. Das gilt nicht für Geräte, die der Desktop nach
-  30 Tagen über den Ablauf hinaus vergisst: ihr Geheimnis wird lokal entfernt, das Objekt verfällt am Relay
-  nach 90 Tagen.
+  30 Tagen über den Ablauf hinaus (also 60 Tage nach dem letzten Abgleich) beim Start der App oder beim Speichern der
+  Einstellungen vergisst (nur mit eingeschalteter Handy-Erfassung): ihr Geheimnis wird lokal entfernt, das Objekt verfällt am Relay nach 90 Tagen. Geht die Uhr des Rechners dabei
+  um Wochen vor, trifft das auch gültige Handys; sie müssen neu koppeln.
 - **Missbrauch ist begrenzt, nicht verhindert:** jede Absender-Adresse darf höchstens 30 Anfragen pro
   Minute stellen (Rate-Limit-Binding, zählt je Cloudflare-Standort und großzügig). Das hält Einzelne vom
   Massenanlegen von Geräten ab. Viele verteilte Adressen können das Tageslimit von 100.000 Anfragen trotzdem
@@ -832,9 +833,15 @@ läuft.
   Abgleich den Plan korrigiert (das Handy weiß es vorher nicht). Die Erlaubnis für Benachrichtigungen
   gilt je Gerät und Browser.
 - **Der Desktop-Toast entfällt nur mit Sicherheit:** „Toast am Desktop unterdrücken“ greift nur, wenn das
-  Handy die Erinnerung bekommt (Schalter an, Art angehakt, ein gekoppeltes Gerät mit bekanntem Relay-Geheimnis).
-  Ob das Handy sie wirklich anzeigt (Berechtigung, Browser offen, Energiesparmodus), weiß der Desktop nicht;
-  deshalb ist das Unterdrücken standardmäßig aus.
+  Handy die Erinnerung haben kann (Schalter an, Art angehakt, ein gekoppeltes Gerät mit bekanntem Relay-Geheimnis,
+  letzter Abgleich höchstens 14 Tage her und nach der letzten Änderung der Reservierung und der Ist-Zeit des Tages).
+  Im Zweifel melden sich beide, etwa wenn du am Desktop Arbeitszeit einträgst und am selben Tag noch eine weitere
+  Reservierung hast, oder wenn die Uhr des Handys beim Anlegen einer Reservierung vorging.
+  Ob der Zeitplan den Relay erreicht hat und das Handy die Meldung wirklich anzeigt (Energiesparmodus,
+  Berechtigung seit dem letzten Abgleich entzogen), weiß der Desktop nicht; deshalb ist das Unterdrücken
+  standardmäßig aus. Geänderte Erinnerungs-Einstellungen am Desktop kennt das Handy erst nach dem nächsten Abgleich,
+  und was mit einem älteren Stempel nachkommt (Reservierung aus dem Kalender-Abgleich, Ist-Zeit aus dem Drive-Sync),
+  gilt als bekannt; ebenso eine Änderung in derselben Sekunde wie der Abgleich.
 - **Die Testbenachrichtigung prüft nur die Zustellung:** sie zeigt, dass Relay, Push-Dienst und Service Worker das Handy erreichen, nicht dass ein Zeitplan angekommen ist. Pro Gerät höchstens alle 10 Sekunden. Gegen einen Relay, der noch nicht neu ausgerollt wurde, meldet sie „Der Relay kennt den Test noch nicht“ — erst `wrangler deploy`, dann Web-App und Desktop.
 - **Nur Push-Dienste der Browser:** der Relay sendet nur an FCM, Mozilla, Apple und Windows (Liste in
   `relay/src/validate.js`). Ein neuer Dienst wird dort eingetragen.

@@ -1041,6 +1041,12 @@ class FakeRelayStore:
         self.items[device_id] = secret
         return changed
 
+    def remove(self, device_id):
+        self.calls.append((device_id, None))
+        if self.fail:
+            raise OSError(f"Platte voll {SECRET}")
+        return self.items.pop(device_id, None)
+
 
 def test_the_relay_secret_is_filed_under_the_device_of_the_token(env):
     env.ctx = dataclasses.replace(env.ctx, relay_store=FakeRelayStore())
@@ -1071,6 +1077,23 @@ def test_a_failing_relay_store_does_not_fail_the_sync_and_does_not_log_the_secre
     with caplog.at_level(logging.DEBUG):
         response = sync(env, token, push={"relay_secret": SECRET})
     assert response.status == 200
+    assert SECRET not in caplog.text
+
+
+def test_push_switched_off_removes_only_the_secret_of_this_device(env):
+    env.ctx = dataclasses.replace(env.ctx, relay_store=FakeRelayStore())
+    _record, token = add_device(env)
+    env.ctx.relay_store.items = {PHONE: SECRET, "phone-other": SECRET}
+    assert sync(env, token, push={"enabled": False}).status == 200
+    assert env.ctx.relay_store.items == {"phone-other": SECRET}
+
+
+def test_a_failing_removal_does_not_fail_the_sync_and_does_not_log_the_secret(env, caplog):
+    env.ctx = dataclasses.replace(env.ctx, relay_store=FakeRelayStore(fail=True))
+    _record, token = add_device(env)
+    with caplog.at_level(logging.DEBUG):
+        assert sync(env, token, push={"enabled": False}).status == 200
+    assert env.ctx.relay_store.calls == [(PHONE, None)]
     assert SECRET not in caplog.text
 
 

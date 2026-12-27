@@ -189,6 +189,26 @@ export class SyncClient {
     this._locks = locks;
     this._running = null;
     this._unpairing = null;
+    this._pushProbe = async () => false;
+  }
+
+  /** Setzt die Frage „kommen in diesem Gerät Benachrichtigungen an?“ (eingeschaltet, erlaubt, Abo vorhanden). Die
+   *  Antwort kennt nur der Browser; sie entscheidet, ob der Desktop seinen Toast unterdrücken darf.
+   *  @param {() => Promise<boolean>} probe */
+  setPushProbe(probe) {
+    this._pushProbe = probe;
+  }
+
+  /** Der Teil `push` der Anfrage: das Relay-Geheimnis, wenn Benachrichtigungen ankommen, sonst ausdrücklich „aus“. Eine
+   *  gescheiterte Abfrage gilt als „aus“: lieber zwei Meldungen als keine. */
+  async _pushPart(secret) {
+    let active = false;
+    try {
+      active = await this._pushProbe() === true;
+    } catch {
+      // `active` bleibt falsch (s. o.); der Abgleich selbst hängt nicht an der Abfrage.
+    }
+    return active && secret ? { relay_secret: secret } : { enabled: false };
   }
 
   async _request(method, path, endpoint, { token = null, body = null, openError = null, ackOnly = false } = {}) {
@@ -453,6 +473,8 @@ export class SyncClient {
     if (settings) Object.assign(snapshot, settings); else snapshot.settingsVersion = undefined;
     // Krankheitstage nur an einen Desktop, der sie kennt: ein älterer ignorierte sie, und die Antwort bestätigte nichts.
     Object.assign(snapshot, first && meta.sick_capable ? this._store.snapshotSick() : { sick: {}, sickVersions: {} });
+    // Nur an einen Desktop, der das Feld kennt (er sendet `reminders`).
+    const push = first && meta.reminders ? await this._pushPart(meta.relay_secret) : null;
     const now = this._now();
     const wishSent = meta.window_wish ?? 90;
     // Den Zähler VOR dem Senden dauerhaft ablegen: ein Absturz mitten im Request darf ihn nie
@@ -477,8 +499,7 @@ export class SyncClient {
           ...(Object.keys(snapshot.reservations).length > 0 ? { reservations: snapshot.reservations } : {}),
           ...(settings ? { settings: settings.settings } : {}),
           ...(Object.keys(snapshot.sick).length > 0 ? { sick: snapshot.sick } : {}),
-          // Das Relay-Geheimnis geht nur an einen Desktop, der das Feld kennt (er sendet `reminders`).
-          ...(first && meta.reminders && meta.relay_secret ? { push: { relay_secret: meta.relay_secret } } : {}) } });
+          ...(push ? { push } : {}) } });
     } catch (error) {
       // Währenddessen neu gekoppelt: der Fehler gehört zum alten Server/Token und darf weder
       // den Zustand der neuen Kopplung markieren noch als deren Fehler erscheinen.

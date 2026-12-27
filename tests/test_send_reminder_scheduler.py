@@ -225,15 +225,15 @@ def test_no_monthly_toast_when_the_phone_covers_it_but_the_month_is_marked():
     tray = _FakeTray()
     settings_data = dict(_MONTHLY)
     asked = []
-    sched = _covered(settings_data, tray, lambda kind: (asked.append(kind), True)[1])
+    sched = _covered(settings_data, tray, lambda *args: (asked.append(args), True)[1])
     assert sched.poll(_now(15, 18, 0)) is True
-    assert tray.messages == [] and asked == ["send"]
+    assert tray.messages == [] and asked == [("send",)]
     assert settings_data["send_reminder_last_fired_month"] == "2026-07"      # sonst käme er später nach
 
 
 def test_the_monthly_toast_comes_when_the_phone_does_not_cover():
     tray = _FakeTray()
-    sched = _covered(dict(_MONTHLY), tray, lambda kind: False)
+    sched = _covered(dict(_MONTHLY), tray, lambda *_args: False)
     sched.poll(_now(15, 18, 0))
     assert len(tray.messages) == 1
 
@@ -244,9 +244,10 @@ def test_no_day_bound_toast_when_the_phone_covers_it_but_it_counts_as_fired():
                      "send_reminder_reservations_enabled": True, "reservations_enabled": True}
     store = _FakeReservationStore({"2026-07-02": {"slots": [
         {"start": "09:00", "end": "17:00", "kategorie": "A", "send_reminder_minutes": 10}]}})
-    covers = {"on": True}
-    sched = _covered(settings_data, tray, lambda kind: covers["on"], store)
+    covers, asked = {"on": True}, []
+    sched = _covered(settings_data, tray, lambda *args: (asked.append(args), covers["on"])[1], store)
     assert sched.poll(_now(2, 16, 55)) is True
+    assert asked == [("send", "2026-07-02")]
     covers["on"] = False
     assert sched.poll(_now(2, 16, 58)) is False
     assert tray.messages == []

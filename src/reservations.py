@@ -330,6 +330,14 @@ class ReservationStore:
                 return None
             return self._user_shape(entry)
 
+    def stamp(self, date_str: str) -> str:
+        """`modified_at` eines lebenden Tages, sonst `""`."""
+        with self._lock:
+            entry = self._data.get(date_str)
+            if entry is None or entry.get("deleted"):
+                return ""
+            return str(entry.get("modified_at") or "")
+
     def save(self, date_str: str, slots: list[Slot]) -> None:
         """Legt die Reservierungs-Slots eines Tages an oder überschreibt sie.
 
@@ -337,7 +345,10 @@ class ReservationStore:
         zugehörigen Kalender-Events aktualisiert statt sie zu löschen und neu
         anzulegen, übernehmen wir bestehende event_ids positionsweise vom
         vorherigen Stand. Eine explizit mitgelieferte gcal_event_id hat Vorrang;
-        Zeilen über den Altbestand hinaus bleiben ohne id (→ neues Event)."""
+        Zeilen über den Altbestand hinaus bleiben ohne id (→ neues Event).
+
+        Ein unveränderter Tag behält seinen Stempel: der Tages-Dialog speichert die Reservierung
+        bei jedem Speichern der Ist-Zeit mit, und ein neuer Stempel hieße „das Handy kennt sie nicht“."""
         with self._lock:
             previous = self._data.get(date_str)
             existing_slots = (previous or {}).get("slots", [])
@@ -347,9 +358,14 @@ class ReservationStore:
                 if ns["gcal_event_id"] is None and i < len(existing_slots):
                     ns["gcal_event_id"] = existing_slots[i].get("gcal_event_id")
                 new_slots.append(ns)
+            stamp = _change_stamp(previous)
+            if (previous is not None and not previous.get("deleted")
+                    and is_utc_stamp(previous.get("modified_at"))
+                    and new_slots == [_normalize_slot(s) for s in existing_slots]):
+                stamp = previous["modified_at"]
             self._data[date_str] = {
                 "slots": new_slots,
-                "modified_at": _change_stamp(previous),
+                "modified_at": stamp,
                 "deleted": False,
             }
             self._save_to_disk()
