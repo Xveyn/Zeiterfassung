@@ -1279,6 +1279,12 @@ solange der Schalter aus ist) und auf Wunsch ein scrollbarer Körper
 Ausgegraut wird über `set_enabled`, leere Listen zeigen `empty_state` — nicht
 über eigene Farben je Dialog.
 
+**Häkchen und Optionsknöpfe liegen auf `BG` und tragen keine eigene
+`highlight*`-Angabe** (#669). Ihr 1-px-Rahmen ist die Fokusanzeige und kommt
+app-weit aus `theme.apply_widget_defaults` (ohne Fokus `BG`, also unsichtbar, mit
+Fokus `ACCENT`); eine Angabe am Widget überstimmt das, und der Tastaturfokus wäre
+dort nicht mehr zu sehen. Durchgesetzt von `tests/test_check_focus_ring.py`.
+
 **Dialoge werden verborgen aufgebaut — und das ist keine Kosmetik.**
 `create_dialog` ruft `withdraw()` direkt nach dem `Toplevel`, sichtbar macht
 den Dialog erst `center_dialog_on_parent` (über `reveal_dialog`). Daraus

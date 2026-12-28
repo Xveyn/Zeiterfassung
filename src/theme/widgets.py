@@ -38,13 +38,18 @@ class _LabelButton(tk.Frame):
 def apply_widget_defaults(root):
     """App-weite Tk-Vorgaben, einmal beim Start auf den Root gesetzt.
 
-    Check- und Radiobuttons tragen von Haus aus einen 1-px-Fokusrahmen, dessen
-    `highlightbackground` der helle Tk-Standard ist. Unter X11 (Linux) zeichnet
-    Tk ihn sichtbar als weißen Rand um Kästchen samt Text; unter Windows fiel
-    er nie auf. Über die Option-Datenbank gilt die Vorgabe für jedes später
-    erzeugte Widget, auch in Dialogen — statt an jedem Aufruf einzeln."""
+    Der 1-px-Rahmen von Check- und Radiobuttons ist ihre Fokusanzeige
+    (Xveyn#669): ohne ihn sieht man beim Tabben nicht, wo man ist. Sein
+    `highlightbackground` ist von Haus aus hell und unter X11 (Linux) als
+    weißer Rand zu sehen, deshalb BG; mit Fokus ACCENT wie bei `dark_entry`.
+    Windows zeichnet statt des Rahmens ein gepunktetes Rechteck um den Text,
+    laut Tk-Quelle beim Fokuswechsel aber ebenfalls nur bei Dicke > 0.
+    Über die Option-Datenbank gilt das für jedes später erzeugte Widget, auch
+    in Dialogen; eine Angabe am Widget selbst überstimmt sie."""
     for cls in ("Checkbutton", "Radiobutton"):
-        root.option_add(f"*{cls}.highlightThickness", 0)
+        root.option_add(f"*{cls}.highlightThickness", 1)
+        root.option_add(f"*{cls}.highlightBackground", BG)
+        root.option_add(f"*{cls}.highlightColor", ACCENT)
 
 
 def apply_combobox_style(dialog):

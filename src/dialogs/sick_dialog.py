@@ -106,7 +106,7 @@ def open_sick_dialog(parent, *, sick_store, storage, settings,
             basis_frame, text=BASIS_LABELS[basis], variable=basis_var,
             value=basis, command=lambda: _recalc(), font=FONT, bg=BG, fg=TEXT,
             selectcolor=CELL_BG, activebackground=BG, activeforeground=TEXT,
-            highlightthickness=0, bd=0, anchor="w").pack(anchor="w")
+            bd=0, anchor="w").pack(anchor="w")
     form.block(basis_frame)
 
     # stored: die gespeicherten Krankheitstage im Zeitraum (`_refresh_stored`);

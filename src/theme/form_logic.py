@@ -10,6 +10,7 @@ ein scrollbarer Tab-Körper werden darf.
 Unterste Schicht neben `palette`: reine stdlib, hängt an nichts.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
@@ -112,7 +113,7 @@ def scroll_units(system: str, delta: int, num: int | None) -> int:
 
 
 def scroll_target(item_top: int, item_height: int, first: float, last: float,
-                  total: int) -> float | None:
+                  total: int, step: int = 1) -> float | None:
     """Wohin gescrollt werden muss, damit ein Feld sichtbar ist.
 
     `item_top`/`item_height` in px relativ zum Formularkörper, `first`/`last`
@@ -120,7 +121,11 @@ def scroll_target(item_top: int, item_height: int, first: float, last: float,
     Körperhöhe. Liefert den neuen `yview_moveto`-Wert oder `None`, wenn das
     Feld schon ganz sichtbar ist. Liegt es darüber (oder ist es höher als der
     Sichtbereich), kommt seine Oberkante an den oberen Rand, sonst seine
-    Unterkante an den unteren."""
+    Unterkante an den unteren.
+
+    `step` ist das `yscrollincrement` des Canvas: Tk rundet jedes Ziel auf das
+    nächste Vielfache und schnitte das Feld sonst um bis zu eine halbe
+    Schrittweite an (Xveyn#669). Im Zweifel bleibt die Oberkante sichtbar."""
     if total <= 0:
         return None
     view_top = first * total
@@ -128,10 +133,14 @@ def scroll_target(item_top: int, item_height: int, first: float, last: float,
     item_bottom = item_top + item_height
     if item_top >= view_top and item_bottom <= view_top + view_height:
         return None
+    top_aligned = item_top // step * step
     if item_top < view_top or item_height >= view_height:
-        return max(0.0, item_top / total)
-    # Gerundet gegen Fließkomma-Reste wie 0.33000000000000007.
-    return round(max(0.0, (item_bottom - view_height) / total), 6)
+        target = top_aligned
+    else:
+        # `view_height` trägt Fließkomma-Reste, die sonst einen Schritt zu viel ergäben.
+        bottom_aligned = math.ceil(round(item_bottom - view_height, 3) / step) * step
+        target = min(bottom_aligned, top_aligned)
+    return round(max(0.0, target / total), 6)
 
 
 def wheel_route(widget_class: str, can_scroll: bool = True) -> WheelRoute:

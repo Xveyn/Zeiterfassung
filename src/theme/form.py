@@ -576,7 +576,8 @@ class Form:
         except tk.TclError:
             log.debug("Fokus: Widget nicht mehr abfragbar", exc_info=True)
             return
-        target = scroll_target(top, height, first, last, total)
+        target = scroll_target(top, height, first, last, total,
+                               step=px(WHEEL_STEP))
         if target is not None:
             canvas.yview_moveto(target)
 
