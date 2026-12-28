@@ -201,7 +201,7 @@ def build_period_picker(parent, storage, settings, on_change=None,
                 command=lambda: _changed(),
                 font=FONT, bg=BG, fg=TEXT, selectcolor=CELL_BG,
                 activebackground=BG, activeforeground=TEXT,
-                highlightthickness=0, bd=0, anchor="w",
+                bd=0, anchor="w",
             ).pack(anchor="w")
 
     # Schalter: Gesamtstunden nach Kategorie aufschlüsseln. Default aus —
@@ -213,7 +213,7 @@ def build_period_picker(parent, storage, settings, on_change=None,
         command=lambda: _breakdown_toggled(),
         font=FONT, bg=BG, fg=TEXT, selectcolor=CELL_BG,
         activebackground=BG, activeforeground=TEXT,
-        highlightthickness=0, bd=0, anchor="w",
+        bd=0, anchor="w",
     ).grid(row=3, column=0, columnspan=6, padx=10, pady=(0, 4), sticky="w")
 
     # Unterschalter: je Notiz aufschlüsseln. Nur gebaut, wenn der Bestand
@@ -227,7 +227,7 @@ def build_period_picker(parent, storage, settings, on_change=None,
             frame, text="Nach Notiz aufschlüsseln", variable=note_var,
             font=FONT, bg=BG, fg=TEXT, selectcolor=CELL_BG,
             activebackground=BG, activeforeground=TEXT,
-            highlightthickness=0, bd=0, anchor="w",
+            bd=0, anchor="w",
         )
         note_check.grid(row=4, column=0, columnspan=6, padx=(30, 10),
                         pady=(0, 4), sticky="w")
@@ -255,7 +255,7 @@ def build_period_picker(parent, storage, settings, on_change=None,
             command=lambda: _changed(),
             font=FONT, bg=BG, fg=TEXT, selectcolor=CELL_BG,
             activebackground=BG, activeforeground=TEXT,
-            highlightthickness=0, bd=0, anchor="w",
+            bd=0, anchor="w",
         ).grid(row=5, column=0, columnspan=6, padx=10, pady=(0, 4), sticky="w")
 
     # Wie beim Urlaub: derselbe Wochentags-Filter wie im erzeugten Bericht.
@@ -269,7 +269,7 @@ def build_period_picker(parent, storage, settings, on_change=None,
             command=lambda: _changed(),
             font=FONT, bg=BG, fg=TEXT, selectcolor=CELL_BG,
             activebackground=BG, activeforeground=TEXT,
-            highlightthickness=0, bd=0, anchor="w",
+            bd=0, anchor="w",
         ).grid(row=6, column=0, columnspan=6, padx=10, pady=(0, 4), sticky="w")
 
     handle = _PeriodPickerHandle(

@@ -150,7 +150,7 @@ def open_vacation_dialog(parent, vacation_store, settings, on_change=None,
             variable=push_var, command=lambda: _toggle_push(),
             font=FONT, bg=BG, fg=TEXT, selectcolor=CELL_BG,
             activebackground=BG, activeforeground=TEXT,
-            highlightthickness=0, bd=0, anchor="w",
+            bd=0, anchor="w",
         ).pack(anchor="w", padx=12, pady=(0, 2))
 
     # Anzeige-Schalter für die Stundenzeile der Urlaubszelle im Kalender.
@@ -162,7 +162,7 @@ def open_vacation_dialog(parent, vacation_store, settings, on_change=None,
         variable=show_hours_var, command=lambda: _toggle_show_hours(),
         font=FONT, bg=BG, fg=TEXT, selectcolor=CELL_BG,
         activebackground=BG, activeforeground=TEXT,
-        highlightthickness=0, bd=0, anchor="w",
+        bd=0, anchor="w",
     ).pack(anchor="w", padx=12, pady=(0, 6))
 
     # selectbackground=ACCENT wie in conflicts_dialog.py und _record_list_tab.py.
@@ -390,7 +390,7 @@ def _open_edit_dialog(parent, vacation_store, settings, period_id, on_saved,
             mode_frame, text=label, variable=mode_var, value=mode,
             command=lambda: _recalc(drop_overrides=True), font=FONT, bg=BG,
             fg=TEXT, selectcolor=CELL_BG, activebackground=BG,
-            activeforeground=TEXT, highlightthickness=0, bd=0, anchor="w",
+            activeforeground=TEXT, bd=0, anchor="w",
         ).pack(anchor="w")
     dark_entry(mode_frame, value_var, width=8).pack(anchor="w", pady=(4, 0))
     # drop_overrides=True: wer den Sammelwert ändert, MEINT „alle Tage neu".

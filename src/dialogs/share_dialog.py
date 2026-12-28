@@ -202,7 +202,7 @@ def open_share_dialog(parent, storage, settings, base_path, runner, reservation_
                 command=lambda: _refresh(),
                 font=FONT, bg=BG, fg=TEXT, selectcolor=CELL_BG,
                 activebackground=BG, activeforeground=TEXT,
-                highlightthickness=0, bd=0, anchor="w",
+                bd=0, anchor="w",
             ).pack(anchor="w")
         row += 1
 

@@ -239,6 +239,24 @@ def test_scroll_target_item_taller_than_view_aligns_top():
     assert scroll_target(400, 500, 0.0, 0.3, 1000) == 0.4
 
 
+def test_scroll_target_rounds_down_the_form_to_the_scroll_step():
+    # Der Canvas rundet auf seine Schrittweite: Ziel 164 würde 160, und dem
+    # Feld fehlten unten 4 px (Xveyn#669).
+    assert scroll_target(440, 24, 0.0, 0.3, 1000, step=20) == 0.18
+    # Schon auf der Schrittweite: kein Schritt zu viel.
+    assert scroll_target(436, 24, 0.0, 0.3, 1000, step=20) == 0.16
+
+
+def test_scroll_target_rounds_up_the_form_to_the_scroll_step():
+    # Ziel 111 würde 120, und dem Feld fehlte die Oberkante.
+    assert scroll_target(111, 30, 0.5, 0.8, 1000, step=20) == 0.1
+
+
+def test_scroll_target_step_never_hides_the_top():
+    # 290 von 300 px hoch: aufgerundet (440) läge die Oberkante (425) draußen.
+    assert scroll_target(425, 290, 0.0, 0.3, 1000, step=20) == 0.42
+
+
 def test_scroll_target_degenerate_total():
     assert scroll_target(0, 10, 0.0, 1.0, 0) is None
 
