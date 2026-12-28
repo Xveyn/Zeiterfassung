@@ -376,6 +376,9 @@ class _PerDayDialog:
 
         self._build()
         center_dialog_on_parent(self.top, parent)
+        # Nach dem Sichtbarmachen, das den Fokus auf den Dialog legt: so
+        # blättern die Pfeiltasten sofort durch die Tage.
+        self.listbox.focus_set()
 
     def show(self):
         self.top.wait_window()
@@ -416,28 +419,34 @@ class _PerDayDialog:
         right = tk.Frame(self.top, bg=BG)
         right.pack(side="left", fill="both", expand=True, padx=10)
         self.title_label = tk.Label(right, font=FONT_BOLD, bg=BG, fg=TEXT)
-        self.title_label.pack(anchor="w")
+        self.title_label.grid(row=0, column=0, sticky="w")
+        right.grid_columnconfigure(0, weight=1)
         self._choice_var = tk.StringVar(master=self.top)
         lines = text_lines(self.choices.max_lines())
         self._stand_texts = [
-            self._build_stand(right, label, value, lines)
-            for label, value in (("Lokalen Stand behalten", LOCAL),
-                                 ("Import übernehmen", IMPORT))]
+            self._build_stand(right, row, label, value, lines)
+            for row, label, value in ((1, "Lokalen Stand behalten", LOCAL),
+                                      (3, "Import übernehmen", IMPORT))]
         self._show_day(0)
 
-    def _build_stand(self, parent, label, value, lines):
-        """Optionsknopf und darunter das schreibgeschützte Feld eines Stands."""
+    def _build_stand(self, parent, row, label, value, lines):
+        """Optionsknopf und darunter das schreibgeschützte Feld eines Stands.
+        Im Raster geben nur die Felder nach, wenn das Fenster kleiner gezogen
+        wird; mit pack verschwände zuerst die Import-Wahl."""
         tk.Radiobutton(
             parent, text=label, variable=self._choice_var, value=value,
             command=self._on_choice, font=FONT, bg=BG, fg=TEXT,
             selectcolor=CELL_BG, activebackground=BG, activeforeground=TEXT,
-        ).pack(anchor="w", pady=(6, 0))
+        ).grid(row=row, column=0, sticky="w", pady=(6, 0))
         frame = tk.Frame(parent, bg=CELL_BG)
-        frame.pack(fill="both", expand=True)
+        frame.grid(row=row + 1, column=0, sticky="nsew")
+        parent.grid_rowconfigure(row + 1, weight=1, uniform="stand")
         text = tk.Text(
             frame, width=44, height=lines, font=FONT, bg=CELL_BG, fg=TEXT,
             relief="flat", highlightthickness=0, wrap="word",
             padx=px(8), pady=px(4), state="disabled", cursor="arrow")
+        # Umbrochene Zeilen eingerückt: sonst sähen sie wie ein eigener Slot aus.
+        text.tag_configure("slot", lmargin2=px(16))
         self._attach_scrollbar(frame, text)
         return text
 
@@ -474,7 +483,7 @@ class _PerDayDialog:
                 self._stand_texts, self.choices.texts(pos), strict=True):
             widget.config(state="normal")
             widget.delete("1.0", "end")
-            widget.insert("1.0", content)
+            widget.insert("1.0", content, "slot")
             widget.config(state="disabled")
 
     def _on_select(self):
@@ -490,18 +499,19 @@ class _PerDayDialog:
     def _choose_all(self, choice):
         self.choices.set_all(choice)
         self._choice_var.set(choice)
-        top = self.listbox.yview()[0]
         for pos in range(len(self.choices)):
             self._relabel(pos)
-        self.listbox.yview_moveto(top)
 
     def _relabel(self, pos):
         """Eine Listbox-Zeile lässt sich nicht umbenennen, nur ersetzen: dabei
-        gehen Auswahl und aktive Zeile (Pfeiltasten) verloren."""
+        gehen Auswahl, aktive Zeile (Pfeiltasten) und am Listenende der Ausschnitt
+        verloren."""
+        top = self.listbox.nearest(0)
         active = self.listbox.index("active")
         self.listbox.delete(pos)
         self.listbox.insert(pos, self.choices.row_label(pos))
         self.listbox.activate(active)
+        self.listbox.yview(top)
         if pos == self._pos:
             self.listbox.selection_set(pos)
 

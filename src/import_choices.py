@@ -1,8 +1,7 @@
 # pyright: reportOptionalMemberAccess=true
 """Pro-Tag-Wahl beim Import („Pro Tag entscheiden“, #686), Tk-frei: die Wahl je
 Konflikttag, ihre Anzeigetexte und die Entscheidungen für `share.apply_import`
-bzw. `share.apply_reservation_import`. Der Dialog steht in
-`dialogs/import_dialog.py`."""
+bzw. `share.apply_reservation_import`."""
 
 import datetime
 from typing import Any
