@@ -39,6 +39,7 @@ ANNOTATED_MODULES = [
     "src/slot_notes.py",
     "src/default_times.py",
     "src/conflict_view.py",
+    "src/import_choices.py",
     "src/reminders.py",
     "src/scale_watch.py",
     "src/unpair_notice.py",

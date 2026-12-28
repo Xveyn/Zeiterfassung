@@ -10,6 +10,7 @@ import traceback
 from tkinter import filedialog, messagebox
 
 from src.dialogs.date_row import build_date_row
+from src.import_choices import IMPORT, LOCAL, DayChoices, text_lines
 from src.share import (
     ShareValidationError,
     apply_import,
@@ -20,7 +21,7 @@ from src.share import (
 )
 from src.time_utils import format_date, format_iso_date
 from src.theme import (
-    BG, CELL_BG, FONT, FONT_SMALL, TEXT, TEXT_MUTED,
+    ACCENT, BG, CELL_BG, ENTRY_BG, FONT, FONT_BOLD, FONT_SMALL, TEXT, TEXT_MUTED,
     apply_combobox_style, attach_unfocus_on_click, center_dialog_on_parent,
     create_dialog, primary_button, px, secondary_button,
     themed_showerror, themed_showinfo,
@@ -352,36 +353,36 @@ class _ImportSummaryDialog:
 
 
 class _PerDayDialog:
-    """Modal mit Pro-Tag-Wahl (lokal vs. import). Liefert decisions oder None
-    bei Abbruch. has_pause steuert die Anzeige der Pause (Reservierungen ohne)."""
+    """Modal mit Pro-Tag-Wahl (lokal vs. import): links die Konflikttage mit
+    ihrer Wahl, rechts beide Stände des gewählten Tages. Liefert decisions oder
+    None bei Abbruch. has_pause steuert die Anzeige der Pause (Reservierungen
+    ohne).
+
+    Ein Tag zur Zeit statt aller untereinander: ein Fenster ist unter X11
+    höchstens 32767 px hoch, die letzten Tage eines großen Imports wären sonst
+    nicht erreichbar (#686)."""
 
     def __init__(self, parent, diff, type_label="Arbeitszeiten", has_pause=True):
-        self.diff = diff
-        self.has_pause = has_pause
+        self.choices = DayChoices(diff, has_pause)
+        self._pos = 0
         self._result = None
 
         self.top = create_dialog(parent, f"Pro Tag entscheiden — {type_label}",
                                  resizable=True)
+        apply_combobox_style(self.top)  # auch der Stil der Scrollleisten
         # Ungegatetes transient wie bisher (Verhaltensgleichheit; das
         # gegatete transient kommt zusätzlich über center_dialog_on_parent).
         self.top.transient(parent)
 
         self._build()
         center_dialog_on_parent(self.top, parent)
+        # Nach dem Sichtbarmachen, das den Fokus auf den Dialog legt: so
+        # blättern die Pfeiltasten sofort durch die Tage.
+        self.listbox.focus_set()
 
     def show(self):
         self.top.wait_window()
         return self._result
-
-    def _fmt(self, rec):
-        parts = []
-        for s in rec.get("slots", []):
-            kat = f" {s['kategorie']}" if s.get("kategorie") else ""
-            if self.has_pause:
-                parts.append(f"{s['start']}—{s['end']} (P{s.get('pause', 0)}){kat}")
-            else:
-                parts.append(f"{s['start']}—{s['end']}{kat}")
-        return ", ".join(parts) if parts else "—"
 
     def _build(self):
         tk.Label(
@@ -389,76 +390,131 @@ class _PerDayDialog:
             font=FONT, bg=BG, fg=TEXT,
         ).pack(padx=10, pady=(10, 4), anchor="w")
 
-        # px(): der Ausschnitt ist in Pixeln bemessen, die Zeilen darin wachsen
-        # mit der Schrift — ohne Skalierung zeigte derselbe Kasten bei 200 %
-        # halb so viele Tage.
-        canvas = tk.Canvas(self.top, bg=BG, highlightthickness=0,
-                           height=px(320))
-        # ttk.Scrollbar, NICHT tk.Scrollbar: die Legacy-Scrollbar kennt keine
-        # ttk-Styles und bliebe im hellen Systemlook stehen. Der Dialog ruft
-        # oben bereits apply_combobox_style, das Vertical.TScrollbar dunkel
-        # konfiguriert.
-        scrollbar = ttk.Scrollbar(self.top, orient="vertical",
-                                  command=canvas.yview,
-                                  style="Vertical.TScrollbar")
-        canvas.configure(yscrollcommand=scrollbar.set)
-        canvas.pack(side="left", fill="both", expand=True, padx=(10, 0))
-        scrollbar.pack(side="right", fill="y")
-
-        list_frame = tk.Frame(canvas, bg=BG)
-        canvas.create_window((0, 0), window=list_frame, anchor="nw")
-
-        self.choices = {}
-        for i, (date, local, shared) in enumerate(self.diff["conflicts"]):
-            var = tk.StringVar(value="L")
-            self.choices[date] = var
-
-            tk.Label(
-                list_frame, text=format_iso_date(date), font=FONT, bg=BG, fg=TEXT, width=12, anchor="w",
-            ).grid(row=i, column=0, padx=4, pady=2, sticky="w")
-
-            tk.Label(
-                list_frame, text=f"Lokal: {self._fmt(local)}",
-                font=FONT_SMALL, bg=BG, fg=TEXT_MUTED, anchor="w",
-            ).grid(row=i, column=1, padx=4, pady=2, sticky="w")
-
-            tk.Label(
-                list_frame, text=f"Import: {self._fmt(shared)}",
-                font=FONT_SMALL, bg=BG, fg=TEXT_MUTED, anchor="w",
-            ).grid(row=i, column=2, padx=4, pady=2, sticky="w")
-
-            tk.Radiobutton(
-                list_frame, text="lokal", variable=var, value="L",
-                font=FONT_SMALL, bg=BG, fg=TEXT, selectcolor=CELL_BG,
-                activebackground=BG, activeforeground=TEXT,
-            ).grid(row=i, column=3, padx=2, pady=0)
-            tk.Radiobutton(
-                list_frame, text="import", variable=var, value="I",
-                font=FONT_SMALL, bg=BG, fg=TEXT, selectcolor=CELL_BG,
-                activebackground=BG, activeforeground=TEXT,
-            ).grid(row=i, column=4, padx=2, pady=0)
-
-        list_frame.update_idletasks()
-        canvas.configure(scrollregion=canvas.bbox("all"))
-
+        # Vor der Liste und mit side="bottom": so behält die Knopfreihe ihren
+        # Platz, wenn das Fenster kleiner gezogen wird.
         btn_frame = tk.Frame(self.top, bg=BG)
-        btn_frame.pack(pady=10)
-
+        btn_frame.pack(side="bottom", pady=10)
         secondary_button(
-            btn_frame, "Alle auf Import",
-            lambda: [v.set("I") for v in self.choices.values()],
+            btn_frame, "Alle auf Import", lambda: self._choose_all(IMPORT),
         ).pack(side=tk.LEFT, padx=4)
         secondary_button(
-            btn_frame, "Alle auf Lokal",
-            lambda: [v.set("L") for v in self.choices.values()],
+            btn_frame, "Alle auf Lokal", lambda: self._choose_all(LOCAL),
         ).pack(side=tk.LEFT, padx=4)
         primary_button(btn_frame, "Anwenden", self._on_apply).pack(side=tk.LEFT, padx=4)
         secondary_button(btn_frame, "Abbrechen", self.top.destroy).pack(side=tk.LEFT, padx=4)
 
+        left = tk.Frame(self.top, bg=BG)
+        left.pack(side="left", fill="y", padx=(10, 0))
+        self.listbox = tk.Listbox(
+            left, width=24, height=12, font=FONT,
+            bg=ENTRY_BG, fg=TEXT, activestyle="none", exportselection=False,
+            selectbackground=ACCENT, selectforeground="#ffffff", relief="flat",
+            highlightthickness=1, highlightbackground=BG, highlightcolor=ACCENT,
+        )
+        self._attach_scrollbar(left, self.listbox)
+        for pos in range(len(self.choices)):
+            self.listbox.insert("end", self.choices.row_label(pos))
+        self.listbox.bind("<<ListboxSelect>>", lambda _e: self._on_select())
+
+        right = tk.Frame(self.top, bg=BG)
+        right.pack(side="left", fill="both", expand=True, padx=10)
+        self.title_label = tk.Label(right, font=FONT_BOLD, bg=BG, fg=TEXT)
+        self.title_label.grid(row=0, column=0, sticky="w")
+        right.grid_columnconfigure(0, weight=1)
+        self._choice_var = tk.StringVar(master=self.top)
+        lines = text_lines(self.choices.max_lines())
+        self._stand_texts = [
+            self._build_stand(right, row, label, value, lines)
+            for row, label, value in ((1, "Lokalen Stand behalten", LOCAL),
+                                      (3, "Import übernehmen", IMPORT))]
+        self._show_day(0)
+
+    def _build_stand(self, parent, row, label, value, lines):
+        """Optionsknopf und darunter das schreibgeschützte Feld eines Stands.
+        Im Raster geben nur die Felder nach, wenn das Fenster kleiner gezogen
+        wird; mit pack verschwände zuerst die Import-Wahl."""
+        tk.Radiobutton(
+            parent, text=label, variable=self._choice_var, value=value,
+            command=self._on_choice, font=FONT, bg=BG, fg=TEXT,
+            selectcolor=CELL_BG, activebackground=BG, activeforeground=TEXT,
+        ).grid(row=row, column=0, sticky="w", pady=(6, 0))
+        frame = tk.Frame(parent, bg=CELL_BG)
+        frame.grid(row=row + 1, column=0, sticky="nsew")
+        parent.grid_rowconfigure(row + 1, weight=1, uniform="stand")
+        text = tk.Text(
+            frame, width=44, height=lines, font=FONT, bg=CELL_BG, fg=TEXT,
+            relief="flat", highlightthickness=0, wrap="word",
+            padx=px(8), pady=px(4), state="disabled", cursor="arrow")
+        # Umbrochene Zeilen eingerückt: sonst sähen sie wie ein eigener Slot aus.
+        text.tag_configure("slot", lmargin2=px(16))
+        self._attach_scrollbar(frame, text)
+        return text
+
+    @staticmethod
+    def _attach_scrollbar(parent, widget):
+        """Setzt `widget` mit einer Scrollleiste, die nur bei Überlauf erscheint.
+        Ihr Platz bleibt frei, sonst spränge die Breite des Dialogs beim
+        Blättern."""
+        # ttk.Scrollbar, NICHT tk.Scrollbar: die Legacy-Scrollbar kennt keine
+        # ttk-Styles und bliebe im hellen Systemlook stehen.
+        bar = ttk.Scrollbar(parent, orient="vertical", command=widget.yview,
+                            style="Vertical.TScrollbar")
+
+        def on_scroll(first, last):
+            bar.set(first, last)
+            if float(first) <= 0.0 and float(last) >= 1.0:
+                bar.grid_remove()
+            else:
+                bar.grid(row=0, column=1, sticky="ns")
+
+        widget.configure(yscrollcommand=on_scroll)
+        widget.grid(row=0, column=0, sticky="nsew")
+        parent.grid_rowconfigure(0, weight=1)
+        parent.grid_columnconfigure(0, weight=1)
+        parent.grid_columnconfigure(1, minsize=bar.winfo_reqwidth())
+
+    def _show_day(self, pos):
+        self._pos = pos
+        self.listbox.selection_clear(0, "end")
+        self.listbox.selection_set(pos)
+        self.title_label.config(text=self.choices.title(pos))
+        self._choice_var.set(self.choices.get(pos))
+        for widget, content in zip(
+                self._stand_texts, self.choices.texts(pos), strict=True):
+            widget.config(state="normal")
+            widget.delete("1.0", "end")
+            widget.insert("1.0", content, "slot")
+            widget.config(state="disabled")
+
+    def _on_select(self):
+        sel = self.listbox.curselection()
+        if sel:
+            self._show_day(sel[0])
+
+    def _on_choice(self):
+        self.choices.set(self._pos, self._choice_var.get())
+        self._relabel(self._pos)
+        self.listbox.see(self._pos)
+
+    def _choose_all(self, choice):
+        self.choices.set_all(choice)
+        self._choice_var.set(choice)
+        for pos in range(len(self.choices)):
+            self._relabel(pos)
+
+    def _relabel(self, pos):
+        """Eine Listbox-Zeile lässt sich nicht umbenennen, nur ersetzen: dabei
+        gehen Auswahl, aktive Zeile (Pfeiltasten) und am Listenende der Ausschnitt
+        verloren."""
+        top = self.listbox.nearest(0)
+        active = self.listbox.index("active")
+        self.listbox.delete(pos)
+        self.listbox.insert(pos, self.choices.row_label(pos))
+        self.listbox.activate(active)
+        self.listbox.yview(top)
+        if pos == self._pos:
+            self.listbox.selection_set(pos)
+
     def _on_apply(self):
-        decisions = [{"date": d, "entry": e} for d, e in self.diff["additions"]]
-        for date, _local, shared in self.diff["conflicts"]:
-            if self.choices[date].get() == "I":
-                decisions.append({"date": date, "entry": shared})
-        self._result = decisions
+        self._result = self.choices.decisions()
         self.top.destroy()
