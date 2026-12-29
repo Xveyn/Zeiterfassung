@@ -30,7 +30,7 @@ branch = true
 show_missing = true
 # BEWUSST kein fail_under-Gate auf die GESAMTZAHL: die UI/Tk-Schicht ist
 # absichtlich nur über extrahierte Pure-Functions getestet (vgl. Audit M16),
-# ihr Anteil drückt die Zahl auf rund 60 %. Die Untergrenze gilt stattdessen
+# ihr Anteil drückt die Zahl auf rund 73 %. Die Untergrenze gilt stattdessen
 # nur für die Tk-freien Module und sitzt in scripts/coverage_gate.py (läuft
 # im coverage-Job von test.yml) — fail_under kann nicht nach Import filtern.
 exclude_also = [

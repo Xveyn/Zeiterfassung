@@ -139,7 +139,7 @@ ES-Module flach im Ordner:
 - `dialog-history.js` — hängt jeden Dialog an den Browser-Verlauf, die Zurück-Geste schließt den obersten
   (s. „Zurück-Geste und Vollbild-Einstellungen“). `settled()` (in `views.js` als `historySettled()`) wartet, bis die eigenen
   `history.back()` gelaufen sind, höchstens 1 s; `reloadForUpdate` braucht es vor dem Neuladen.
-- `settings-overview.js` — Modell der Einstellungs-Übersicht, DOM-frei: `SETTINGS_ROWS` (die sechs Seiten in zwei Gruppen),
+- `settings-overview.js` — Modell der Einstellungs-Übersicht, DOM-frei: `SETTINGS_ROWS` (die sieben Seiten in zwei Gruppen),
   `PAGE_TITLES`, `settingsCard`, `settingsOverview` (Zeilen mit Statustext und Markierung `warn`/`info`) und die Adressen
   der Seite „Über die App“ (`PROJECT_URL`, `ISSUES_URL`, `CONTRIBUTING_URL`; dieselben wie „Über Zeiterfassung“ am Desktop,
   `tab_rules.py`, ein Test hält beide zusammen). `symbols.js` — die

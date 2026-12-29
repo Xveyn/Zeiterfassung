@@ -2,7 +2,7 @@
 
 Die Gesamt-Coverage taugt hier nicht als Gate: Tk-gebundener Code wird
 bewusst nicht automatisiert getestet (s. CLAUDE.md, „Getestet wird Logik,
-nicht UI"), und sein Anteil drueckt die Gesamtzahl auf rund 60 %. Ein
+nicht UI"), und sein Anteil drueckt die Gesamtzahl auf rund 73 %. Ein
 `fail_under` darauf faerbte den Build dauerhaft rot oder muesste so niedrig
 liegen, dass er nichts mehr misst. Deshalb gibt es weiterhin **kein**
 `fail_under` in `pyproject.toml` (Audit N24).

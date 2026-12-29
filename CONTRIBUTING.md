@@ -266,7 +266,7 @@ pytest --cov=src --cov-report=term-missing --cov-report=json
 python scripts/coverage_gate.py          # Untergrenze der Tk-freien Module
 ```
 
-Die Gesamtzahl liegt bei rund 60 % und ist **kein** Gate — Tk-Code wird bewusst
+Die Gesamtzahl liegt bei rund 73 % und ist **kein** Gate — Tk-Code wird bewusst
 nicht automatisiert getestet. Für alle Module, die `tkinter` nicht importieren,
 gilt dagegen eine Untergrenze (`FLOOR` in `scripts/coverage_gate.py`); die CI
 bricht ab, wenn sie unterschritten wird. Neue Logik gehört also in ein

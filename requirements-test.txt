@@ -1,7 +1,8 @@
 # Gepinnte Test-/CI-Abhängigkeiten (Audit N25) — known-good, für die Jobs in
 # .github/workflows/test.yml. NICHT die App-Laufzeit-Deps (die stehen in
-# requirements.txt). Alle rein-Python (keine C-Extensions), daher auf jedem
-# Matrix-Python (3.12–3.14) installierbar; ermöglicht zugleich pip-Caching.
+# requirements.txt). Rein Python oder mit fertigen Wheels für 3.12–3.14
+# (cryptography, websockets, dbus-fast), daher auf jedem Matrix-Python
+# installierbar; ermöglicht zugleich pip-Caching.
 #
 # Die Google-Libs sind nötig, weil Tests src.ui importieren (Importkette zieht
 # die Google-Wrapper); holidays für die Feiertags-Tests. pyobjc (macOS-Job) und
