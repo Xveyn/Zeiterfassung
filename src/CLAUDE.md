@@ -95,6 +95,8 @@ Thread-Mechanik **und** die proaktiven Startup-Tasks.
 - `run(fn, on_done=None)` ist **der** Thread-Helfer: führt `fn()` im Daemon-Thread aus,
   liefert das Ergebnis via `marshal` (= `App._marshal_to_ui`) an `on_done` auf dem
   **UI-Thread**. Auch `SyncOrchestrator` nutzt `run()` — es gibt nur dieses eine Muster.
+  Zwischenstände eines laufenden Jobs (Download-Fortschritt im Updates-Tab) gehen über
+  `post(callback)` in dieselbe Queue, nie über `after` am Widget (#700).
 - Eigene Tasks: `refresh_token`, `fetch_sender_email`, `check_update`, `reconcile_on_start`,
   `trigger_reconcile`, `purge_vacations` (Urlaubstermine aus dem Kalender räumen) und
   `migrate_secrets` (Start-Umzug der Secrets in den Schlüsselbund). Dazu `wait_idle(timeout)`:

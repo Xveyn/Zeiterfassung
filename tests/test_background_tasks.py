@@ -695,3 +695,28 @@ def test_a_broken_changelog_download_does_not_stop_the_update_notice(monkeypatch
     assert _check_once(r)["newer"] is True
     cache = read_update_cache(r._settings[UPDATE_CACHE_KEY], include_prereleases=False)
     assert cache is not None and cache.changelog_text == ""
+
+
+def test_post_hands_a_callback_to_marshal_without_running_it():
+    queued = []
+    ran = []
+    _runner(marshal=queued.append).post(lambda: ran.append(1))
+
+    assert ran == []
+    queued[0]()
+    assert ran == [1]
+
+
+def test_posts_from_the_running_job_arrive_before_its_result():
+    order = []
+    done = threading.Event()
+    runner = _runner()
+
+    def fn():
+        runner.post(lambda: order.append("Fortschritt"))
+        return "Ergebnis"
+
+    runner.run(fn, lambda result: (order.append(result), done.set()))
+
+    assert done.wait(timeout=5)
+    assert order == ["Fortschritt", "Ergebnis"]

@@ -11,10 +11,13 @@ Duck-Typed Stand-in wie in test_tab_updates_apply.py, aber mit ECHTEM
 `AutoUpdater` — der Guard ist genau das, worum es geht.
 """
 
+import threading
+import tkinter as tk
 from types import MethodType
 from unittest.mock import MagicMock
 
 from src.auto_update import AutoUpdater
+from src.background_tasks import BackgroundTaskRunner
 from src.dialogs.settings_dialog.tab_updates import UpdatesTab
 from src.self_update import DownloadedUpdate, UpdatePlan
 
@@ -143,3 +146,37 @@ def test_manual_download_is_discarded_if_the_dialog_was_closed(
 
     assert not local.exists(), "die nicht angewendete Datei bleibt sonst liegen"
     assert tab._settings.set_many_calls == []
+
+
+def _progress_tab():
+    """Fake-Tab mit echtem Runner; `queued` steht für die `UiQueue` der App."""
+    queued = []
+    tab = MagicMock()
+    tab._runner = BackgroundTaskRunner(queued.append, {}, ".", None, lambda: False)
+    tab._report_status = MethodType(UpdatesTab._report_status, tab)
+    return tab, queued
+
+
+def test_download_progress_never_touches_tk_from_the_worker():
+    """Worker dürfen Tk nicht anfassen, auch nicht `after` (#244, #700)."""
+    tab, queued = _progress_tab()
+
+    worker = threading.Thread(target=tab._report_status, args=("Lade … 12 %",))
+    worker.start()
+    worker.join()
+
+    assert tab.frame.mock_calls == []
+    tab._set_status.assert_not_called()
+    for callback in queued:                      # der UI-Thread leert die Queue
+        callback()
+    tab._set_status.assert_called_once_with("Lade … 12 %")
+
+
+def test_download_progress_after_the_dialog_closed_is_dropped():
+    tab, queued = _progress_tab()
+    tab._set_status.side_effect = tk.TclError("invalid command name")
+
+    tab._report_status("Lade … 99 %")
+
+    assert len(queued) == 1
+    queued[0]()                                  # wirft nicht

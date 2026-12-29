@@ -61,6 +61,12 @@ class BackgroundTaskRunner:
                 self._idle.wait(remaining)
             return True
 
+    def post(self, fn):
+        """Gibt `fn` aus einem laufenden Worker an den UI-Thread, für Zwischenstände
+        wie einen Fortschritt. Läuft durch dieselbe Queue wie `on_done`: was der Job
+        selbst meldet, kommt vor seinem Ergebnis an."""
+        self._marshal(fn)
+
     def run(self, fn, on_done=None):
         """Führt fn() in einem Daemon-Thread aus und liefert dessen Rückgabe
         via marshal an on_done auf dem UI-Thread."""
