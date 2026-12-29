@@ -1183,7 +1183,7 @@ Spec: `docs/superpowers/specs/2026-11-02-ios-relay-abgleich-design.md`.
 
 - **Transport-Naht.** `SyncClient._request` ruft `transports[endpoint.kind].exchange({method, path, token, body,
   endpoint})` und bekommt `{status, json}`; Fehlerstatus ordnet weiter `SyncClient` ein (`classifyHttpError`),
-  ein Netzfehler kommt als `SyncError` aus dem Transport. `endpointOf(meta)` liefert `{kind: 'lan', host, port}`
+  ein Netzfehler kommt als `SyncError` aus dem Transport, auch ein Abriss beim Lesen des Inhalts (#693). `endpointOf(meta)` liefert `{kind: 'lan', host, port}`
   oder `{kind: 'relay', secret, have, onHave}`; **jede** Stelle, die „gekoppelt?“ wissen will, fragt `isPaired(meta)`
   (nicht mehr `meta.address`). Die Zeitüberschreitung ist ein Parameter (`timeoutMs`, Standard 15 s) des Clients und
   der Transporte.

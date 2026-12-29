@@ -63,3 +63,15 @@ test('endpointOf and isPaired for a LAN pairing', () => {
   assert.equal(endpointOf({ address: meta.address, token: '' }), null);
   assert.equal(isPaired({ address: null, token: '' }), false);
 });
+
+/** Eine Antwort, deren Kopfzeilen ankommen, deren Inhalt aber beim Lesen scheitert. */
+const brokenBody = (error) => async () => ({ status: 200, ok: true, json: async () => { throw error; } });
+
+test('a connection lost while reading the body is a network error, not an empty answer (#693)', async () => {
+  const request = { method: 'POST', path: '/v1/sync', body: {}, endpoint: ENDPOINT };
+  for (const [name, kind] of [['TypeError', 'offline'], ['AbortError', 'offline'], ['TimeoutError', 'timeout']]) {
+    const error = Object.assign(new Error('abgerissen'), { name });
+    await assert.rejects(() => new LanTransport({ fetchFn: brokenBody(error) }).exchange(request),
+      (thrown) => thrown instanceof SyncError && thrown.kind === kind && thrown.retryable, name);
+  }
+});

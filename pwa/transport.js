@@ -32,8 +32,9 @@ export class LanTransport {
     let json = null;
     try {
       json = await response.json();
-    } catch {
-      json = null;                                  // kein JSON: der Statuscode entscheidet
+    } catch (error) {
+      // Vollständig, aber kein JSON: der Statuscode entscheidet. Alles andere ist ein Abriss beim Lesen (#693).
+      if (!(error instanceof SyntaxError)) throw classifyNetworkError(error);
     }
     return { status: response.status, json };
   }
