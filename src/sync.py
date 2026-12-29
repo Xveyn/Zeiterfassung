@@ -866,6 +866,10 @@ def resolve_conflict(conflict_id: str, chosen_value: dict[str, Any],
             # Merge den Tag aus der Auflösung und höbe ihn auf jedem Gerät an.
             resolution.pop(slot_notes.ENTRY_KEY, None)
             written = storage.get_all_raw().get(key)
+            if written is not None:
+                # Tag und Auflösung tragen denselben Stempel (`_resolve_entry`); `Storage` hebt
+                # ihn über den bisherigen Stand des Tages an.
+                target["resolved_at"] = written["modified_at"]
             if written is not None and slot_notes.has_key(written):
                 resolution[slot_notes.ENTRY_KEY] = (
                     {} if written.get("deleted") else slot_notes.notes_of(written))

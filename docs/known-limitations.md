@@ -60,6 +60,9 @@ setzt halbwegs synchrone Uhren voraus: geht die Uhr eines Geräts deutlich vor,
 gewinnen seine Änderungen, auch wenn sie in Wahrheit älter sind; geht sie nach,
 verliert es. Bei den üblichen, per NTP gestellten Uhren ist das
 vernachlässigbar; ein Gerät mit falsch gestellter Uhr ist die bekannte Grenze.
+Kennt das Gerät den früheren Stand schon und geht seine Uhr höchstens 15 Minuten nach,
+gewinnt bei Arbeitszeiten trotzdem die spätere Änderung: ihr Stempel liegt dann eine
+Sekunde über dem früheren. Einen unnötigen Konflikt kann es dabei weiterhin geben.
 
 Ändern zwei Geräte denselben Tag **in derselben Sekunde** unterschiedlich,
 gewinnt vorläufig der Stand mit der größeren Geräte-ID (danach entscheidet der

@@ -358,7 +358,10 @@ Minuten ist kein Inhalt).
   `apply_merge` **rollen den Speicher zurück**, wenn das Schreiben auf die Platte scheitert:
   sonst läuft der Speicher dem Stand der Platte voraus, ein Retry hält den Tag für gespeichert
   (die API-Idempotenz-Abkürzung), und jeder spätere Save schriebe den ungeschriebenen Stand
-  unbemerkt mit.
+  unbemerkt mit. Sie stempeln mit „jetzt“, mindestens aber eine Sekunde über dem bisherigen Stand des Tages,
+  solange der höchstens 15 Minuten voraus ist (`_change_stamp`, `MAX_CLOCK_LEAD`): bei nachgehender Uhr verlöre die
+  spätere Änderung sonst gegen die frühere eines anderen Geräts. `sync.resolve_conflict` übernimmt den geschriebenen
+  Stempel als `resolved_at`, beide müssen gleich sein.
   **Beschädigte Dateien** (Handbearbeitung, ein fremdes Sync-Doc): `_load` quarantäniert ein
   Top-Level, das kein Objekt ist, wie unparsebar und startet leer; Einträge ohne Objektform und
   Slot-Listen mit Nicht-Objekten werden nach einer Sicherung (`json_store.backup_corrupt`,
