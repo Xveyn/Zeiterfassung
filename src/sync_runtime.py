@@ -291,7 +291,7 @@ def run_push_blocking(storage, settings, conflicts_store, base, timeout_seconds=
 def run_compaction_blocking(storage, settings, conflicts_store, base, timeout_seconds=20,
                              data_lock=None, sync_guard=None, sick_store=None):
     """User-ausgelöste Kompaktierung: frischer Pull → Alt-Client-Guard → Merge →
-    Watermark setzen + lokal strippen → Push. Liefert
+    kompaktiertes Doc hochladen → Watermark setzen + lokal strippen. Liefert
     {"ok": bool, "reason": str, "error": ..., "tb": ...}.
 
     reason == "newer_version": ein neueres Gerät hat ein Schema geschrieben, das
@@ -301,8 +301,13 @@ def run_compaction_blocking(storage, settings, conflicts_store, base, timeout_se
 
     sync_guard: non-blocking — läuft ein Sync, kommt {"skipped": True} zurück
     (der Settings-Dialog zeigt dann einen Hinweis). Release im finally des
-    inneren _do-Threads. data_lock: klammert Merge/Apply/Kompaktierung atomar;
-    der Upload läuft ungelockt (Invarianten wie run_push_blocking)."""
+    inneren _do-Threads. data_lock: klammert Merge/Apply/Snapshot und danach das
+    lokale Aufräumen je atomar; der Upload dazwischen läuft ungelockt (Invarianten
+    wie run_push_blocking).
+
+    Lokal aufgeräumt wird erst nach gelungenem Upload: scheiterte er, kennte sonst
+    niemand mehr die noch nicht übertragenen Löschungen, und die Tage kämen zurück.
+    Endet die App dazwischen, räumt der nächste Merge auf (das Watermark steht in Drive)."""
     import json
     from src import drive, sync, sync_journal
 
@@ -349,7 +354,7 @@ def run_compaction_blocking(storage, settings, conflicts_store, base, timeout_se
                         "Remote-Sync-Doc ungültig (%s) — ignoriert, lokaler Stand gewinnt", reason)
                     remote_doc = {"schema_version": 1, "entries": {}, "settings": {}, "conflicts": []}
                 now = utc_now_iso()
-                # Merge + Apply + Watermark/Strippung + Upload-Snapshot atomar
+                # Merge + Apply + Upload-Snapshot atomar
                 # (Audit H1); der Upload danach läuft bewusst ungelockt.
                 with _lock_ctx(data_lock):
                     # 1) normaler Merge des frischen Remote-Stands
@@ -361,16 +366,19 @@ def run_compaction_blocking(storage, settings, conflicts_store, base, timeout_se
                         os.path.join(base, sync_journal.JOURNAL_FILENAME),
                         sick_store=sick_store)
                     settings.set("last_pull_at", now)
-                    # 2) Watermark setzen + lokal strippen
-                    sync.compact_local(storage, settings, conflicts_store, now,
-                                       sick_store=sick_store)
-                    # 3) kompaktiertes Doc für den Upload snapshotten
-                    doc = sync.build_local_doc(storage, settings, conflicts_store,
-                                               sick_store=sick_store)
+                    # 2) kompaktiertes Doc für den Upload, Stores noch unverändert
+                    doc = sync.compact_doc(
+                        sync.build_local_doc(storage, settings, conflicts_store,
+                                             sick_store=sick_store), now)
                     payload = json.dumps(doc, ensure_ascii=False).encode("utf-8")
                 new_id, new_etag = drive.upload(service, payload, file_id)
                 settings.set("drive_etag", new_etag)
                 sync_history.mark_synced(base)
+                # 3) Watermark setzen + lokal strippen; Änderungen während des Uploads
+                #    sind jünger als `now` und bleiben.
+                with _lock_ctx(data_lock):
+                    sync.compact_local(storage, settings, conflicts_store, now,
+                                       sick_store=sick_store)
                 _log_ok("Kompaktierung ok", started, doc)
                 result.update({"ok": True})
             except Exception as e:

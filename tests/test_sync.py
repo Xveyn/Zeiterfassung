@@ -1350,3 +1350,87 @@ def test_a_reorder_of_clean_slots_is_still_no_change():
     a = _doc({"2026-05-14": _two_slots(s1, s2, "2026-05-14T10:00:00Z", "A")})
     b = _doc({"2026-05-14": _two_slots(s2, s1, "2026-05-14T11:00:00Z", "B")})
     assert merge(a, b, "2026-05-13T00:00:00Z")["conflicts"] == []
+
+
+def _compact_with_upload(tmp_path, monkeypatch, upload):
+    """Kompaktierung mit einem zuvor gelöschten Tag; liefert Ergebnis, Stores und Zeitpunkt."""
+    import src.sync_runtime as sync_runtime
+    storage, settings, conflicts = _compaction_stores(tmp_path)
+    storage.save("2026-06-10", [_slot("09:00", "17:00")])
+    storage.delete("2026-06-10")
+    now = "2099-01-01T00:00:00Z"
+    monkeypatch.setattr(sync_runtime, "utc_now_iso", lambda: now)
+    drive = _mock_drive(monkeypatch, _v2_remote_bytes({}))
+    monkeypatch.setattr(drive, "upload", lambda service, content, *a, **k: upload(storage, content))
+    return sync_runtime.run_compaction_blocking(storage, settings, conflicts, str(tmp_path)), storage, settings, now
+
+
+def test_a_failed_compaction_upload_keeps_tombstones_and_watermark(tmp_path, monkeypatch):
+    """Sonst kennt niemand mehr die noch nicht übertragene Löschung, und der Tag kommt zurück."""
+    def upload(_storage, _content):
+        raise RuntimeError("upload 500")
+
+    res, storage, settings, _now = _compact_with_upload(tmp_path, monkeypatch, upload)
+
+    assert res["ok"] is False
+    assert storage.get_all_raw()["2026-06-10"]["deleted"] is True
+    assert not settings.get("gc_watermark")
+
+
+def test_compaction_uploads_the_stripped_doc_and_strips_locally_afterwards(tmp_path, monkeypatch):
+    seen = {}
+
+    def upload(storage, content):
+        seen.update(doc=_json.loads(content), local=set(storage.get_all_raw()))
+        return ("file-1", "etag-new")
+
+    res, storage, settings, now = _compact_with_upload(tmp_path, monkeypatch, upload)
+
+    assert res == {"ok": True}
+    assert set(seen["doc"]["entries"]) == {"2026-06-09"}
+    assert seen["doc"]["meta"]["gc_watermark"] == now
+    assert seen["local"] == {"2026-06-09", "2026-06-10"}
+    assert set(storage.get_all_raw()) == {"2026-06-09"}
+    assert settings.get("gc_watermark") == now
+
+
+def test_a_change_during_the_compaction_upload_survives(tmp_path, monkeypatch):
+    def upload(storage, _content):
+        monkeypatch.setattr("src.storage.utc_now_iso", lambda: "2099-01-01T00:00:05Z")
+        storage.save("2026-06-11", [_slot("10:00", "11:00")])
+        storage.delete("2026-06-09")
+        return ("file-1", "etag-new")
+
+    res, storage, _settings, _now = _compact_with_upload(tmp_path, monkeypatch, upload)
+
+    raw = storage.get_all_raw()
+    assert res == {"ok": True}
+    assert raw["2026-06-11"]["slots"] and raw["2026-06-09"]["deleted"] is True
+    assert "2026-06-10" not in raw
+
+
+@pytest.mark.parametrize("with_live_sick_day", [True, False])
+def test_compact_doc_equals_the_doc_built_after_compact_local(tmp_path, with_live_sick_day):
+    """Hochgeladen wird genau der Stand, den die Stores nach dem Aufräumen haben."""
+    from src.sick_days import SickStore
+    storage, settings, conflicts = _compaction_stores(tmp_path)
+    storage.save("2026-06-10", [_slot("09:00", "17:00")])
+    storage.delete("2026-06-10")
+    sick = SickStore(str(tmp_path / "sick.json"), device_id="A")
+    sick.save_range({"2026-06-11": 480, **({"2026-06-12": 480} if with_live_sick_day else {})})
+    sick.delete_days(["2026-06-11"])
+    base = {"kind": "entry", "key": "X", "candidates": [], "detected_at": "", "resolution": {"slots": []}}
+    conflicts.save_all([
+        {**base, "id": "alt", "resolved": True, "resolved_at": "2026-05-05T00:00:00Z", "resolved_by": "A"},
+        {**base, "id": "offen", "resolved": False, "resolved_at": None, "resolved_by": None}])
+    now = "2099-01-01T00:00:00Z"
+
+    doc = build_local_doc(storage, settings, conflicts, sick_store=sick)
+    compacted = sync.compact_doc(doc, now)
+    assert "2026-06-10" in storage.get_all_raw()          # die Stores bleiben unangetastet
+    compact_local(storage, settings, conflicts, now, sick_store=sick)
+    after = build_local_doc(storage, settings, conflicts, sick_store=sick)
+
+    for part in (compacted, after):
+        part.pop("devices")                               # trägt den Zeitpunkt des Aufrufs
+    assert compacted == after

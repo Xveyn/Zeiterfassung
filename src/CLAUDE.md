@@ -743,7 +743,9 @@ Minuten ist kein Inhalt).
   genau einen Zweck: beim Merge ein veraltetes Save eines anderen Geräts zu
   schlagen. Er wird auf drei Wegen wieder los — und nur auf diesen:
   1. **Kompaktierung** (`compact_local` via `sync_runtime.run_compaction_blocking`) —
-     setzt das `gc_watermark` und strippt settled Tombstones lokal wie remote.
+     setzt das `gc_watermark` und strippt settled Tombstones remote wie lokal, in dieser Reihenfolge:
+     `compact_doc` baut das Doc ohne Schreibzugriff, erst nach gelungenem Upload räumt `compact_local` auf
+     (sonst gingen bei einem gescheiterten Upload noch nicht übertragene Löschungen verloren).
      Der einzige Weg für Geräte, die am Sync teilnehmen; der Button hängt
      deshalb an „hat je gesynct", nicht an `sync_enabled` (sonst säßen
      Abschalter dauerhaft auf ihren Tombstones).
