@@ -6,12 +6,16 @@ Hauptfenster unter Linux gemessen (DejaVu Sans, Demo-Daten).
 """
 
 import ast
+import inspect
 import itertools
 import pathlib
+from types import SimpleNamespace
 
 import pytest
 
+from src.dialogs.settings_dialog import tab_app
 from src.grid_renderer import PROBE_HEIGHT
+from src.theme import FONT, FONT_BOLD, FONT_FOOTER, FONT_HEADER, secondary_button
 from src.theme.geometry import (
     CALENDAR_TEXT_LINES, LineHeights, scaled_window_fits, scaled_window_height,
 )
@@ -44,9 +48,48 @@ def test_kalenderzeilen_folgen_dem_raster():
     assert CALENDAR_TEXT_LINES == 6 * PROBE_HEIGHT
 
 
-def test_200_prozent_auf_1080p_warnt_nicht_mehr():
-    """Der Fall aus #668: proportional geschätzt waren es 1160 px."""
-    assert scaled_window_fits(1003, 1036)
+FONT_FIELDS = {FONT: "text", FONT_BOLD: "bold", FONT_HEADER: "header", FONT_FOOTER: "footer"}
+
+
+def _ask(monkeypatch, *, running, new_scale, system, workarea):
+    """`AppTab._scale_confirmed` ohne Tk. `running` ist der laufende Gesamtfaktor.
+    Liefert die Texte der gestellten Fragen."""
+    asked = []
+    monkeypatch.setattr(tab_app, "line_height", lambda _root, font, scale:
+                        getattr(MEASURED[scale][1], FONT_FIELDS[font]))
+    monkeypatch.setattr(tab_app, "current_scale", lambda: running)
+    monkeypatch.setattr(tab_app.dpi, "system_scale", lambda: system)
+    monkeypatch.setattr(tab_app, "workarea_for", lambda _w: (0, 0, 1920, workarea))
+    monkeypatch.setattr(tab_app, "themed_askyesno",
+                        lambda _dialog, _title, text: asked.append(text))
+    tab = SimpleNamespace(_parent=None, _dialog=None,
+                          _month_height=lambda: MEASURED[running][0])
+    tab._line_heights = lambda scale: tab_app.AppTab._line_heights(tab, scale)
+    confirmed = tab_app.AppTab._scale_confirmed(tab, new_scale)
+    assert bool(confirmed) is not bool(asked)
+    return asked
+
+
+def test_200_prozent_auf_1080p_warnt_nicht_mehr(monkeypatch):
+    """Der Fall aus #668: proportional geschätzt waren es 1160 px. 1050 ist die
+    Arbeitsfläche, die Tk unter Linux auf 1080p meldet."""
+    assert _ask(monkeypatch, running=1.0, new_scale=2.0, system=1.0, workarea=1050) == []
+
+
+def test_warnung_nennt_die_gerechnete_hoehe(monkeypatch):
+    [text] = _ask(monkeypatch, running=1.0, new_scale=2.0, system=1.0, workarea=1000)
+    assert "Bei 200 %" in text and "1003 Pixel" in text and "1000." in text
+
+
+def test_systemskalierung_geht_in_die_rechnung_ein(monkeypatch):
+    """Regler 100 → 160 % bei Systemskalierung 125 %: der Gesamtfaktor wird 2,0."""
+    [text] = _ask(monkeypatch, running=1.25, new_scale=1.6, system=1.25, workarea=900)
+    assert "Bei 160 %" in text and "1003 Pixel" in text
+
+
+def test_knopfabstand_ist_der_von_secondary_button():
+    pady = inspect.signature(secondary_button).parameters["pady"].default
+    assert MEASURED[1.0][1].button_pad == pady
 
 
 def test_grenze_ist_die_arbeitsflaeche_ohne_zuschlag():

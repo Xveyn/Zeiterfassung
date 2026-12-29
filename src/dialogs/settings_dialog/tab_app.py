@@ -289,14 +289,15 @@ class AppTab:
         """Passt die größere Skalierung auf den Bildschirm? Sonst fragen.
 
         Das Hauptfenster ist `resizable(False, False)` und wird auf seine
-        angeforderte Größe gepinnt — bei 200 % auf einem 1080p-Schirm ist die
+        angeforderte Größe gepinnt — ist es höher als der Bildschirm, ist die
         Fußzeile abgeschnitten. Verhindert wird nichts: die Entscheidung
         gehört dem Nutzer, und sie ist umkehrbar, weil das Zahnrad im Header
         sitzt."""
         _, wa_top, _, wa_bottom = workarea_for(self._parent)
         available = wa_bottom - wa_top
         month_height = self._month_height()
-        # Derselbe Faktor, den `main._apply_ui_scaling` nach dem Neustart setzt.
+        # Derselbe Faktor, den `main._apply_ui_scaling` nach dem Neustart setzt
+        # (außer nach einem Monitorwechsel, s. docs/known-limitations.md).
         needed = month_height and scaled_window_height(
             month_height, self._line_heights(current_scale()),
             self._line_heights(new_scale * dpi.system_scale()))
