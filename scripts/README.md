@@ -22,7 +22,8 @@ Alle Skripte werden aus dem **Repo-Root** aufgerufen:
 | `smtp_testserver.py` | lokaler Test-Mailserver für den SMTP-Versand (`python scripts/smtp_testserver.py`) |
 
 `release_notes.py`, `resolve_readme_version.py`, `archive_changelog.py`
-(`release.yml`), `pwa_stamp.py` (`pages.yml`) und `coverage_gate.py`
+(`release.yml`, `resolve_readme_version.py` auch in
+`readme-version.yml`), `pwa_stamp.py` (`pages.yml`) und `coverage_gate.py`
 (`test.yml`) laufen **auch in der CI**, sind aber trotzdem
 Entwickler-Werkzeug: nichts davon landet im Build der App.
 

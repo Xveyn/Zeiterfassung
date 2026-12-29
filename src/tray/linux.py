@@ -80,8 +80,7 @@ class MenuState:
 
     Der Host (Plasma) ruft vor jedem Öffnen `AboutToShow`; darauf werten wir die
     `visible`-Callables neu aus. Ändert sich etwas, steigt die Revision und der
-    Host holt das Layout neu — Linux verhält sich damit LIVE wie Windows, nicht
-    als Snapshot wie macOS.
+    Host holt das Layout neu: `visible` wirkt live wie unter Windows und macOS.
     """
 
     def __init__(self, model):
@@ -400,7 +399,7 @@ def _make_interfaces(state, on_activate, pixmaps):
         @dbus_method()
         def AboutToShow(self, id: DBusInt32) -> DBusBool:
             # Plasma ruft das vor jedem Öffnen → hier wird `visible` live neu
-            # ausgewertet (Windows-Parität, kein Snapshot wie auf macOS).
+            # ausgewertet (wie auf den anderen Plattformen).
             if not state.refresh():
                 return False
             self.LayoutUpdated(state.revision, 0)

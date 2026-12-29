@@ -945,15 +945,15 @@ class App:
 
     def _marshal_to_ui(self, fn, force=False):
         """Marshallt `fn` aus einem Daemon-Worker auf den Tk-Thread (über die
-        `UiQueue`, s. src/CLAUDE.md, „Threading-Modell“) und verwirft den Aufruf still, falls das Fenster
-        zwischenzeitlich geschlossen wurde.
+        `UiQueue`, s. src/CLAUDE.md, „Threading-Modell“) und verwirft den Aufruf
+        still, falls das Fenster zwischenzeitlich geschlossen wurde.
 
         Hintergrund-Threads (Sync-Pull, Reconcile, Update-Check, Token-
         Refresh) legen ihr Ergebnis in die Queue. Schließt der Nutzer das
         Fenster, bevor der Callback feuert, läuft er gegen den zerstörten
-        Tk-Interpreter -> "application has been destroyed" (TclError). Sowohl
-        das Einplanen als auch das spätere Ausführen werden daher gegen
-        TclError abgesichert (vgl. tooltip.py).
+        Tk-Interpreter -> "application has been destroyed" (TclError). Das
+        Ausführen ist deshalb gegen TclError abgesichert; das Einlegen in die
+        Queue berührt Tk nicht.
 
         Läuft „Zeiterfassung entfernen“ (#50), werden fremde Callbacks
         verworfen — sonst schriebe ein Update-Check oder Reconcile nach dem

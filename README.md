@@ -192,7 +192,7 @@ Die Scopes werden nicht hier, sondern unter **Data Access** vergeben — entwede
 - **Test-Modus läuft alle 7 Tage ab:** Solange das Cloud-Projekt den Veröffentlichungsstatus **„Testing"** hat und Scopes über `userinfo.email`/`profile` hinaus anfordert (Gmail, Drive, Kalender — also bei dieser App immer), widerruft Google den Refresh-Token nach **7 Tagen** ([Google-Doku](https://developers.google.com/identity/protocols/oauth2)). Folge: ungefähr wöchentlich ist die Anmeldung abgelaufen. Die App weist beim Start darauf hin und öffnet den Anmelde-Browser beim nächsten Senden erneut.
   - **Abhilfe:** Unter **Google Auth Platform → Zielgruppe / Audience** den Status auf **„In Produktion"** setzen. Dann bleibt der Refresh-Token langlebig. Für rein **private** Nutzung ist **keine** Google-Verifizierung nötig — die App bleibt „nicht verifiziert" (Warnscreen beim ersten Login, Limit 100 Nutzer), funktioniert aber dauerhaft ohne wöchentliche Neuanmeldung.
 - Im Test-Modus können sich nur eingetragene **Testnutzer** authentifizieren (deine eigene Gmail-Adresse zählt mit)
-- Innerhalb der Token-Gültigkeit wird der Access-Token automatisch erneuert; läuft der Refresh-Token ab, öffnet sich der Browser beim nächsten Senden über Gmail oder sofort über **Einstellungen → Google → „Google neu verbinden“**. Beim Start, beim Sync und beim Kalender-Abgleich im Hintergrund öffnet er sich nie von selbst
+- Innerhalb der Token-Gültigkeit wird der Access-Token automatisch erneuert; läuft der Refresh-Token ab, öffnet sich der Browser beim nächsten Senden oder Teilen über Gmail oder sofort über **Einstellungen → Google → „Google neu verbinden“** (fragt dabei auch die Drive-Berechtigung für den Sync ab). Beim Start, beim Sync und beim Kalender-Abgleich im Hintergrund öffnet er sich nie von selbst
 - Welche Berechtigungen dein Konto der App tatsächlich gewährt hat, zeigt die App unter **Einstellungen → Google → Berechtigungen** — die Kontrolle nach dem Setup und nach jedem Zuschalten von Sync oder Kalender
 - `credentials.json` und `token.json` gehören **nicht** ins Repository
 
@@ -282,10 +282,10 @@ entfernen:
 
 1. App starten → Einstellungen (⚙) öffnen
 2. Reiter **Google** → Abschnitt **Synchronisation** → Checkbox **„Mit Google Drive synchronisieren"** anhaken
-3. Browser öffnet sich → mit Google anmelden → der Consent-Screen zeigt jetzt **zwei** Berechtigungen:
+3. Hast du in Schritt 3 „Google neu verbinden“ benutzt, ist die Freigabe schon erteilt. Sonst öffnet sich jetzt der Browser → mit Google anmelden → der Consent-Screen zeigt **zwei** Berechtigungen:
    - „E-Mails über dein Konto senden" (Gmail, bestehend)
    - „Eigene Konfigurationsdaten in deinem Google Drive einsehen und verwalten" (Drive appdata, neu)
-4. Beiden zustimmen → im Header erscheint rechts ein `⟳`-Button und ein Status-Label
+4. Beiden zustimmen, falls gefragt → im Header erscheint rechts ein `⟳`-Button und ein Status-Label
 
 Wiederhole Schritte 3-4 auf jedem weiteren Gerät mit demselben Google-Konto.
 
@@ -330,13 +330,13 @@ Die Reservierungs-Funktion (zukünftige Soll-Zeiten) kann optional mit einem wä
 
 Beide sind **sensitive** Scopes (im Gegensatz zu `drive.appdata`). Für rein private Nutzung gilt dasselbe wie beim Versand: kein Verifizierungs-Review nötig, aber siehe den 7-Tage-Hinweis oben — bei aktivem Kalender-Abgleich greift er erst recht.
 
-### 3. Bestehendes Token verwerfen
+### 3. Bestehendes Token
 
-Von Hand ist meist nichts zu tun: fehlen dem gespeicherten Token die Kalender-Scopes, erkennt die App das beim Einschalten des Kalenders (nächster Schritt) und öffnet den Browser zur Freigabe. Bleibt das aus, hilft Einstellungen → Google → „Google neu verbinden“. Der Start der App fordert keine Anmeldung an.
+Von Hand ist nichts zu tun: fehlen dem gespeicherten Token die Kalender-Scopes, erkennt die App das beim Einschalten des Kalender-Abgleichs (nächster Schritt) und öffnet den Browser zur Freigabe. Ist der Schalter schon an und die Kalenderliste lädt nicht, hilft Einstellungen → Google → „Google neu verbinden“. Der Start der App fordert keine Anmeldung an.
 
-### 4. Kalender in der App wählen
+### 4. Abgleich einschalten und Kalender wählen
 
-Reservierungen anlegen und den Abgleich über die App-Oberfläche aktivieren; beim ersten Zugriff zeigt der Consent-Screen die beiden Kalender-Berechtigungen zusätzlich an.
+Einstellungen (⚙) → Reiter **Google** → Abschnitt **Kalender** → **„Mit Google Kalender abgleichen (Reservierungen und Urlaub)“** anhaken. Beim ersten Mal zeigt der Browser die beiden Kalender-Berechtigungen zusätzlich an. Danach den Kalender aus der Liste wählen.
 
 ## Lokale HTTP-API (optional)
 

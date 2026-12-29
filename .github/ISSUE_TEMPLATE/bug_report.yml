@@ -24,7 +24,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Steht in der Titelleiste der App (z. B. `1.21.0` oder `1.21.0-pre.2`), in der Web-App unter Einstellungen → Über die App.
+      description: Steht in der Titelleiste der App (z. B. `1.21.0` oder `1.21.0-pre.2`), in der Web-App unter Einstellungen → Über die App. Bei Fehlern der Handy-Erfassung bitte beide.
       placeholder: "1.21.0"
     validations:
       required: true
@@ -60,7 +60,8 @@ body:
         - macOS-DMG
         - Linux-AppImage
         - Aus dem Quellcode (python -m src.main)
-        - Web-App (Browser oder Startbildschirm)
+        - Web-App im Browser-Tab
+        - Web-App installiert (Startbildschirm)
     validations:
       required: true
 
@@ -105,6 +106,7 @@ body:
         `~/Library/Application Support/Zeiterfassung/`, Linux:
         `~/.local/share/Zeiterfassung/`). Bitte nur die passenden Zeilen bzw. den
         Traceback — und vorher auf Mail-Adressen oder andere persönliche Daten schauen.
+        Web-App: Einstellungen → Über die App → Debug-Protokoll → „Kopieren“ und hier einfügen.
       render: text
     validations:
       required: false

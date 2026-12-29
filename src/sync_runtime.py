@@ -138,7 +138,7 @@ def run_pull_in_background(storage, settings, conflicts_store, base, ui_callback
                 # abbrechen, last_pull_at/etag unverändert lassen.
                 ui_callback(ok=False, error=sync.NEWER_REMOTE_VERSION_MSG, tb="")
                 return
-            # Älteres Remote (v1/v2) wird aufs aktuelle Schema migriert und normal
+            # Älteres Remote wird aufs aktuelle Schema migriert und normal
             # gemergt (absorb-and-upgrade). Dass ältere Geräte ein hochgezogenes
             # v4-Doc nicht überschreiben, sichert deren Push-Guard (ab v1.15.2).
             remote_doc = sync.migrate_doc_to_current(remote_doc)
@@ -238,8 +238,8 @@ def run_push_blocking(storage, settings, conflicts_store, base, timeout_seconds=
                         return
                 else:
                     remote_doc = {"schema_version": 1, "entries": {}, "settings": {}, "conflicts": []}
-                # Älteres Remote (v1/v2) absorbieren: aufs aktuelle Schema migrieren,
-                # dann mergen — sonst gingen v2-only-Stände beim Upload verloren.
+                # Älteres Remote absorbieren: aufs aktuelle Schema migrieren,
+                # dann mergen — sonst gingen dessen Stände beim Upload verloren.
                 remote_doc = sync.migrate_doc_to_current(remote_doc)
                 ok, reason = sync.validate_remote_doc(remote_doc)
                 if not ok:
@@ -296,7 +296,7 @@ def run_compaction_blocking(storage, settings, conflicts_store, base, timeout_se
 
     reason == "newer_version": ein neueres Gerät hat ein Schema geschrieben, das
     diese Version nicht versteht — Kompaktierung abgebrochen, kein Merge/Upload
-    (sonst würde das neuere Doc überschrieben). Ältere Remote-Docs (v1/v2) werden
+    (sonst würde das neuere Doc überschrieben). Ältere Remote-Docs werden
     wie bei Pull/Push aufs aktuelle Schema migriert.
 
     sync_guard: non-blocking — läuft ein Sync, kommt {"skipped": True} zurück
@@ -338,7 +338,7 @@ def run_compaction_blocking(storage, settings, conflicts_store, base, timeout_se
                     remote_doc = {"schema_version": 2, "entries": {}, "settings": {},
                                   "conflicts": [], "meta": {"gc_watermark": ""}}
 
-                # Älteres Remote (v1/v2) absorbieren: aufs aktuelle Schema migrieren.
+                # Älteres Remote absorbieren: aufs aktuelle Schema migrieren.
                 remote_doc = sync.migrate_doc_to_current(remote_doc)
                 ok, reason = sync.validate_remote_doc(remote_doc)
                 if not ok:
