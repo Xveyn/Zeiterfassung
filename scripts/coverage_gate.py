@@ -31,7 +31,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Betriebssystem anders, lokal unter Windows liegt die Zahl etwas anders.
 # Eine Ratsche: steigt die Messung deutlich, wird der Wert nachgezogen —
 # das Skript meldet das —, gesenkt wird er nur mit Begruendung im PR.
-FLOOR = 94.0  # CI-Messung: 95,6 bis 95,7 %
+FLOOR = 94.0  # CI-Messung: 95,8 %
 
 # Ab diesem Abstand zur Messung schlaegt das Skript vor, FLOOR anzuheben.
 RATCHET_HINT = 2.0

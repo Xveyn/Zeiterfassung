@@ -1448,11 +1448,11 @@ Netto-Änderung gegen den Base-Branch, bei `push` der Bereich seit
 Als Dokumentation gilt: `*.md` (überall), `docs/**`, `.superpowers/**`,
 `LICENSE`. **Alles andere ist Code** — insbesondere `.github/**`: eine
 Workflow-Änderung muss sich selbst testen. **Ausnahmen, die ebenfalls als Code zählen:**
-`CLAUDE.md`, `pwa/CLAUDE.md`, `README.md` und `CHANGELOG.md`, weil Tests ihren Inhalt
-prüfen (#696), und `docs/datenschutz.md`. Die App bündelt sie (`scripts/build.py`), der Dialog „Datenschutzhinweise“ zeigt
-sie, und `tests/test_privacy_doc.py` prüft den Parser gegen die echte Datei;
-ein PR nur auf diese Datei läuft deshalb mit Tests (`tests/test_ci_doc_patterns.py`
-hält die Ausnahme am Workflow fest).
+`CLAUDE.md`, `pwa/CLAUDE.md`, `README.md`, `CHANGELOG.md` und `CHANGELOG-archive.md`,
+weil Tests ihren Inhalt prüfen (#696), und `docs/datenschutz.md`: diese Datei
+bündelt die App (`scripts/build.py`), der Dialog „Datenschutzhinweise“ zeigt sie, und `tests/test_privacy_doc.py` prüft den Parser gegen die echte Datei;
+ein PR nur auf eine dieser Dateien läuft deshalb mit Tests (`tests/test_ci_doc_patterns.py`
+hält die Ausnahmen am Workflow fest).
 
 Zwei Dinge daran sind nicht verhandelbar:
 
@@ -1494,7 +1494,7 @@ Gate. `fail_under` kann das nicht, es kennt nur Pfade.
   `MenuState`. Eine Ausnahme, deren Datei verschwindet, macht das Gate rot.
 - **`FLOOR` ist an der CI gemessen**, nicht lokal: plattformabhängige Zweige
   (`dpi.py`, Autostart, Pfade) laufen auf ubuntu anders als unter Windows.
-- **Eine Ratsche.** `FLOOR` steht auf 94, gemessen sind rund 95,7 %. Liegt die Messung
+- **Eine Ratsche.** Liegt die Messung
   zwei Punkte oder mehr über `FLOOR`,
   meldet der Job das als Hinweis — dann wird der Wert nachgezogen. Gesenkt
   wird er nur mit Begründung im PR.

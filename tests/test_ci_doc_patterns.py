@@ -33,7 +33,8 @@ def _doc_pattern():
 
 
 def _code_exceptions():
-    call = re.search(r"grep -qxF((?:\s+(?:\\\n\s+)?-e '[^']+')+)", _changes_job())
+    call = re.search(r"""^ +if echo "\$files" \| grep -qxF((?:\s+(?:\\\n\s+)?-e '[^']+')+); then\n +:\n +elif """,
+                     _changes_job(), re.M)
     assert call, "Parser gescheitert: die Ausnahmen `grep -qxF -e '…'` stehen nicht mehr im changes-Job."
     return set(re.findall(r"-e '([^']+)'", call.group(1)))
 
@@ -57,7 +58,8 @@ def test_the_bundled_privacy_document_counts_as_code():
     assert touches_code(["README.md", "docs/datenschutz.md"]) is True
 
 
-@pytest.mark.parametrize("name", ["CLAUDE.md", "pwa/CLAUDE.md", "README.md", "CHANGELOG.md"])
+@pytest.mark.parametrize("name", ["CLAUDE.md", "pwa/CLAUDE.md", "README.md", "CHANGELOG.md",
+                                  "CHANGELOG-archive.md"])
 def test_documents_that_tests_read_count_as_code(name):
     """Tests prüfen den Inhalt dieser Dateien (#696). Zählten sie als Doku, würde erst der nächste Code-PR rot."""
     assert (ROOT / name).is_file()

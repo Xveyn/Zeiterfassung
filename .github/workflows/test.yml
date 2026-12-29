@@ -80,7 +80,8 @@ jobs:
               # laufen lassen, sonst bliebe ein kaputter Dialog unbemerkt.
               # Wer einen Test auf eine weitere Markdown-Datei schreibt, trägt
               # sie hier und in tests/test_ci_doc_patterns.py ein.
-              if echo "$files" | grep -qxF -e 'docs/datenschutz.md' -e 'CLAUDE.md' -e 'pwa/CLAUDE.md' -e 'README.md' -e 'CHANGELOG.md'; then
+              if echo "$files" | grep -qxF -e 'docs/datenschutz.md' -e 'CLAUDE.md' -e 'pwa/CLAUDE.md' \
+                  -e 'README.md' -e 'CHANGELOG.md' -e 'CHANGELOG-archive.md'; then
                 :
               elif ! echo "$files" | grep -qvE '(^|/)[^/]+\.md$|^docs/|^\.superpowers/|^LICENSE$'; then
                 code=false

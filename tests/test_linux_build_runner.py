@@ -1,4 +1,4 @@
-"""Der Linux-Build läuft auf einem festen Ubuntu, nicht auf `ubuntu-latest`.
+"""Der Linux-Build läuft auf einem festen Ubuntu und packt mit einem geprüften `appimagetool`.
 
 Eine AppImage läuft nur auf Systemen mit mindestens der glibc des Build-Rechners.
 Als `ubuntu-latest` auf 26.04 (glibc 2.42) wechselte, startete die AppImage von
@@ -39,7 +39,10 @@ def test_appimagetool_is_checked_against_a_pinned_sum_before_it_is_installed():
     veränderlichen Tag (#696)."""
     job = _job("release.yml", "build-linux")
     assert re.search(r"^      APPIMAGETOOL_SHA256: [0-9a-f]{64}$", job, re.M)
-    download = job.index("curl -sSfL -o appimagetool ")
-    check = job.index('echo "${APPIMAGETOOL_SHA256}  appimagetool" | sha256sum -c -')
-    install = job.index("sudo mv appimagetool")
-    assert download < check < install
+    assert "continue-on-error" not in job
+    # Ganze, aufeinanderfolgende Zeilen: eine auskommentierte oder mit `|| true` entschärfte Prüfung fällt auf.
+    assert re.search(r'''^ +curl -sSfL -o appimagetool "https://[^"\n]+"
+ +echo "\$\{APPIMAGETOOL_SHA256\}  appimagetool" \| sha256sum -c -
+ +chmod \+x appimagetool
+ +sudo mv appimagetool /usr/local/bin/$''', job, re.M)
+    assert job.count("curl ") == 1
