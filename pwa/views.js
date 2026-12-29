@@ -224,6 +224,15 @@ export function historySettled() {
   return dialogHistory === null ? Promise.resolve() : dialogHistory.settled();
 }
 
+/** Solange die App gesperrt ist, schließt die Zurück-Geste keinen Dialog darunter (`dialog-history.js`, `hold`). */
+export function holdDialogs() {
+  dialogHistory?.hold();
+}
+
+export function releaseDialogs() {
+  dialogHistory?.releaseHold();
+}
+
 /** Fußzeile eines Dialogs mit „Löschen“: das Löschen links, „Abbrechen“ und der Hauptknopf rechts als **eine** Gruppe.
  *  Passt alles nicht in eine Zeile (schmales Handy, langer Text wie „Reservierung löschen“), bricht die Gruppe als Ganzes um;
  *  sonst stünde „Speichern“ allein unter „Abbrechen“. `destructive` darf fehlen oder verborgen sein. */

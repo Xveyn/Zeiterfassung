@@ -40,8 +40,8 @@ import { describeRepair, repairServiceWorker } from './sw-repair.js';
 import { createUnpairRunner } from './unpair.js';
 import { clear, focusByKey, focusState, h } from './dom.js';
 import {
-  checkinDialog, checkoutDialog, conflictsDialog, confirmDialog, editorDialog, fatalView, hintsHost, historySettled, pairView,
-  lockDialog, patchHints, scanDialog, settingsDialog, sickDialog, statusBar, unpairDialog, vaultView, weekView,
+  checkinDialog, checkoutDialog, conflictsDialog, confirmDialog, editorDialog, fatalView, hintsHost, historySettled, holdDialogs, pairView,
+  lockDialog, patchHints, releaseDialogs, scanDialog, settingsDialog, sickDialog, statusBar, unpairDialog, vaultView, weekView,
 } from './views.js';
 import { canScan, scanForPairLink } from './scanner.js';
 import { browserKind, isStandalone } from './browser-policy.js';
@@ -229,6 +229,7 @@ class App {
   }
 
   showLock() {
+    holdDialogs();
     this.lockElement = lockDialog({
       isLocked: () => this.locked,
       unlock: () => this.unlockFromDialog(),
@@ -253,6 +254,7 @@ class App {
     this.lockElement?.close();
     this.lockElement?.remove();
     this.lockElement = null;
+    releaseDialogs();
     this.trigger('visible');                   // der Abgleich, den das Zurückkehren gesperrt ausgelassen hat
     if (day) this.showDay(day);
   }

@@ -12,6 +12,7 @@ export function createDialogHistory({ history, addPopListener, now = Date.now, s
   // Eigene `history.back()` (Ablaufzeit je Aufruf): ihr `popstate` ist keine Geste. Löst ein `back()` nichts aus
   // (Verlauf schon leer), verfällt der Eintrag, sonst verschluckte die nächste echte Geste.
   let selfBack = [];
+  let held = new Set();     // unter der App-Sperre: Dialoge, die die Geste nicht schließen darf
   let waiting = [];         // `settled()`: wer wartet, bis die eigenen `back()` angekommen sind
 
   const pushEntry = () => history.pushState({ zeitDialog: open.length }, '');
@@ -45,6 +46,7 @@ export function createDialogHistory({ history, addPopListener, now = Date.now, s
     // Den Eintrag sofort zurückstellen: bleibt der Dialog offen (Rückfrage bei ungespeicherten Änderungen, `cancel`
     // verhindert), passt der Verlauf weiter; schließt er, nimmt sein `close` den Eintrag wieder weg.
     pushEntry();
+    if (held.has(top)) return;
     const cancel = new Event('cancel', { cancelable: true });   // wie Escape: der Dialog darf widersprechen
     top.dispatchEvent(cancel);
     if (!cancel.defaultPrevented) top.close();
@@ -63,6 +65,10 @@ export function createDialogHistory({ history, addPopListener, now = Date.now, s
         history.back();
       }, { once: true });
     },
+    /** Die App sperrt sich: was jetzt offen ist, liegt unsichtbar darunter und bleibt samt Eingaben offen (#693).
+     *  Später geöffnete Dialoge (die Rückfrage auf der Sperre) schließt die Geste weiter. */
+    hold() { held = new Set(open); },
+    releaseHold() { held = new Set(); },
     settled,
   };
 }

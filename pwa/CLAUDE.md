@@ -751,6 +751,8 @@ Dazu gilt:
   Kategorien nach; bleibt der Dialog offen, ist der Verlaufseintrag schon wieder da (er wird *vor* dem `cancel` zurückgestellt),
   die nächste Geste fragt erneut. Eigene `history.back()` zählt das Modul mit Ablaufzeit mit, damit ihr `popstate` nicht als Geste gilt
   und ein ausbleibendes nie die nächste echte verschluckt.
+- **Unter der App-Sperre schließt die Geste nichts, was vorher offen war** (#693): `showLock` ruft `holdDialogs()`, `afterUnlock`
+  `releaseDialogs()`. Die Rückfrage „Neu koppeln?“ öffnet sich erst auf der Sperre und bleibt per Geste schließbar.
 - **Seiten sind gestapelte Dialoge:** die Übersicht ist ein Dialog, jede Seite (und das Debug-Protokoll darüber) ein eigener
   Dialog obendrauf, jeder mit eigenem Verlaufseintrag. Zurück-Geste und ‹ schließen die oberste Seite; ‹ steht auf Seiten auf allen
   Breiten, auf der Übersicht nur schmal. `closeAll` (aus `settingsDialog`) schließt Seiten und Übersicht in einem Zug, für alles,
