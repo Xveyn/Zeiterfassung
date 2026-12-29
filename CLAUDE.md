@@ -1446,11 +1446,12 @@ Netto-Änderung gegen den Base-Branch, bei `push` der Bereich seit
 über den Push-Lauf weiterhin die volle Matrix.
 
 Als Dokumentation gilt: `*.md` (überall), `docs/**`, `.superpowers/**`,
-`LICENSE`. **Alles andere ist Code** — insbesondere `.github/**`: eine
-Workflow-Änderung muss sich selbst testen. **Ausnahmen, die ebenfalls als Code zählen:**
+`LICENSE`. **Alles andere ist Code** — insbesondere `.github/**` (außer `*.md`
+dort, etwa die Release-Vorlage): eine Workflow-Änderung muss sich selbst testen. **Ausnahmen, die ebenfalls als Code zählen:**
 `CLAUDE.md`, `pwa/CLAUDE.md`, `README.md`, `CHANGELOG.md` und `CHANGELOG-archive.md`,
 weil Tests ihren Inhalt prüfen (#696), und `docs/datenschutz.md`: diese Datei
-bündelt die App (`scripts/build.py`), der Dialog „Datenschutzhinweise“ zeigt sie, und `tests/test_privacy_doc.py` prüft den Parser gegen die echte Datei;
+bündelt die App (`scripts/build.py`), der Dialog „Datenschutzhinweise“ zeigt sie, und
+`tests/test_privacy_doc.py` prüft den Parser gegen die echte Datei;
 ein PR nur auf eine dieser Dateien läuft deshalb mit Tests (`tests/test_ci_doc_patterns.py`
 hält die Ausnahmen am Workflow fest).
 
@@ -1477,7 +1478,7 @@ Muster jemals das Verhalten der App ändern? Dann gehört sie nicht dazu.
 
 ### Coverage-Untergrenze: nur Tk-frei
 
-Die Gesamt-Coverage liegt bei rund 70 % und bleibt **ohne** Gate: Tk-Code wird
+Die Gesamt-Coverage liegt bei rund 73 % und bleibt **ohne** Gate: Tk-Code wird
 bewusst nicht automatisiert getestet (s. „Getestet wird Logik, nicht UI"), sein
 Anteil drückt die Zahl. Ein `fail_under` darauf färbte den Build dauerhaft rot
 oder läge so tief, dass es nichts mehr misst — deshalb Audit N24.

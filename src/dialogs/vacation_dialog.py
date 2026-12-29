@@ -405,11 +405,11 @@ def _open_edit_dialog(parent, vacation_store, settings, period_id, on_saved,
         dialog, "▸ Einzelne Tage anpassen", lambda: _toggle_days())
     toggle.pack(anchor="w", padx=12, pady=(8, 0))
 
-    # Scrollbarer Container für die Tagesliste — Muster aus import_dialog.py:391.
+    # Scrollbarer Container für die Tagesliste.
     # Ohne ihn wüchse der Dialog bei einem dreiwöchigen Urlaub um 21 Zeilen aus
     # dem Bildschirm, und `create_dialog` setzt resizable(False, False).
     day_scroll = tk.Frame(dialog, bg=BG)
-    # px() wie dort: sonst zeigt der Kasten bei 200 % halb so viele Tage.
+    # px(): sonst zeigt der Kasten bei 200 % halb so viele Tage.
     day_canvas = tk.Canvas(day_scroll, bg=BG, highlightthickness=0,
                            height=px(220))
     # ttk.Scrollbar, NICHT tk.Scrollbar: die Legacy-Scrollbar kennt keine
@@ -472,7 +472,7 @@ def _open_edit_dialog(parent, vacation_store, settings, period_id, on_saved,
                 tk.Label(row, text=holiday_name, font=FONT_SMALL, bg=BG,
                          fg=TEXT_MUTED).pack(side=tk.LEFT, padx=(6, 0))
             var.trace_add("write", lambda *_, d=day: _override(d))
-        # Scrollbereich nach dem Aufbau neu vermessen (import_dialog.py:430).
+        # Scrollbereich nach dem Aufbau neu vermessen.
         day_rows_frame.update_idletasks()
         day_canvas.configure(scrollregion=day_canvas.bbox("all"))
 

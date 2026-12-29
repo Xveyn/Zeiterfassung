@@ -980,7 +980,7 @@ für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm
   funktioniert; je nach iOS-Version öffnet sie den QR-Link aber im Browser statt in der installierten Web-App.
   Der sichere Weg ist „QR-Code scannen“ **in** der Web-App. Die Web-App weist darauf hin.
 - **Nicht geprüft:** Safari im Hintergrund (schließt es die WebSocket sauber, Wiederverbinden), Neustart der
-  installierten Web-App, der Desktop unter Linux und macOS (#421; Windows ist bestätigt),
+  installierten Web-App, der Desktop unter macOS (#421; Windows und Linux sind bestätigt),
   Chrome auf Android über den Relay. Firefox auf Android ist geprüft: Koppeln, Abgleich und Push
   (2026-11-09).
 

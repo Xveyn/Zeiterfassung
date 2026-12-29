@@ -52,6 +52,7 @@ body:
         - Export / Teilen (Import)
         - Sync über Google Drive
         - Abgleich mit Google Kalender
+        - Handy-Erfassung (Web-App, Relay)
         - Einstellungen
         - Infobereich (Tray) / Autostart
         - Updates
@@ -70,6 +71,7 @@ body:
         - Windows
         - macOS
         - Linux
+        - Web-App auf dem Handy
         - Plattformunabhängig
     validations:
       required: true

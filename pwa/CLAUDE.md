@@ -139,7 +139,7 @@ ES-Module flach im Ordner:
 - `dialog-history.js` — hängt jeden Dialog an den Browser-Verlauf, die Zurück-Geste schließt den obersten
   (s. „Zurück-Geste und Vollbild-Einstellungen“). `settled()` (in `views.js` als `historySettled()`) wartet, bis die eigenen
   `history.back()` gelaufen sind, höchstens 1 s; `reloadForUpdate` braucht es vor dem Neuladen.
-- `settings-overview.js` — Modell der Einstellungs-Übersicht, DOM-frei: `SETTINGS_ROWS` (die sechs Seiten in zwei Gruppen),
+- `settings-overview.js` — Modell der Einstellungs-Übersicht, DOM-frei: `SETTINGS_ROWS` (die sieben Seiten in zwei Gruppen),
   `PAGE_TITLES`, `settingsCard`, `settingsOverview` (Zeilen mit Statustext und Markierung `warn`/`info`) und die Adressen
   der Seite „Über die App“ (`PROJECT_URL`, `ISSUES_URL`, `CONTRIBUTING_URL`; dieselben wie „Über Zeiterfassung“ am Desktop,
   `tab_rules.py`, ein Test hält beide zusammen). `symbols.js` — die
@@ -722,6 +722,7 @@ Jede Seite öffnet aus der Übersicht (s. „Einstellungen und Kategorien“). I
 - **Benachrichtigungen:** der Schalter (`<input type="checkbox" role="switch">`, `pushModel.on`/`toggle`), die Statuszeile, die
   Testbenachrichtigung, der Hinweiskasten (`pushModel().hint`, `p.hint.warn` in `pushSection`), der Datenschutz-Link. Gesperrt oder nicht unterstützt ist der Schalter ausgegraut, die Statuszeile sagt
   warum. Die Erlaubnis verlangt eine Klick-Geste: der Schalter ruft `setPush` im `change`-Ereignis.
+- **Check-in & Check-out:** s. „Check-in & Check-out“, Punkt „Einstellungs-Seite“.
 - **Bedienung:** „Zeiten verschieben“ (Schrittweite) und, nur mit `slot_notes`, „Notizen“ (`note_display`).
 - **Sicherheit & Speicher:** „Sperre“ (App-Sperre) und „Speicher“ (`storageNotice`: dieselbe Quelle und derselbe Text wie in der
   Wochenansicht, `hintsModel`, mit „Dauerhaft sichern“, `handlers.persist` → `App.askPersistentStorage`; nach einer Ablehnung
@@ -851,7 +852,8 @@ Hauptknopf („QR-Code scannen“) und, grau hinter `<details>` „Andere Mögli
 
 Der Button unten links heißt „Einstellungen“. `settingsDialog` zeigt eine **Übersicht**
 (`settings-overview.js`): oben die Zustandskarte (`settingsCard`), darunter in zwei Gruppen eine Zeile je Seite mit
-Statustext. „Dieses Handy“: **Benachrichtigungen**, **Bedienung**, **Sicherheit & Speicher**; „Mit dem Desktop“:
+Statustext. „Dieses Handy“: **Benachrichtigungen**, **Check-in & Check-out** (nur mit Reservierungen),
+**Bedienung**, **Sicherheit & Speicher**; „Mit dem Desktop“:
 **Kategorien**, **Verbindung**, **Über die App** (mit **Debug-Protokoll** als dritter Ebene). Jede Zeile öffnet ihre Seite als
 eigenen Dialog über der Übersicht (`settingsPage`, Inhalt je Seite s. „Einstellungen › Seiten“); `handlers.load(id)` liefert
 das Modell frisch beim Öffnen. Eine Zeile mit Markierung (`warn`/`info`, z. B. Abo abgelaufen, neue Version bereit) zeigt es

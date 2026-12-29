@@ -228,7 +228,7 @@ def upload(service, content_bytes, file_id=None):
     - file_id gesetzt → update der bestehenden Datei
 
     Es gibt hier bewusst KEIN File-level Optimistic Locking — Konflikt-
-    Erkennung passiert stattdessen im Push-Flow (`main.py::run_push_blocking`)
+    Erkennung passiert stattdessen im Push-Flow (`sync_runtime.py::run_push_blocking`)
     doc-level über `sync.remote_is_newer` und pro-Eintrag über `modified_at`
     im Sync-Doc-Merge (Audit M2, entschieden in Xveyn/Zeiterfassung#46).
 

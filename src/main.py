@@ -356,7 +356,7 @@ def _start(base, guard, progress):
     weiterläuft: ein halb gebautes Fenster liefe sonst hinter der Meldung weiter (Timer, Worker,
     weitere Fehlerdialoge). Tray, lokale API und Handy-Instanz können dann schon laufen; ihre
     Threads sind Daemons und enden mit dem Prozess, bis dahin hält `main` den Port."""
-    # Geteilter Daten-Lock über alle vier Stores (Audit H1/H2) + Sync-Guard.
+    # Geteilter Daten-Lock über die sechs Daten-Stores (Audit H1/H2) + Sync-Guard.
     # data_lock: RLock (reentrant — der Sync-Apply-Block ruft gelockte
     # Store-Methoden). sync_guard: bewusst plain Lock, NIE RLock — er wird
     # thread-übergreifend acquired/released (Lock erlaubt das, RLock nicht).
@@ -502,7 +502,7 @@ def _start(base, guard, progress):
             def _on_sync_done(ok, error, tb=""):
                 def apply():
                     # Der Startup-Sync läuft im Daemon-Thread und marshallt sein
-                    # Ergebnis via after(0) zurück. Schließt der Nutzer das Fenster,
+                    # Ergebnis über `_marshal_to_ui` zurück. Schließt der Nutzer das Fenster,
                     # bevor dieser Callback feuert, ist der Tk-Interpreter bereits
                     # zerstört — jeder winfo-/config-Aufruf wirft dann
                     # "application has been destroyed". Der Callback ist dann

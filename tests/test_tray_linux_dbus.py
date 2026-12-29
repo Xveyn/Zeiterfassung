@@ -266,9 +266,8 @@ def test_clicking_a_menu_entry_runs_its_callback(desktop):
 def test_visibility_is_reevaluated_on_every_open(desktop):
     """Der Kern der Linux-Zusage: `visible` wird bei JEDEM Öffnen neu
     ausgewertet (AboutToShow → refresh → Revision +1 → LayoutUpdated), statt
-    beim Start eingefroren zu werden. Damit verhält sich Linux LIVE wie
-    Windows, nicht als Snapshot wie macOS — und genau das ist nur über den
-    Draht belegbar."""
+    beim Start eingefroren zu werden. Damit wirkt es live wie unter Windows und
+    macOS — und genau das ist nur über den Draht belegbar."""
     visible = {"sync": True}
     backend = _backend([], sync_visible=lambda: visible["sync"])
     backend.start()
