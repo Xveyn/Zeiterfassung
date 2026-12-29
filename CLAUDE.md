@@ -1447,8 +1447,9 @@ Netto-Änderung gegen den Base-Branch, bei `push` der Bereich seit
 
 Als Dokumentation gilt: `*.md` (überall), `docs/**`, `.superpowers/**`,
 `LICENSE`. **Alles andere ist Code** — insbesondere `.github/**`: eine
-Workflow-Änderung muss sich selbst testen. **Ausnahme: `docs/datenschutz.md`.**
-Die App bündelt sie (`scripts/build.py`), der Dialog „Datenschutzhinweise“ zeigt
+Workflow-Änderung muss sich selbst testen. **Ausnahmen, die ebenfalls als Code zählen:**
+`CLAUDE.md`, `pwa/CLAUDE.md`, `README.md` und `CHANGELOG.md`, weil Tests ihren Inhalt
+prüfen (#696), und `docs/datenschutz.md`. Die App bündelt sie (`scripts/build.py`), der Dialog „Datenschutzhinweise“ zeigt
 sie, und `tests/test_privacy_doc.py` prüft den Parser gegen die echte Datei;
 ein PR nur auf diese Datei läuft deshalb mit Tests (`tests/test_ci_doc_patterns.py`
 hält die Ausnahme am Workflow fest).

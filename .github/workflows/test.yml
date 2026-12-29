@@ -72,12 +72,15 @@ jobs:
               # `.github/` ist bewusst Code: eine Workflow-Änderung muss sich
               # selbst testen.
               #
-              # Ausnahme: `docs/datenschutz.md` ist keine Doku mehr. Die App
+              # Ausnahmen: Dateien, deren Inhalt Tests prüfen (#696).
+              # `docs/datenschutz.md` ist zudem keine Doku mehr. Die App
               # bündelt sie (scripts/build.py), der Dialog „Datenschutzhinweise"
               # zeigt sie, und tests/test_privacy_doc.py prüft den Parser gegen
               # die echte Datei. Ein PR nur auf diese Datei muss die Tests
               # laufen lassen, sonst bliebe ein kaputter Dialog unbemerkt.
-              if echo "$files" | grep -qxF 'docs/datenschutz.md'; then
+              # Wer einen Test auf eine weitere Markdown-Datei schreibt, trägt
+              # sie hier und in tests/test_ci_doc_patterns.py ein.
+              if echo "$files" | grep -qxF -e 'docs/datenschutz.md' -e 'CLAUDE.md' -e 'pwa/CLAUDE.md' -e 'README.md' -e 'CHANGELOG.md'; then
                 :
               elif ! echo "$files" | grep -qvE '(^|/)[^/]+\.md$|^docs/|^\.superpowers/|^LICENSE$'; then
                 code=false

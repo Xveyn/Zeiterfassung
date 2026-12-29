@@ -3,6 +3,7 @@
 Ein PR, der nur Doku anfasst, überspringt die Tests. `docs/datenschutz.md` ist aber **keine** Doku mehr: die App
 bündelt sie (`scripts/build.py`), der Dialog „Datenschutzhinweise“ zeigt sie, und `tests/test_privacy_doc.py`
 prüft den Parser gegen die echte Datei. Ein PR nur auf diese Datei darf die Tests deshalb nicht überspringen.
+Dasselbe gilt für die Dokumente, deren Inhalt Tests prüfen (`CLAUDE.md`, README, CHANGELOG).
 
 Der Test liest das Muster aus der Workflow-Datei (statt es zu kopieren) und rechnet die Entscheidung nach:
 findet er Muster oder Ausnahme nicht mehr, ist er rot, nicht grün (Muster wie `test_claude_md_claims`).
@@ -12,7 +13,10 @@ der Test nach und kann ein vertauschtes `elif` im Workflow nicht erkennen.
 import pathlib
 import re
 
-WORKFLOW = (pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows" / "test.yml").read_text(
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WORKFLOW = (ROOT / ".github" / "workflows" / "test.yml").read_text(
     encoding="utf-8")
 
 
@@ -29,9 +33,9 @@ def _doc_pattern():
 
 
 def _code_exceptions():
-    found = re.findall(r"grep -qxF '([^']+)'", _changes_job())
-    assert found, "Parser gescheitert: die Ausnahme `grep -qxF '…'` steht nicht mehr im changes-Job."
-    return set(found)
+    call = re.search(r"grep -qxF((?:\s+(?:\\\n\s+)?-e '[^']+')+)", _changes_job())
+    assert call, "Parser gescheitert: die Ausnahmen `grep -qxF -e '…'` stehen nicht mehr im changes-Job."
+    return set(re.findall(r"-e '([^']+)'", call.group(1)))
 
 
 def touches_code(files):
@@ -42,8 +46,8 @@ def touches_code(files):
 
 
 def test_plain_documentation_skips_the_tests():
-    for files in (["README.md"], ["docs/known-limitations.md"], ["docs/superpowers/plans/x.md"],
-                  [".superpowers/sdd/x/progress.md"], ["LICENSE"], ["docs/a.md", "README.md"]):
+    for files in (["CONTRIBUTING.md"], ["src/CLAUDE.md"], ["docs/known-limitations.md"], ["docs/superpowers/plans/x.md"],
+                  [".superpowers/sdd/x/progress.md"], ["LICENSE"], ["docs/a.md", "CONTRIBUTING.md"]):
         assert touches_code(files) is False, files
 
 
@@ -51,6 +55,13 @@ def test_the_bundled_privacy_document_counts_as_code():
     assert "docs/datenschutz.md" in _code_exceptions()
     assert touches_code(["docs/datenschutz.md"]) is True
     assert touches_code(["README.md", "docs/datenschutz.md"]) is True
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.md", "pwa/CLAUDE.md", "README.md", "CHANGELOG.md"])
+def test_documents_that_tests_read_count_as_code(name):
+    """Tests prüfen den Inhalt dieser Dateien (#696). Zählten sie als Doku, würde erst der nächste Code-PR rot."""
+    assert (ROOT / name).is_file()
+    assert touches_code([name]) is True
 
 
 def test_source_and_workflow_changes_count_as_code():
