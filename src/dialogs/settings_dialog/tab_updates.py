@@ -478,24 +478,15 @@ class UpdatesTab:
 
     def _report_status(self, text):
         """Fortschrittstext aus dem Worker-Thread in die Statuszeile."""
-        # Nie direkt ans Widget. Analog App._marshal_to_ui (ui.py) werden
-        # Einplanen UND Ausführen gegen TclError abgesichert: schließt der
-        # Nutzer den Einstellungen-Dialog während des Downloads, existiert
-        # self._status_label beim Feuern nicht mehr, und der TclError liefe
-        # sonst ungefangen in Tkinters report_callback_exception — das dieses
-        # Projekt global auf ein sichtbares Fehler-Popup legt
-        # (logging_setup.py). Der Fortschritt feuert pro 1-MB-Chunk, bei
-        # einem ~65-MB-Asset also dutzende Male, während der Download im
-        # Hintergrund weiterläuft — ohne Guard dutzende Popups.
+        # Kein Tk-Aufruf im Worker, auch kein `after` (src/CLAUDE.md,
+        # „Threading-Modell“). Der Download läuft weiter, wenn der Dialog
+        # zugeht; das Label gibt es dann nicht mehr.
         def apply_text():
             try:
                 self._set_status(text)
             except tk.TclError:
                 pass  # Dialog schon zu, die Meldung hat kein Ziel mehr
-        try:
-            self.frame.after(0, apply_text)
-        except tk.TclError:
-            pass  # Dialog schon zu, das Einplanen selbst hat kein Ziel mehr
+        self._runner.post(apply_text)
 
     def _start_self_update(self, release):
         """Laden, prüfen, installieren — der Ein-Klick-Weg.
