@@ -235,6 +235,13 @@ test('the connection page starts with the state card; technical details are fold
   assert.match(page, /h\('summary', \{\}, 'Technische Details'\)/);
 });
 
+test('the lock holds the dialogs below it against the back gesture until it is unlocked (#693)', () => {
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(/export function lockDialog[\s\S]*?\n}\n/.exec(views)?.[0] ?? '', /closedby: 'none'/);
+  assert.match(app, /\n {2}showLock\(\) \{\s*holdDialogs\(\);/);
+  assert.match(/\n {2}afterUnlock\([\s\S]*?\n {2}\}\n/.exec(app)?.[0] ?? '', /releaseDialogs\(\);/);
+});
+
 test('every settings page opens through openDialog, starts on its own heading and has a back button on every width', () => {
   const page = fn('settingsPage');
   assert.match(page, /openDialog\(page\)/);
@@ -341,7 +348,7 @@ test('a dialog footer with a delete button keeps Cancel and Save together: delet
   assert.equal((views.match(/footerButtons\(/g) || []).length, 5);               // Definition + Editor, Kategorie, Check-out (2)
   assert.match(views, /footerButtons\(\s*clearButton,/);
   assert.match(views, /footerButtons\(\s*remove,/);
-  assert.match(views, /button\('Tag leeren', \(\) => handlers\.clear\(active, dialog\), 'link destructive'\)/);
+  assert.match(views, /button\('Tag leeren', \(\) => handlers\.clear\(active, dialog, otherTabWarning\(active, edited\)\), 'link destructive'\)/);
   assert.match(views, /'link destructive', \{ 'data-focus': 'category-remove' \}/);
 });
 

@@ -17,8 +17,8 @@ import { CONTRIBUTING_URL, ISSUES_URL, PAGE_TITLES, PROJECT_URL, settingsCard } 
 import { symbol } from './symbols.js';
 import {
   QUICK_END_MINUTES, QUICK_PAUSES, addToTime, categoryDisplay, categoryOptions, categoryRemovalText,
-  categoryRenameHint, dayNetMinutes, editorTitle, hintKey, nextRow, noteListModel, pickCategory, pairFields, rowNetMinutes, rowProblems,
-  retentionLabel, storageNotice, windowRow,
+  categoryRenameHint, dayNetMinutes, editorTitle, hintKey, nextRow, noteListModel, otherTabWarning, pickCategory, pairFields, rowNetMinutes, rowProblems,
+  retentionLabel, saveEditorTabs, storageNotice, windowRow,
 } from './view-model.js';
 
 const button = (label, onclick, className = '', extra = {}) =>
@@ -222,6 +222,15 @@ function openDialog(dialog) {
 /** Erfüllt sich, wenn die Verlaufsschritte geschlossener Dialoge angekommen sind (`dialog-history.js`, `settled`). */
 export function historySettled() {
   return dialogHistory === null ? Promise.resolve() : dialogHistory.settled();
+}
+
+/** Solange die App gesperrt ist, schließt die Zurück-Geste keinen Dialog darunter (`dialog-history.js`, `hold`). */
+export function holdDialogs() {
+  dialogHistory?.hold();
+}
+
+export function releaseDialogs() {
+  dialogHistory?.releaseHold();
 }
 
 /** Fußzeile eines Dialogs mit „Löschen“: das Löschen links, „Abbrechen“ und der Hauptknopf rechts als **eine** Gruppe.
@@ -541,7 +550,8 @@ function checkinParts(checkin, lock, handlers) {
 }
 
 /** Tag bearbeiten. Mit `reservation` hat der Dialog zwei Reiter (Arbeitszeit / Reservierung); jeder
- *  hält seinen eigenen Zustand, „Speichern“ und „Tag leeren“ wirken auf den aktiven. `notes`
+ *  hält seinen eigenen Zustand. „Speichern“ sichert den offenen und den anderen, wenn er geändert ist (#693); „Tag
+ *  leeren“ wirkt auf den offenen, die Rückfrage bekommt `otherTabWarning` mit. `notes`
  *  (`{suggest(kategorie) → {own, other}, available}`, nur wenn der Desktop Notizen versteht) zeigt das Notizfeld der Arbeitszeit.
  *  `handlers.save(kind, rows)` liefert `null` bei Erfolg oder eine Fehlermeldung; `kind` ist
  *  `'work'` oder `'reservation'`. `reportSick` zeigt unter beiden Reitern den Knopf „Krank melden“
@@ -553,12 +563,14 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
   const save = h('button', { type: 'submit', class: 'primary' }, 'Speichern');
   const dialog = h('dialog', { 'aria-labelledby': 'editor-title' });
   let active = reservation ? startWith : 'work';
+  const clearable = { work: canClear, reservation: Boolean(reservation?.canClear) };
 
   // Der gespeicherte Fehler gehört zu seinem Reiter und bleibt stehen, bis dort etwas geändert wird.
   const edited = { work: false, reservation: false };
   const attempted = { work: false, reservation: false };   // erst nach einem Speicherversuch steht die Meldung unten
   const current = () => (active === 'work' ? work : res);
-  const check = () => (active === 'work' ? validate(work.state) : reservation.validate(res.state));
+  const checkTab = (kind) => (kind === 'work' ? validate(work.state) : reservation.validate(res.state));
+  const check = () => checkTab(active);
   const refresh = () => {
     // „Speichern“ bleibt anklickbar: ein stummes Grau erklärt nicht, was fehlt. Nur die Sperre (#273) deaktiviert es.
     save.disabled = Boolean(active === 'work' ? lock : reservationLock);
@@ -573,7 +585,7 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
     withPause: false, pauseEnabled, shiftStep, onChange: () => { edited.reservation = true; refresh(); } });
   const heading = h('h2', { id: 'editor-title' }, title);
   const { running: runningHint, planned: plannedSection } = checkinParts(checkin, lock, handlers);
-  const clearButton = button('Tag leeren', () => handlers.clear(active, dialog), 'link destructive');
+  const clearButton = button('Tag leeren', () => handlers.clear(active, dialog, otherTabWarning(active, edited)), 'link destructive');
   // Gesperrte Arbeitszeit (#273): statt der Zeilen ein Hinweis, mit dem Ausweg „Ältere Zeiten laden“, wo es ihn gibt.
   // An einem Krankheitstag ist der Ausweg „Krankheit entfernen“ (fragt nach; kein Hauptknopf, es wird gelöscht).
   const hintFor = (l, focus) => l && h('div', { class: 'hint warn', 'data-focus': focus },
@@ -602,7 +614,7 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
       tabs.reservation.setAttribute('aria-selected', String(kind === 'reservation'));
     }
     clearButton.textContent = kind === 'work' ? 'Tag leeren' : 'Reservierung löschen';
-    clearButton.hidden = !(kind === 'work' ? canClear : reservation.canClear && !reservationLock);
+    clearButton.hidden = !(clearable[kind] && (kind === 'work' || !reservationLock));
     heading.textContent = editorTitle(title, kind, Boolean(reservation));
     refresh();
   };
@@ -610,14 +622,17 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
   dialog.append(
     h('form', { method: 'dialog', onsubmit: async (event) => {
       event.preventDefault();
-      if (!check().ok) {
+      const { saved, stop } = await saveEditorTabs({ active, edited, check: checkTab,
+        save: (kind) => handlers.save(kind, kind === 'work' ? work.state : res.state) });
+      if (!stop) { dialog.close(); return; }
+      // Ein schon gesicherter Reiter ist wieder unverändert: das nächste „Speichern“ schreibt ihn nicht noch einmal.
+      for (const kind of saved) { edited[kind] = false; errors[kind] = null; clearable[kind] = true; }
+      if (stop.kind !== active) show(stop.kind);
+      if (stop.invalid) {
         attempted[active] = true;
         current().reveal();
         refresh();
-        return;
-      }
-      const failure = await handlers.save(active, active === 'work' ? work.state : res.state);
-      if (failure) message.textContent = failure; else dialog.close();
+      } else message.textContent = stop.message;
     } },
       heading,
       tabs && h('div', { class: 'tabs', role: 'tablist' }, tabs.work, tabs.reservation),
@@ -1115,7 +1130,7 @@ function notesSection(model, handlers) {
 /** Die Sperre selbst: ein Dialog über allem, was offen ist (ein später geöffneter modaler Dialog liegt weiter oben in der
  *  Top-Layer-Reihenfolge, darunter bleiben Zustand und Eingaben eines geöffneten Editors erhalten). Bewusst **nicht** über
  *  `openDialog`: der hängt jeden Dialog an den Browser-Verlauf, und die Zurück-Geste schlösse dann auch die Sperre.
- *  Escape schließt sie nicht; ein zweites Escape, das Chrome trotz `preventDefault` durchlässt, öffnet sie sofort wieder. */
+ *  Escape schließt sie nicht (`closedby`, in Browsern ohne das Attribut `cancel`); ein zweites Escape, das Chrome trotz `preventDefault` durchlässt, öffnet sie sofort wieder. */
 export function lockDialog(handlers) {
   const message = h('p', { class: 'hint error', role: 'alert' });
   message.hidden = true;
@@ -1135,7 +1150,7 @@ export function lockDialog(handlers) {
     confirmLabel: 'Löschen und neu koppeln',
   }, handlers.reset), 'link', { 'data-focus': 'lock-reset' });
   reset.hidden = true;
-  const dialog = h('dialog', { 'aria-labelledby': 'lock-title', class: 'lock-dialog' },
+  const dialog = h('dialog', { 'aria-labelledby': 'lock-title', class: 'lock-dialog', closedby: 'none' },
     h('h2', { id: 'lock-title' }, 'Zeiterfassung ist gesperrt'),
     h('p', {}, 'Zum Öffnen die Geräte-Entsperrung bestätigen.'),
     message,

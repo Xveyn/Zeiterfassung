@@ -215,3 +215,69 @@ test('settled gives up after the expiry time when an own back fires no popstate'
   await Promise.resolve();
   assert.equal(done, true);
 });
+
+// --- Unter der App-Sperre (#693) -------------------------------------------------------------------
+
+test('while held, the back gesture leaves the dialogs that were open alone', async () => {
+  const browser = fakeBrowser();
+  const dialogs = createDialogHistory(browser);
+  const settings = fakeDialog();
+  const page = fakeDialog();
+  dialogs.attach(settings);
+  dialogs.attach(page);
+  dialogs.hold();
+  for (let i = 0; i < 3; i += 1) {
+    browser.gesture();
+    await browser.settle();
+    await browser.settle();
+  }
+  assert.deepEqual([settings.open, page.open], [true, true]);
+  assert.equal(browser.depth(), 2);
+  dialogs.releaseHold();
+  browser.gesture();
+  await browser.settle();
+  await browser.settle();
+  assert.deepEqual([settings.open, page.open], [true, false]);
+  assert.equal(browser.depth(), 1);
+});
+
+test('a held dialog is not even asked to cancel', async () => {
+  const browser = fakeBrowser();
+  const dialogs = createDialogHistory(browser);
+  const dialog = fakeDialog();
+  let asked = 0;
+  dialog.addEventListener('cancel', () => { asked += 1; });
+  dialogs.attach(dialog);
+  dialogs.hold();
+  browser.gesture();
+  await browser.settle();
+  assert.equal(asked, 0);
+});
+
+test('a dialog opened while held still closes on the gesture, the one below stays', async () => {
+  const browser = fakeBrowser();
+  const dialogs = createDialogHistory(browser);
+  const editor = fakeDialog();
+  dialogs.attach(editor);
+  dialogs.hold();
+  const confirm = fakeDialog();
+  dialogs.attach(confirm);
+  browser.gesture();
+  await browser.settle();
+  await browser.settle();
+  assert.deepEqual([editor.open, confirm.open], [true, false]);
+  assert.equal(browser.depth(), 1);
+});
+
+test('held dialogs ignore close requests of the browser (Escape, Android back) and take them again afterwards', () => {
+  const dialogs = createDialogHistory(fakeBrowser());
+  const editor = fakeDialog();
+  dialogs.attach(editor);
+  dialogs.hold();
+  assert.equal(editor.closedBy, 'none');
+  const confirm = fakeDialog();
+  dialogs.attach(confirm);
+  assert.equal(confirm.closedBy, undefined);
+  dialogs.releaseHold();
+  assert.equal(editor.closedBy, 'closerequest');
+});

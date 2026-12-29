@@ -63,3 +63,28 @@ test('endpointOf and isPaired for a LAN pairing', () => {
   assert.equal(endpointOf({ address: meta.address, token: '' }), null);
   assert.equal(isPaired({ address: null, token: '' }), false);
 });
+
+/** Eine Antwort, deren Kopfzeilen ankommen, deren Inhalt aber beim Lesen scheitert. */
+const brokenBody = (error) => async () => ({ status: 200, ok: true, json: async () => { throw error; } });
+
+test('a connection lost while reading the body is a network error, not an empty answer (#693)', async () => {
+  const request = { method: 'POST', path: '/v1/sync', body: {}, endpoint: ENDPOINT };
+  // Firefox und Safari melden den Zeitablauf beim Lesen als `AbortError`; der Grund steht am Signal.
+  const slow = new LanTransport({ timeoutMs: 1, fetchFn: async (_url, { signal }) => ({ status: 200, json: async () => {
+    while (!signal.aborted) await new Promise((resolve) => { setTimeout(resolve, 2); });
+    throw new DOMException('abgebrochen', 'AbortError');
+  } }) });
+  await assert.rejects(() => slow.exchange(request), (thrown) => thrown.kind === 'timeout');
+  for (const [name, kind] of [['TypeError', 'offline'], ['AbortError', 'offline'], ['TimeoutError', 'timeout']]) {
+    const error = Object.assign(new Error('abgerissen'), { name });
+    await assert.rejects(() => new LanTransport({ fetchFn: brokenBody(error) }).exchange(request),
+      (thrown) => thrown instanceof SyncError && thrown.kind === kind && thrown.retryable, name);
+  }
+});
+
+test('a complete body that is no JSON leaves the decision to the status, also with the DOMException of Safari (#693)', async () => {
+  const request = { method: 'GET', path: '/v1/ping', endpoint: ENDPOINT };
+  for (const error of [new SyntaxError('kaputt'), new DOMException('The string did not match the expected pattern.', 'SyntaxError')]) {
+    assert.deepEqual(await new LanTransport({ fetchFn: brokenBody(error) }).exchange(request), { status: 200, json: null });
+  }
+});

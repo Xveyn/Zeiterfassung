@@ -40,8 +40,8 @@ import { describeRepair, repairServiceWorker } from './sw-repair.js';
 import { createUnpairRunner } from './unpair.js';
 import { clear, focusByKey, focusState, h } from './dom.js';
 import {
-  checkinDialog, checkoutDialog, conflictsDialog, confirmDialog, editorDialog, fatalView, hintsHost, historySettled, pairView,
-  lockDialog, patchHints, scanDialog, settingsDialog, sickDialog, statusBar, unpairDialog, vaultView, weekView,
+  checkinDialog, checkoutDialog, conflictsDialog, confirmDialog, editorDialog, fatalView, hintsHost, historySettled, holdDialogs, pairView,
+  lockDialog, patchHints, releaseDialogs, scanDialog, settingsDialog, sickDialog, statusBar, unpairDialog, vaultView, weekView,
 } from './views.js';
 import { canScan, scanForPairLink } from './scanner.js';
 import { browserKind, isStandalone } from './browser-policy.js';
@@ -229,6 +229,7 @@ class App {
   }
 
   showLock() {
+    holdDialogs();
     this.lockElement = lockDialog({
       isLocked: () => this.locked,
       unlock: () => this.unlockFromDialog(),
@@ -253,6 +254,7 @@ class App {
     this.lockElement?.close();
     this.lockElement?.remove();
     this.lockElement = null;
+    releaseDialogs();
     this.trigger('visible');                   // der Abgleich, den das Zurückkehren gesperrt ausgelassen hat
     if (day) this.showDay(day);
   }
@@ -1191,6 +1193,7 @@ class App {
           }
           try {
             await this.store.saveReservation(date, reservationRowsToSlots(rows, { pauseEnabled }));
+            reservationBaseline = this.store.getReservation(date);   // der Editor kann offen bleiben (anderer Reiter)
           } catch (error) {
             return String(error?.message ?? error);
           }
@@ -1210,6 +1213,7 @@ class App {
             // jedem Slot hinaus, eine verlorene Notiz hieße dort „entfernt“.
             const { slots, notesKnown } = daySave(rows, current, { notes });
             await this.store.saveDay(date, slots, { notesKnown });
+            baseline = this.store.getDay(date);
           } catch (error) {
             return String(error?.message ?? error);
           }
@@ -1218,12 +1222,12 @@ class App {
         this.scheduleSyncAfterSave();
         return null;
       },
-      clear: (kind, dialog) => confirmDialog(kind === 'reservation' ? {
+      clear: (kind, dialog, warning) => confirmDialog(kind === 'reservation' ? {
         title: 'Reservierung löschen?',
-        text: `Die Reservierung vom ${formatDateDe(date)} wird gelöscht (beim nächsten Abgleich auch am Desktop).`,
+        text: `Die Reservierung vom ${formatDateDe(date)} wird gelöscht (beim nächsten Abgleich auch am Desktop).${warning}`,
         confirmLabel: 'Reservierung löschen',
       } : {
-        title: 'Tag leeren?', text: `Alle Einträge vom ${formatDateDe(date)} werden gelöscht (beim nächsten Abgleich auch am Desktop).`,
+        title: 'Tag leeren?', text: `Alle Einträge vom ${formatDateDe(date)} werden gelöscht (beim nächsten Abgleich auch am Desktop).${warning}`,
         confirmLabel: 'Tag leeren',
       }, async () => {
         try {

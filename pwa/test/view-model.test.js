@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   categoriesModel, categoryRemovalText, categoryRenameHint, retentionLabel,
   WEEKDAYS, dayTitle, normalizeNoteDisplay, categoryDisplay, categoryLabel, categoryOptions, conflictsModel, dayChanged, editLock, reservationLock, editorRows, focusKeyToRestore, hintKey, hintsModel, desktopHint, localTime, nextRow, olderModel, pickCategory, rowsToSlots, slotText,
-  reachedAfterSyncError, unpairDialogModel, statusModel, localDateDe, validateRows, weekModel, windowRow, reservationRows, reservationRowsToSlots, validateReservationRows,
+  otherTabWarning, reachedAfterSyncError, saveEditorTabs, unpairDialogModel, statusModel, localDateDe, validateRows, weekModel, windowRow, reservationRows, reservationRowsToSlots, validateReservationRows,
 } from '../view-model.js';
 import { SyncError } from '../sync.js';
 import { formatMinutes } from '../minutes.js';
@@ -1756,4 +1756,56 @@ test('the unpair dialog names a running shift', () => {
   assert.equal(unpairDialogModel(unpairInput()).runningText, null);
   assert.equal(unpairDialogModel({ ...unpairInput(), running: { ...SHIFT, slot: { ...SHIFT.slot, kategorie: '' } } }).runningText,
     'Ein laufender Check-in (seit 09:05) wird gelöscht.');
+});
+
+// --- „Speichern“ mit zwei Reitern (#693) -------------------------------------------------------------
+
+/** Ein Editor zum Mitschreiben: welche Reiter wurden gespeichert, in welcher Reihenfolge? */
+function tabs({ active, work = false, reservation = false, invalid = [], failing = {} }) {
+  const saved = [];
+  return { saved, run: () => saveEditorTabs({
+    active, edited: { work, reservation },
+    check: (kind) => ({ ok: !invalid.includes(kind) }),
+    save: async (kind) => { if (failing[kind]) return failing[kind]; saved.push(kind); return null; },
+  }) };
+}
+
+test('saving writes the open tab even when nothing was changed (accepting the prefill)', async () => {
+  const editor = tabs({ active: 'work' });
+  assert.deepEqual(await editor.run(), { saved: ['work'], stop: null });
+});
+
+test('saving also writes the other tab when it was changed, in either direction', async () => {
+  for (const active of ['work', 'reservation']) {
+    const editor = tabs({ active, work: true, reservation: true });
+    assert.deepEqual(await editor.run(), { saved: ['work', 'reservation'], stop: null });
+    assert.deepEqual(editor.saved, ['work', 'reservation']);
+  }
+  const untouched = tabs({ active: 'reservation', reservation: true });
+  await untouched.run();
+  assert.deepEqual(untouched.saved, ['reservation']);
+});
+
+test('an invalid tab stops everything before anything is written; the open tab is named first', async () => {
+  const other = tabs({ active: 'reservation', work: true, reservation: true, invalid: ['work'] });
+  assert.deepEqual(await other.run(), { saved: [], stop: { kind: 'work', invalid: true, message: '' } });
+  const both = tabs({ active: 'reservation', work: true, reservation: true, invalid: ['work', 'reservation'] });
+  assert.equal((await both.run()).stop.kind, 'reservation');
+  assert.deepEqual([...other.saved, ...both.saved], []);
+});
+
+test('an invalid tab that is neither open nor changed does not block saving', async () => {
+  const editor = tabs({ active: 'work', work: true, invalid: ['reservation'] });
+  assert.equal((await editor.run()).stop, null);
+});
+
+test('a failed write names its tab and keeps what is already saved', async () => {
+  const editor = tabs({ active: 'work', work: true, reservation: true, failing: { reservation: 'Gesperrt' } });
+  assert.deepEqual(await editor.run(), { saved: ['work'], stop: { kind: 'reservation', invalid: false, message: 'Gesperrt' } });
+});
+
+test('the clear question names unsaved changes in the other tab', () => {
+  assert.equal(otherTabWarning('work', { work: true, reservation: false }), '');
+  assert.equal(otherTabWarning('work', { work: false, reservation: true }), ' Ungespeicherte Änderungen im Reiter „Reservierung“ gehen dabei verloren.');
+  assert.equal(otherTabWarning('reservation', { work: true, reservation: false }), ' Ungespeicherte Änderungen im Reiter „Arbeitszeit“ gehen dabei verloren.');
 });

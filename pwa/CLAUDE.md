@@ -349,6 +349,10 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
   `slot_category_display`). Reine Anzeige, `row.kategorie` und das Gespeicherte bleiben der Klarname; ohne
   `defaults` (älterer Desktop) nie ein Sternchen. Die Pause einer **Reservierung** setzt nie ein `*`
   (`withPause` ist dort falsch). `views.js` zieht das Label bei jeder Zeiteingabe nach.
+- **„Speichern“ sichert beide Reiter** (#693): den offenen immer (auch unverändert, so übernimmt man die Vorbelegung), den anderen,
+  wenn er geändert ist (`saveEditorTabs` in `view-model.js`). Geprüft wird alles, bevor etwas geschrieben wird; bei einem Fehler
+  springt der Editor zu dem Reiter. Scheitert das Schreiben des zweiten, bleibt der Editor dort offen, der erste ist gesichert.
+  Die Rückfrage vor dem Löschen nennt ungespeicherte Änderungen im anderen Reiter (`otherTabWarning`).
 - **Löschen** wie bei den Ist-Zeiten: „Tag leeren“ (am Reiter „Reservierung“
   mit eigener Bestätigung) schreibt einen Tombstone, auch wenn der Desktop den Tag nie bestätigt hat
   (`synced_version` 0, #551). Er kann ihn trotzdem kennen: die Anfrage mit dem Tag ist gerade unterwegs, oder eine
@@ -751,6 +755,10 @@ Dazu gilt:
   Kategorien nach; bleibt der Dialog offen, ist der Verlaufseintrag schon wieder da (er wird *vor* dem `cancel` zurückgestellt),
   die nächste Geste fragt erneut. Eigene `history.back()` zählt das Modul mit Ablaufzeit mit, damit ihr `popstate` nicht als Geste gilt
   und ein ausbleibendes nie die nächste echte verschluckt.
+- **Unter der App-Sperre schließt die Geste nichts, was vorher offen war** (#693): `showLock` ruft `holdDialogs()`, `afterUnlock`
+  `releaseDialogs()`. Gehaltene Dialoge und die Sperre tragen so lange `closedby="none"`: Escape und das Zurück von Android
+  sind in Chrome Schließanfragen, die am Verlauf vorbeigehen und auch einen verdeckten Dialog schließen. Browser ohne das
+  Attribut behalten dort nur den Verlaufsweg. Die Rückfrage „Neu koppeln?“ öffnet sich erst auf der Sperre und bleibt per Geste schließbar.
 - **Seiten sind gestapelte Dialoge:** die Übersicht ist ein Dialog, jede Seite (und das Debug-Protokoll darüber) ein eigener
   Dialog obendrauf, jeder mit eigenem Verlaufseintrag. Zurück-Geste und ‹ schließen die oberste Seite; ‹ steht auf Seiten auf allen
   Breiten, auf der Übersicht nur schmal. `closeAll` (aus `settingsDialog`) schließt Seiten und Übersicht in einem Zug, für alles,
@@ -1183,7 +1191,7 @@ Spec: `docs/superpowers/specs/2026-11-02-ios-relay-abgleich-design.md`.
 
 - **Transport-Naht.** `SyncClient._request` ruft `transports[endpoint.kind].exchange({method, path, token, body,
   endpoint})` und bekommt `{status, json}`; Fehlerstatus ordnet weiter `SyncClient` ein (`classifyHttpError`),
-  ein Netzfehler kommt als `SyncError` aus dem Transport. `endpointOf(meta)` liefert `{kind: 'lan', host, port}`
+  ein Netzfehler kommt als `SyncError` aus dem Transport, auch ein Abriss beim Lesen des Inhalts (#693). `endpointOf(meta)` liefert `{kind: 'lan', host, port}`
   oder `{kind: 'relay', secret, have, onHave}`; **jede** Stelle, die „gekoppelt?“ wissen will, fragt `isPaired(meta)`
   (nicht mehr `meta.address`). Die Zeitüberschreitung ist ein Parameter (`timeoutMs`, Standard 15 s) des Clients und
   der Transporte.
