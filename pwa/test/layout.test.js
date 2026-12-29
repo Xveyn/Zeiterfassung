@@ -237,8 +237,8 @@ test('the connection page starts with the state card; technical details are fold
 
 test('the lock holds the dialogs below it against the back gesture until it is unlocked (#693)', () => {
   const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
-  assert.match(app, /\n  showLock\(\) \{\s*holdDialogs\(\);/);
-  assert.match(/\n  afterUnlock\([\s\S]*?\n  \}\n/.exec(app)?.[0] ?? '', /releaseDialogs\(\);/);
+  assert.match(app, /\n {2}showLock\(\) \{\s*holdDialogs\(\);/);
+  assert.match(/\n {2}afterUnlock\([\s\S]*?\n {2}\}\n/.exec(app)?.[0] ?? '', /releaseDialogs\(\);/);
 });
 
 test('every settings page opens through openDialog, starts on its own heading and has a back button on every width', () => {
