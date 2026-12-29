@@ -406,7 +406,11 @@ Minuten ist kein Inhalt).
   Einen Tag mit Slots, aber ohne Termin im Kalender, verwirft der Abgleich nur, wenn einer seiner Slots schon eine
   Termin-ID trägt und sein Stempel nicht über dem letzten Abgleich liegt (`reservations_sync._merge_one_date`, Fall 4,
   #657): ohne ID kennt er keinen Termin, der dort gelöscht worden sein könnte, und lief der letzte Abgleich mit
-  vorgehender Uhr, läge sonst jede neue Reservierung unter dem Watermark.
+  vorgehender Uhr, läge sonst jede neue Reservierung unter dem Watermark. Dieselbe Regel gilt je Slot (Fall 5): fehlt
+  der Termin eines schon übertragenen Slots, während ein anderer Slot des Tages seinen findet, entfällt der Slot, wenn
+  der Tag seit dem letzten Abgleich unverändert ist; sonst wird der Termin neu angelegt. Ohne sie legte ein Gerät den
+  Termin eines gelöschten Slots neu an, das andere löschte ihn wieder, endlos. Ein in Google auf einen anderen Tag
+  verschobener Termin zieht mit um, auch wenn der neue Tag lokal neuer ist (`_moved_event_ids`).
   `settings.py` — Einstellungen mit Defaults. `set_synced` stempelt nur einen geänderten Wert (oder einen vom Standard
   abweichenden ohne Stempel): der Dialog speichert alle Werte eines Tabs, und ein neuer Stempel ohne Änderung überschriebe
   still die neuere Änderung eines anderen Geräts. `sync.resolve_conflict` stempelt immer (`restamp=True`), ebenso der

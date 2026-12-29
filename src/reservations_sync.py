@@ -80,11 +80,40 @@ def _adopt_remote(date, remotes, merged, imported_dates, local=None):
     imported_dates.add(date)
 
 
-def _merge_one_date(date, local, remotes, watermark, merged, plan, imported_dates):
+def _drops_missing(local, remotes, watermark, event_ids):
+    """True, wenn ein schon übertragener Slot dieses Tages ohne Termin am Tag entfällt, statt
+    ihn neu anzulegen (Fälle 4 und 5): der Kalender ist neuer, oder der Tag ist seit dem letzten
+    Abgleich unverändert und es fehlen alle Termine oder nur einzelne. Trägt der Tag Termine,
+    aber keiner seiner Slots findet seinen (auch an keinem anderen Tag, `event_ids`), spricht
+    das nicht für eine einzelne Löschung."""
+    if remotes and max(ev["modified_at"] for ev in remotes) > local["modified_at"]:
+        return True
+    if local["modified_at"] > watermark:
+        return False
+    return not remotes or any(s.get("gcal_event_id") in event_ids for s in local["slots"])
+
+
+def _moved_event_ids(local_raw, remote_by_date, watermark):
+    """Termine, die in Google auf einen anderen Tag verschoben wurden und deren Slot seinen
+    alten Tag verlässt: am neuen Tag wird er übernommen, sonst verschwände er ganz."""
+    day_of = {ev["event_id"]: date for date, evs in remote_by_date.items() for ev in evs}
+    return {
+        s["gcal_event_id"]
+        for date, local in local_raw.items() if not local.get("deleted")
+        for s in local["slots"]
+        if s.get("gcal_event_id") and day_of.get(s["gcal_event_id"], date) != date
+        and _drops_missing(local, remote_by_date.get(date, []), watermark, day_of)
+    }
+
+
+def _merge_one_date(date, local, remotes, watermark, merged, plan, imported_dates,
+                    event_ids, moved_ids):
     """Mergt einen einzelnen Tag (Slot-Ebene). Mutiert `merged`/`plan`/`imported_dates`.
 
     local   — Reservierungs-Record {slots, modified_at, deleted} oder None
     remotes — Liste geparster Kalender-Events dieses Tages (evtl. leer)
+    event_ids — Termine aller Tage
+    moved_ids — Termine, die von einem anderen Tag hierher verschoben wurden
     """
     is_tombstone = local is not None and local.get("deleted")
     local_mod = local["modified_at"] if local is not None else None
@@ -145,7 +174,12 @@ def _merge_one_date(date, local, remotes, watermark, merged, plan, imported_date
     remote_by_id = {ev["event_id"]: ev for ev in remotes}
     matched_ids = set()
     merged_slots = []
-    for i, s in enumerate(local["slots"]):
+    # Fehlt der Termin eines schon übertragenen Slots und ist der Tag seit dem letzten Abgleich
+    # unverändert, wurde er im Kalender gelöscht (dort oder von einem anderen Gerät): der Slot
+    # entfällt wie in Fall 4 der ganze Tag. Neu angelegt löschte ihn das andere Gerät wieder,
+    # endlos.
+    drop_missing = _drops_missing(local, remotes, watermark, event_ids)
+    for s in local["slots"]:
         eid = s.get("gcal_event_id")
         slot_copy = dict(s)
         if eid and eid in remote_by_id:
@@ -160,17 +194,24 @@ def _merge_one_date(date, local, remotes, watermark, merged, plan, imported_date
                 plan["update"].append({
                     "event_id": eid, **_plan_fields(date, s, local_mod),
                 })
+        elif eid and drop_missing:
+            continue
         else:
             # Neuer Slot (noch kein Event oder verwaiste id) → create.
             slot_copy["gcal_event_id"] = None
             plan["create"].append({
-                "slot_index": i, **_plan_fields(date, s, local_mod),
+                "slot_index": len(merged_slots), **_plan_fields(date, s, local_mod),
             })
         merged_slots.append(slot_copy)
 
-    # Remote-Events ohne lokalen Slot → löschen.
+    # Remote-Events ohne lokalen Slot → löschen, außer sie wurden hierher verschoben.
     for ev in remotes:
-        if ev["event_id"] not in matched_ids:
+        if ev["event_id"] in matched_ids:
+            continue
+        if ev["event_id"] in moved_ids:
+            merged_slots.append(_slot_from_event(ev))
+            imported_dates.add(date)
+        else:
             plan["delete"].append({"event_id": ev["event_id"]})
 
     merged[date] = {"slots": merged_slots, "modified_at": local_mod, "deleted": False}
@@ -189,7 +230,8 @@ def merge_reservations(local_raw, remote_events, watermark):
     imported_dates: sortierte Liste der Daten, an denen Remote-Events lokal
     übernommen wurden (echter Kalender-Import, siehe _adopt_remote) — für
     den nachgelagerten Wochenlimit-Check (weekly_limit.py, #98). Lokal-
-    gewinnt-Fälle (pushen nur zu Google) zählen NICHT als Import.
+    gewinnt-Fälle (pushen nur zu Google) zählen NICHT als Import, ein hierher
+    verschobener Termin schon.
     """
     plan = {"create": [], "update": [], "delete": []}
     imported_dates = set()
@@ -198,11 +240,13 @@ def merge_reservations(local_raw, remote_events, watermark):
     for ev in remote_events:
         remote_by_date.setdefault(ev["date"], []).append(ev)
 
+    event_ids = {ev["event_id"] for ev in remote_events}
+    moved_ids = _moved_event_ids(local_raw, remote_by_date, watermark)
     merged = {}
     for date in set(local_raw.keys()) | set(remote_by_date.keys()):
         _merge_one_date(
             date, local_raw.get(date), remote_by_date.get(date, []),
-            watermark, merged, plan, imported_dates,
+            watermark, merged, plan, imported_dates, event_ids, moved_ids,
         )
     return {"merged": merged, "plan": plan, "imported_dates": sorted(imported_dates)}
 

@@ -338,6 +338,8 @@ Von Hand ist nichts zu tun: fehlen dem gespeicherten Token die Kalender-Scopes, 
 
 Einstellungen (⚙) → Reiter **Google** → Abschnitt **Kalender** → **„Mit Google Kalender abgleichen (Reservierungen und Urlaub)“** anhaken. Beim ersten Mal zeigt der Browser die beiden Kalender-Berechtigungen zusätzlich an. Danach den Kalender aus der Liste wählen.
 
+Löschst du einen Reservierungs-Termin direkt im Google Kalender, verschwindet die Reservierung beim nächsten Abgleich auch in der App — es sei denn, du hast den Tag dort inzwischen geändert, dann legt sie den Termin neu an.
+
 ## Lokale HTTP-API (optional)
 
 **Lokale HTTP-API** — Eine kleine Schnittstelle nur auf deinem Rechner (`127.0.0.1`), über die Skripte, Taskplaner oder andere Programme deine Zeiten lesen und eintragen können. Standardmäßig **aus**.

@@ -987,6 +987,15 @@ für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm
   Chrome auf Android über den Relay. Firefox auf Android ist geprüft: Koppeln, Abgleich und Push
   (2026-11-09).
 
+## Reservierungen im Google Kalender: bekannte Grenzen
+
+- **Je Tag gilt der neuere Stand, nicht je Reservierung.** Trägst du auf Gerät B eine weitere
+  Reservierung an einem Tag ein und löschst danach auf Gerät A, das sie noch nicht kennt, eine andere
+  Reservierung desselben Tages, gewinnt der Tag von A: die neue Reservierung verschwindet auch auf B.
+- **Eine Änderung während eines laufenden Abgleichs** gilt beim nächsten Abgleich als schon bekannt.
+  Wurde der Termin derselben Reservierung zugleich im Kalender gelöscht, entfällt sie samt Änderung.
+  Das Zeitfenster sind die Sekunden des Abgleichs.
+
 ## Slot-Notizen (#519): bekannte Grenzen
 
 Die Notiz liegt am Tag je Startzeit (`notes`, s. `CLAUDE.md`, `src/slot_notes.py`) und
