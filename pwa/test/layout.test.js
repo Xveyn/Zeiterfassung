@@ -237,6 +237,7 @@ test('the connection page starts with the state card; technical details are fold
 
 test('the lock holds the dialogs below it against the back gesture until it is unlocked (#693)', () => {
   const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(/export function lockDialog[\s\S]*?\n}\n/.exec(views)?.[0] ?? '', /closedby: 'none'/);
   assert.match(app, /\n {2}showLock\(\) \{\s*holdDialogs\(\);/);
   assert.match(/\n {2}afterUnlock\([\s\S]*?\n {2}\}\n/.exec(app)?.[0] ?? '', /releaseDialogs\(\);/);
 });

@@ -563,6 +563,7 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
   const save = h('button', { type: 'submit', class: 'primary' }, 'Speichern');
   const dialog = h('dialog', { 'aria-labelledby': 'editor-title' });
   let active = reservation ? startWith : 'work';
+  const clearable = { work: canClear, reservation: Boolean(reservation?.canClear) };
 
   // Der gespeicherte Fehler gehört zu seinem Reiter und bleibt stehen, bis dort etwas geändert wird.
   const edited = { work: false, reservation: false };
@@ -613,7 +614,7 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
       tabs.reservation.setAttribute('aria-selected', String(kind === 'reservation'));
     }
     clearButton.textContent = kind === 'work' ? 'Tag leeren' : 'Reservierung löschen';
-    clearButton.hidden = !(kind === 'work' ? canClear : reservation.canClear && !reservationLock);
+    clearButton.hidden = !(clearable[kind] && (kind === 'work' || !reservationLock));
     heading.textContent = editorTitle(title, kind, Boolean(reservation));
     refresh();
   };
@@ -625,7 +626,7 @@ export function editorDialog({ title, rows, categories, defaults = null, weekday
         save: (kind) => handlers.save(kind, kind === 'work' ? work.state : res.state) });
       if (!stop) { dialog.close(); return; }
       // Ein schon gesicherter Reiter ist wieder unverändert: das nächste „Speichern“ schreibt ihn nicht noch einmal.
-      for (const kind of saved) { edited[kind] = false; errors[kind] = null; }
+      for (const kind of saved) { edited[kind] = false; errors[kind] = null; clearable[kind] = true; }
       if (stop.kind !== active) show(stop.kind);
       if (stop.invalid) {
         attempted[active] = true;
@@ -1129,7 +1130,7 @@ function notesSection(model, handlers) {
 /** Die Sperre selbst: ein Dialog über allem, was offen ist (ein später geöffneter modaler Dialog liegt weiter oben in der
  *  Top-Layer-Reihenfolge, darunter bleiben Zustand und Eingaben eines geöffneten Editors erhalten). Bewusst **nicht** über
  *  `openDialog`: der hängt jeden Dialog an den Browser-Verlauf, und die Zurück-Geste schlösse dann auch die Sperre.
- *  Escape schließt sie nicht; ein zweites Escape, das Chrome trotz `preventDefault` durchlässt, öffnet sie sofort wieder. */
+ *  Escape schließt sie nicht (`closedby`, in Browsern ohne das Attribut `cancel`); ein zweites Escape, das Chrome trotz `preventDefault` durchlässt, öffnet sie sofort wieder. */
 export function lockDialog(handlers) {
   const message = h('p', { class: 'hint error', role: 'alert' });
   message.hidden = true;
@@ -1149,7 +1150,7 @@ export function lockDialog(handlers) {
     confirmLabel: 'Löschen und neu koppeln',
   }, handlers.reset), 'link', { 'data-focus': 'lock-reset' });
   reset.hidden = true;
-  const dialog = h('dialog', { 'aria-labelledby': 'lock-title', class: 'lock-dialog' },
+  const dialog = h('dialog', { 'aria-labelledby': 'lock-title', class: 'lock-dialog', closedby: 'none' },
     h('h2', { id: 'lock-title' }, 'Zeiterfassung ist gesperrt'),
     h('p', {}, 'Zum Öffnen die Geräte-Entsperrung bestätigen.'),
     message,

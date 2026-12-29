@@ -268,3 +268,16 @@ test('a dialog opened while held still closes on the gesture, the one below stay
   assert.deepEqual([editor.open, confirm.open], [true, false]);
   assert.equal(browser.depth(), 1);
 });
+
+test('held dialogs ignore close requests of the browser (Escape, Android back) and take them again afterwards', () => {
+  const dialogs = createDialogHistory(fakeBrowser());
+  const editor = fakeDialog();
+  dialogs.attach(editor);
+  dialogs.hold();
+  assert.equal(editor.closedBy, 'none');
+  const confirm = fakeDialog();
+  dialogs.attach(confirm);
+  assert.equal(confirm.closedBy, undefined);
+  dialogs.releaseHold();
+  assert.equal(editor.closedBy, 'closerequest');
+});

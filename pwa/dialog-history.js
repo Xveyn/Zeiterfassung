@@ -66,9 +66,16 @@ export function createDialogHistory({ history, addPopListener, now = Date.now, s
       }, { once: true });
     },
     /** Die App sperrt sich: was jetzt offen ist, liegt unsichtbar darunter und bleibt samt Eingaben offen (#693).
-     *  Später geöffnete Dialoge (die Rückfrage auf der Sperre) schließt die Geste weiter. */
-    hold() { held = new Set(open); },
-    releaseHold() { held = new Set(); },
+     *  Später geöffnete Dialoge (die Rückfrage auf der Sperre) schließt die Geste weiter. `closedBy`: Escape und das
+     *  Zurück von Android schließen sonst am Verlauf vorbei, auch einen verdeckten Dialog. */
+    hold() {
+      held = new Set(open);
+      for (const dialog of held) dialog.closedBy = 'none';
+    },
+    releaseHold() {
+      for (const dialog of held) dialog.closedBy = 'closerequest';   // der Standard von `showModal()`
+      held = new Set();
+    },
     settled,
   };
 }
