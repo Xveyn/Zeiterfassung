@@ -870,6 +870,6 @@ def resolve_conflict(conflict_id: str, chosen_value: dict[str, Any],
                 resolution[slot_notes.ENTRY_KEY] = (
                     {} if written.get("deleted") else slot_notes.notes_of(written))
         elif target["kind"] == "setting":
-            settings.set_synced(target["key"], chosen_value.get("value"))
+            settings.set_synced(target["key"], chosen_value.get("value"), restamp=True)
 
         conflicts_store.save_all(all_conflicts)

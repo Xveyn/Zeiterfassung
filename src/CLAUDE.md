@@ -404,7 +404,10 @@ Minuten ist kein Inhalt).
   Termin-ID trägt und sein Stempel nicht über dem letzten Abgleich liegt (`reservations_sync._merge_one_date`, Fall 4,
   #657): ohne ID kennt er keinen Termin, der dort gelöscht worden sein könnte, und lief der letzte Abgleich mit
   vorgehender Uhr, läge sonst jede neue Reservierung unter dem Watermark.
-  `settings.py` — Einstellungen mit Defaults.
+  `settings.py` — Einstellungen mit Defaults. `set_synced` stempelt nur einen geänderten Wert (oder einen vom Standard
+  abweichenden ohne Stempel): der Dialog speichert alle Werte eines Tabs, und ein neuer Stempel ohne Änderung überschriebe
+  still die neuere Änderung eines anderen Geräts. `sync.resolve_conflict` stempelt immer (`restamp=True`), ebenso der
+  Kategorien-Dialog (`store_categories`): Liste und Zeiten gehören zusammen.
   **Beschädigte Dateien der übrigen drei Stores (#486)** reparieren `ReservationStore`, `VacationStore`
   und `SickStore` beim Laden über denselben `LoadRepair` (Sicherung, Zurückschreiben, Hinweis; eine
   unbrauchbare Datei kommt in Quarantäne). Anders als bei `Storage` werden die Werte schon

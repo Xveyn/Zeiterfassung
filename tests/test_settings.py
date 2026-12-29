@@ -2,7 +2,7 @@ import json
 from unittest.mock import patch
 
 import pytest
-from src.settings import Settings, WEEKDAY_KEYS, SYNCED_SETTING_KEYS
+from src.settings import DEFAULTS, Settings, WEEKDAY_KEYS, SYNCED_SETTING_KEYS
 
 @pytest.fixture
 def tmp_settings(tmp_path):
@@ -938,3 +938,114 @@ def test_fresh_settings_do_not_sync_sick_basis_until_set(tmp_path):
     assert "sick_hours_basis" not in s.get_synced_doc()
     s.set_synced("sick_hours_basis", "average_3m")
     assert "sick_hours_basis" in s.get_synced_doc()
+
+
+# --- Stempel nur bei einer Änderung ---
+
+def _stamped_settings(tmp_path, monkeypatch, stamps):
+    clock = iter(stamps)
+    monkeypatch.setattr("src.settings.utc_now_iso", lambda: next(clock))
+    settings = Settings(str(tmp_path / "s.json"))
+    settings.device_id_for_sync = "A"
+    return settings
+
+
+def test_saving_an_unchanged_synced_value_keeps_its_stamp(tmp_path, monkeypatch):
+    settings = _stamped_settings(tmp_path, monkeypatch, ["2026-05-01T10:00:00Z", "2026-05-02T10:00:00Z"])
+    settings.set_synced("hourly_rate", 20.0)
+
+    settings.apply_updates({"hourly_rate": 20.0})
+
+    assert settings.get_synced_doc()["hourly_rate"]["modified_at"] == "2026-05-01T10:00:00Z"
+
+
+def test_saving_an_unchanged_value_keeps_the_device_that_changed_it(tmp_path, monkeypatch):
+    settings = _stamped_settings(tmp_path, monkeypatch, ["2026-05-02T10:00:00Z"])
+    settings.apply_synced({"hourly_rate": {
+        "value": 20.0, "modified_at": "2026-05-01T10:00:00Z", "device_id": "B"}})
+
+    settings.set_synced("hourly_rate", 20.0)
+
+    assert settings.get_synced_doc()["hourly_rate"] == {
+        "value": 20.0, "modified_at": "2026-05-01T10:00:00Z", "device_id": "B"}
+
+
+def test_a_changed_synced_value_gets_a_new_stamp(tmp_path, monkeypatch):
+    settings = _stamped_settings(tmp_path, monkeypatch, ["2026-05-01T10:00:00Z", "2026-05-02T10:00:00Z"])
+    settings.set_synced("hourly_rate", 20.0)
+
+    settings.set_synced("hourly_rate", 21.0)
+
+    assert settings.get_synced_doc()["hourly_rate"]["modified_at"] == "2026-05-02T10:00:00Z"
+
+
+def test_an_untouched_default_is_not_stamped(tmp_path, monkeypatch):
+    settings = _stamped_settings(tmp_path, monkeypatch, ["2026-05-01T10:00:00Z"])
+
+    settings.set_synced("hourly_rate", DEFAULTS["hourly_rate"])
+
+    assert "hourly_rate" not in settings.get_synced_doc()
+
+
+def test_a_value_set_before_the_first_stamp_is_stamped_on_the_next_save(tmp_path, monkeypatch):
+    settings = _stamped_settings(tmp_path, monkeypatch, ["2026-05-01T10:00:00Z"])
+    settings.set("hourly_rate", 20.0)
+
+    settings.set_synced("hourly_rate", 20.0)
+
+    assert settings.get_synced_doc()["hourly_rate"]["modified_at"] == "2026-05-01T10:00:00Z"
+
+
+def test_going_back_to_the_default_without_a_stamp_is_a_change(tmp_path, monkeypatch):
+    settings = _stamped_settings(tmp_path, monkeypatch, ["2026-05-01T10:00:00Z"])
+    settings.set("hourly_rate", 20.0)
+
+    settings.set_synced("hourly_rate", DEFAULTS["hourly_rate"])
+
+    assert "hourly_rate" in settings.get_synced_doc()
+
+
+def test_saving_another_option_does_not_overwrite_a_newer_value_of_another_device(tmp_path, monkeypatch):
+    from src.sync import merge
+    settings = _stamped_settings(tmp_path, monkeypatch, ["2026-05-01T10:00:00Z"] + ["2026-05-03T10:00:00Z"] * 2)
+    settings.set_synced("hourly_rate", 20.0)
+    settings.apply_updates({"hourly_rate": 20.0, "workweek_only": True})   # Gerät B, ohne den Lohn anzufassen
+    remote = {"hourly_rate": {"value": 25.0, "modified_at": "2026-05-02T10:00:00Z", "device_id": "C"}}
+    doc = {"schema_version": 4, "entries": {}, "conflicts": [], "meta": {"gc_watermark": ""}}
+
+    merged = merge({**doc, "settings": settings.get_synced_doc()}, {**doc, "settings": remote},
+                   "2026-05-01T12:00:00Z")
+
+    assert merged["settings"]["hourly_rate"]["value"] == 25.0
+    assert merged["conflicts"] == []
+
+
+def test_resolving_a_conflict_stamps_even_the_value_that_already_applies(tmp_path, monkeypatch):
+    from src.conflicts_store import ConflictsStore
+    from src.storage import Storage
+    from src.sync import resolve_conflict
+    settings = _stamped_settings(tmp_path, monkeypatch, ["2026-05-01T10:00:00Z", "2026-05-03T10:00:00Z"])
+    settings.set_synced("hourly_rate", 20.0)
+    conflicts = ConflictsStore(str(tmp_path / "c.json"))
+    conflicts.save_all([{"id": "c1", "kind": "setting", "key": "hourly_rate", "candidates": [],
+                         "detected_at": "", "resolved": False, "resolution": None,
+                         "resolved_at": None, "resolved_by": None}])
+
+    resolve_conflict("c1", {"value": 20.0}, conflicts,
+                     Storage(str(tmp_path / "z.json"), device_id="A"), settings, device_id="A")
+
+    assert settings.get_synced_doc()["hourly_rate"]["modified_at"] == "2026-05-03T10:00:00Z"
+
+
+def test_saving_categories_stamps_the_default_times_with_them(tmp_path, monkeypatch):
+    """Beide gehören zusammen: getrennt gestempelt gewänne die Liste von einem Gerät und die Zeiten vom anderen."""
+    from src.dialogs.category_dialog import store_categories
+    settings = _stamped_settings(tmp_path, monkeypatch,
+                                 ["2026-05-01T10:00:00Z"] * 2 + ["2026-05-02T10:00:00Z"] * 2)
+    times = {"X": {"start": "08:00"}}
+    store_categories(settings, ["X"], times)
+
+    store_categories(settings, ["X", "Z"], times)
+
+    doc = settings.get_synced_doc()
+    assert doc["categories"]["modified_at"] == doc["category_times"]["modified_at"] == "2026-05-02T10:00:00Z"
