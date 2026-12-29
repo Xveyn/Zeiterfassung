@@ -209,6 +209,11 @@ jobs:
     # Build-Rechners. ubuntu-latest wurde 26.04 (glibc 2.42), und 1.29.0 startete unter Debian 13
     # und Ubuntu 24.04 nicht mehr (`GLIBC_2.42 not found`). Anheben nur bewusst, s. CLAUDE.md „Build“.
     runs-on: ubuntu-24.04
+    env:
+      # AppImageKit, Commit 5735cc5 (Build vom 2023-03-08). `continuous` ist ein veränderlicher Tag, und der
+      # Startteil des Werkzeugs steckt in jeder AppImage: ändert sich die Datei, bricht der Build ab. Eine neue
+      # Summe nur nach einem Pre-Release unter Linux eintragen (#696; Wechsel auf den Nachfolger: #697).
+      APPIMAGETOOL_SHA256: b90f4a8b18967545fda78a445b27680a1642f1ef9488ced28b65398f2be7add2
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -220,7 +225,8 @@ jobs:
           sudo apt-get install -y libfuse2 libcairo2-dev pkg-config
       - name: Install appimagetool
         run: |
-          curl -L -o appimagetool "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage"
+          curl -sSfL -o appimagetool "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage"
+          echo "${APPIMAGETOOL_SHA256}  appimagetool" | sha256sum -c -
           chmod +x appimagetool
           sudo mv appimagetool /usr/local/bin/
       - name: Install Python dependencies

@@ -13,11 +13,15 @@ WORKFLOWS = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workfl
 PINNED = "ubuntu-24.04"
 
 
-def _runner_of_job(workflow: str, job: str) -> str:
+def _job(workflow: str, job: str) -> str:
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
     block = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.M | re.S)
     assert block, f"Job {job} fehlt in {workflow}"
-    runner = re.search(r"^    runs-on:\s*(\S+)", block.group(1), re.M)
+    return block.group(1)
+
+
+def _runner_of_job(workflow: str, job: str) -> str:
+    runner = re.search(r"^    runs-on:\s*(\S+)", _job(workflow, job), re.M)
     assert runner, f"Job {job} in {workflow} ohne runs-on"
     return runner.group(1)
 
@@ -28,3 +32,14 @@ def test_release_builds_linux_on_a_pinned_ubuntu():
 
 def test_manual_build_uses_the_same_linux_image_as_the_release():
     assert _runner_of_job("build.yml", "build-linux") == PINNED
+
+
+def test_appimagetool_is_checked_against_a_pinned_sum_before_it_is_installed():
+    """Ein Teil von `appimagetool` (der Startteil) steckt in jeder AppImage, und die Adresse zeigt auf einen
+    veränderlichen Tag (#696)."""
+    job = _job("release.yml", "build-linux")
+    assert re.search(r"^      APPIMAGETOOL_SHA256: [0-9a-f]{64}$", job, re.M)
+    download = job.index("curl -sSfL -o appimagetool ")
+    check = job.index('echo "${APPIMAGETOOL_SHA256}  appimagetool" | sha256sum -c -')
+    install = job.index("sudo mv appimagetool")
+    assert download < check < install
