@@ -549,7 +549,10 @@ Minuten ist kein Inhalt).
   Weil der Merge `modified_at > last_pull_at` vergleicht und die beiden Seiten verschiedene Uhren
   haben, hebt `_phone_doc` die Stempel der gesendeten Tage auf `last_pull_at + 1 s` an (außer bei
   `excluded`): das Handy schickt nur Tage, die es seit dem Abgleich geändert hat, und bei einem
-  nachgehenden Handy ginge die Änderung sonst still gegen die Desktop-Version verloren.
+  nachgehenden Handy ginge die Änderung sonst still gegen die Desktop-Version verloren. Nach oben begrenzt er sie auf
+  die Empfangszeit des Desktops bzw. 1 s über dessen Stand, wenn der höchstens 15 Minuten voraus ist (Tage und
+  Einstellungen; die Untergrenze geht vor): bei vorgehender Handy-Uhr läge der
+  Stempel sonst hinter dem neuen `last_pull_at`, und die nächste Änderung ergäbe einen Konflikt „Handy gegen Handy“.
   **Notizen reisen additiv mit** (`PROTOCOL` bleibt 2; Format und Begründung: Wurzel-`CLAUDE.md`,
   `slot_notes.py`): `notiz` je Slot in der Antwort, auch in den Konflikt-Versionen, dazu die Fähigkeit
   `slot_notes: true`. Die Anfrage trägt `notiz` optional, aber je Tag an **allen** Slots oder an keinem;
@@ -591,9 +594,7 @@ Minuten ist kein Inhalt).
   `parse_settings` gegeneinander. Die Antwort berechnet `categories` und `defaults` **nach** dem Anwenden
   (`perform_sync(categories=None)`; die Route übergibt nichts mehr, sonst hätte sie den Stand vor dem Merge
   gebaut). Eine `per_day`-Kategorie, die das Handy unverändert zurückschickt, bleibt erhalten. Die PWA sendet
-  `settings` seit PR 2 (`pwa/CLAUDE.md`, „Einstellungen und Kategorien“). Geht die Handy-Uhr vor (Stempel bis 15 Minuten in der Zukunft sind
-  erlaubt), kann ein zweites Speichern kurz nach dem Abgleich einen Konflikt `setting` „Handy gegen Handy“
-  erzeugen; der neuere Stand gewinnt vorläufig, Daten gehen nicht verloren (bei Einträgen ist es dasselbe).
+  `settings` seit PR 2 (`pwa/CLAUDE.md`, „Einstellungen und Kategorien“).
   Die Antwort trägt `writable_settings` (Feature-Erkennung der PWA: nur wenn sie die Schlüssel nennt, bietet das Handy das Bearbeiten an).
   **Krankheitstage reisen additiv mit** (`sick`, `PROTOCOL` bleibt 2): `parse_request` prüft den Teil `sick` immer über
   `mobile_sick.parse_sick` (je Tag `{modified_at, deleted, minutes?}`, `minutes` 0–1440 oder fehlend, Datum 2000–2100,
