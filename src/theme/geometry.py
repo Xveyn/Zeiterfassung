@@ -1,18 +1,19 @@
 # src/theme/geometry.py
-"""Fenster-Geometrie und drei reine Funktionen.
+"""Fenster-Geometrie und reine Funktionen.
 
 `center_dialog_on_parent` ist der Geometrie-Teil, `workarea_for` die
 Arbeitsflächen-Ermittlung darunter (auch vom Einstellungen-Dialog genutzt),
 `pin_window_size` pinnt die Größe des Hauptfensters;
 `_stray_click_suppressed` (Streuklick-Guard), `_should_show_delete_button`
-(macOS-✕-Regel) und `scaled_window_fits` (passt die gewählte UI-Skalierung
-noch auf den Bildschirm?) sind Tk-freie Policy-Funktionen.
+(macOS-✕-Regel) sowie `scaled_window_height`/`scaled_window_fits` (passt die
+gewählte UI-Skalierung noch auf den Bildschirm?) sind Tk-freie Policy-Funktionen.
 """
 
 import logging
 import platform
 import time
 import tkinter as tk
+from typing import NamedTuple
 
 log = logging.getLogger(__name__)
 
@@ -137,38 +138,45 @@ def _should_show_delete_button(is_macos, has_entry, has_reservation,
                          or has_sick)
 
 
-# Aufschlag auf die Arbeitsfläche, bis zu dem eine Schätzung noch als passend
-# gilt. Die Schätzung unten ist proportional und liegt dadurch 0–5 % ZU HOCH
-# (die Zeilenhöhen des Kalenders runden pro Zeile ab). Ohne diesen Puffer
-# warnte die App bei 175 % auf einem 1080p-Schirm, wo es real passt —
-# gemessen 1018 px bei einer Arbeitsfläche von 1040 px.
-FIT_TOLERANCE = 1.05
+# Textzeilen in FONT, aus denen das Raster der Monatsansicht besteht: sechs Wochen mit je
+# `grid_renderer.PROBE_HEIGHT` Zeilen (ein Test hält beides zusammen).
+CALENDAR_TEXT_LINES = 24
 
 
-def scaled_window_fits(current_height, current_scale, new_scale,
-                       workarea_height):
-    """Schätzt die Fensterhöhe bei `new_scale` und ob sie auf den Bildschirm
-    passt. Returns `(geschätzte Höhe, passt)`.
+class LineHeights(NamedTuple):
+    """Zeilenhöhen (Pixel) der Schriften, die die Höhe des Hauptfensters bestimmen, bei
+    einem Skalierungsfaktor; `button_pad` ist der senkrechte Innenabstand der Fußzeilen-Knöpfe."""
+    text: int
+    bold: int
+    header: int
+    footer: int
+    button_pad: int
 
-    Das Hauptfenster ist `resizable(False, False)` und wird von
-    `grid_renderer.repin_geometry` ohne Blick auf die Bildschirmgröße
-    gepinnt; bei zu großer Skalierung ist die Fußzeile abgeschnitten. Der
-    Aufrufer (Einstellungen-Dialog) warnt daraufhin — verhindert wird nichts,
-    die Entscheidung gehört dem Nutzer und ist umkehrbar (das Zahnrad sitzt im
-    Header).
 
-    Geschätzt wird **proportional**: seit `fonts.px()` hängen Schrift und
-    Layout-Pixel am selben Faktor. Exakt wäre nur ein zweiter Aufbau der
-    gesamten UI — den Preis ist eine Warnung nicht wert.
+def _scaling_height(lines: LineHeights) -> int:
+    """Der Teil der Fensterhöhe (Monatsansicht), der mit der Skalierung wächst: Wochen,
+    Wochentagszeile, Kopf- und Fußzeile. Folgt dem Aufbau in `ui._build_header`/
+    `_build_footer` und `grid_renderer`; wer dort eine Zeile ergänzt, ergänzt sie hier."""
+    return (CALENDAR_TEXT_LINES * lines.text
+            + lines.bold
+            + max(lines.header, lines.bold)
+            + max(lines.footer, lines.text + 2 * lines.button_pad))
 
-    Ohne belastbare Eingaben (Fenster noch nicht gemappt, kaputter `ui_scale`,
-    Arbeitsfläche nicht ermittelbar) gibt es `(0, True)` zurück: keine Aussage,
-    also keine Warnung. Eine Warnung ins Blaue erschiene bei jedem Speichern
-    und wäre nach dem dritten Mal weggeklickt."""
-    if current_height <= 0 or current_scale <= 0 or workarea_height <= 0:
-        return 0, True
-    estimated = round(current_height * new_scale / current_scale)
-    return estimated, estimated <= workarea_height * FIT_TOLERANCE
+
+def scaled_window_height(month_height: int, current: LineHeights, new: LineHeights) -> int:
+    """Höhe des Hauptfensters in der Monatsansicht nach einem Wechsel der Skalierung.
+
+    Nicht proportional: Punktgrößen runden (#668). Der Rest der Höhe (Abstände, Ränder,
+    ein sichtbarer Banner) gilt als unverändert."""
+    return month_height + _scaling_height(new) - _scaling_height(current)
+
+
+def scaled_window_fits(needed_height: int, workarea_height: int) -> bool:
+    """Passt das Hauptfenster auf den Bildschirm? Ohne belastbare Eingaben `True`: eine
+    Warnung ins Blaue erschiene bei jedem Speichern und wäre bald weggeklickt."""
+    if needed_height <= 0 or workarea_height <= 0:
+        return True
+    return needed_height <= workarea_height
 
 
 def center_dialog_on_parent(dialog, parent):

@@ -143,3 +143,12 @@ def init_fonts(root, scale):
         except tk.TclError:
             continue  # nicht jede Plattform/Tk-Build kennt jeden Standard-Font
         f.configure(size=scaled_size(f.cget("size"), scale))
+
+
+def line_height(root, name, scale):
+    """Zeilenhöhe (Pixel), die der App-Font `name` bei `scale` hätte. Gemessen an einem
+    temporären Font, die benannten Fonts der laufenden Oberfläche bleiben unberührt."""
+    size, weight = _APP_FONTS[name]
+    probe = tkfont.Font(root=root, family=FONT_FAMILY,
+                        size=scaled_size(size, scale), weight=weight)
+    return probe.metrics("linespace")

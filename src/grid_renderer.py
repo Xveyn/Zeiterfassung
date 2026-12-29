@@ -37,7 +37,8 @@ from src.theme import (
 # Probe-Label-Geometrie zur Zellgrößen-Messung (aus ui.py übernommen).
 # HEIGHT=4: die Eintragszelle trägt drei Textzeilen (Tagnummer, brutto
 # start-end, Netto-Stunden) — bei 3 schnitt pack_propagate(False) die
-# Stunden-Zeile ab.
+# Stunden-Zeile ab. Die Skalierungswarnung rechnet mit dieser Zeilenzahl
+# (`theme/geometry.CALENDAR_TEXT_LINES`).
 PROBE_WIDTH_WIDE = 12
 PROBE_WIDTH_NARROW = 8
 PROBE_HEIGHT = 4
@@ -67,6 +68,7 @@ class GridRenderer:
         self._header_label = None
         self._footer_label = None
         self._fixed_width = None
+        self._view_heights = {}  # (Ansicht, Spalten) → Höhe ohne Banner
         self._suppress_geometry = False
         self._last_refresh_view = None
         self._last_refresh_columns = None
@@ -195,8 +197,8 @@ class GridRenderer:
     def measure_max_width(self, view_mode: str, year: int, month: int,
                           iso_year: int, current_week: int):
         """Pre-warm: rendert alle 4 (view × show_weekend)-Kombinationen einmal
-        in den versteckten Backbuffer und merkt die maximale reqwidth intern
-        (self._fixed_width). show_weekend wird über settings.override_in_memory
+        in den versteckten Backbuffer und merkt die maximale reqwidth
+        (self._fixed_width) und die Höhe je Ansicht (`month_height`). show_weekend wird über settings.override_in_memory
         temporär verstellt (kein Disk-Save, danach wiederhergestellt);
         _suppress_geometry verhindert den Resize während der Messung. Läuft vor
         mainloop()."""
@@ -210,6 +212,8 @@ class GridRenderer:
                         self._last_refresh_columns = None
                         self.refresh(view, year, month, iso_year, current_week)
                         self._root.update_idletasks()
+                        self._view_heights[(view, self._visible_day_count())] = (
+                            self._root.winfo_reqheight())
                         w = self._root.winfo_reqwidth()
                         if w > max_w:
                             max_w = w
@@ -219,6 +223,22 @@ class GridRenderer:
             self._last_refresh_columns = None
         self._fixed_width = max_w
         return max_w
+
+    def month_height(self):
+        """Höhe des Fensters in der Monatsansicht, auch wenn gerade die Woche offen ist
+        (sie ist viel niedriger, #668); 0 vor `measure_max_width`. Ein seither
+        eingeblendeter Banner zählt mit."""
+        if not self._view_heights:
+            return 0
+        extra = self._root.winfo_reqheight() - self._measured_height(self._view_mode)
+        return self._measured_height("month") + extra
+
+    def _measured_height(self, view):
+        """Gemerkte Höhe bei der sichtbaren Spaltenzahl; war beim Start `workweek_only`
+        an, sind nur fünf Spalten gemessen, dann gilt dieser Wert."""
+        heights = self._view_heights
+        return (heights.get((view, self._visible_day_count()))
+                or max(h for (v, _cols), h in heights.items() if v == view))
 
     def _visible_day_count(self):
         """Sichtbare Wochentag-Spalten (5 bei show_weekend=False, sonst 7).

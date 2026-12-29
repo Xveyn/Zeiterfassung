@@ -1115,8 +1115,7 @@ In den Hebel geht deshalb `systemfaktor × ui_scale` — `ui_scale` ist ein
 Faktor **obendrauf**, 100 % heißt „wie Windows". Wer vorher einen eigenen
 Wert hatte, sieht die App gleich groß wie zuvor (Windows hat dasselbe Produkt
 gestreckt), nur scharf; eine Migration gibt es deshalb nicht.
-`scaled_window_fits` bleibt unberührt, der Systemfaktor kürzt sich im
-Verhältnis alt/neu heraus. Drei Dinge daran:
+Die Skalierungswarnung rechnet mit demselben Produkt. Drei Dinge daran:
 
 - **`tk scaling` wird unter Windows auf 96 dpi festgenagelt**
   (`dpi.pin_tk_scaling`). In einem DPI-aware Prozess leitet Tk den Wert aus
@@ -1235,15 +1234,18 @@ skaliert außerdem Innenabstand, Einrückung und Abstand über `px()`.
 **Passt die Skalierung auf den Bildschirm?** Das Hauptfenster ist
 `resizable(False, False)` und wird von `grid_renderer.repin_geometry` auf seine
 angeforderte Größe gepinnt — die Bildschirmgröße sieht diese Funktion nie an.
-Bei 200 % wird das Fenster rund 1160 px hoch, auf einem 1080p-Schirm ist die
-Fußzeile damit abgeschnitten. Verhindert wird das **nicht**: der
-Einstellungen-Dialog schätzt beim Speichern über `theme.scaled_window_fits`,
+Unter Linux braucht die Monatsansicht bei 200 % rund 1000 px (bei 100 % 580), auf einem
+kleineren Schirm ist die Fußzeile damit abgeschnitten. Verhindert wird das **nicht**: der
+Einstellungen-Dialog rechnet beim Speichern über `theme.scaled_window_height`,
 ob die *größere* Skalierung noch passt, und fragt sonst nach. Die Entscheidung
 gehört dem Nutzer, und sie ist umkehrbar — das Zahnrad sitzt im Header, die
-Einstellungen bleiben also erreichbar. Die Schätzung ist proportional (seit
-`px()` strukturell richtig, aber 0–5 % zu hoch wegen der Zeilenhöhen-Rundung);
-`FIT_TOLERANCE` federt genau das ab, sonst warnte die App bei 175 % auf 1080p,
-wo es real passt.
+Einstellungen bleiben also erreichbar. Gerechnet wird **nicht proportional** (#668):
+Punktgrößen runden, eine Zeile wächst unter Linux von 100 auf 125 % nur von 17 auf 19 px.
+Deshalb misst `theme.line_height` die Zeilenhöhen der neuen Größe, und nur der
+Unterschied kommt auf die jetzige Höhe, immer die der Monatsansicht
+(`GridRenderer.month_height`), auch wenn die Woche offen ist. Wer Zeilen im
+Hauptfenster ergänzt, zieht `theme/geometry._scaling_height` nach. Einen
+Toleranzzuschlag gibt es nicht. Grenzen der Arbeitsfläche: `docs/known-limitations.md`.
 
 **Bewusst nicht skaliert:** die rund 450 `padx`/`pady` in `src/` (rund 350 davon in den Dialogen) und
 die 1-px-Ränder (`highlightthickness`). Rein optisch, mechanisch über die halbe

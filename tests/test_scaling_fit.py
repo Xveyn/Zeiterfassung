@@ -1,69 +1,69 @@
-"""Passt die gewählte UI-Skalierung noch auf den Bildschirm? (`scaled_window_fits`)
+"""Passt die gewählte UI-Skalierung noch auf den Bildschirm?
 
-Das Hauptfenster ist `resizable(False, False)` und wird von
-`grid_renderer.repin_geometry` stumpf auf seine angeforderte Größe gepinnt —
-ohne die Bildschirmgröße je anzusehen. Bei 200 % wird es rund 1160 px hoch;
-auf einem 1080p-Schirm (Arbeitsfläche ~1040 px) ist die Fußzeile mit
-„Arbeitszeiten senden“/„Export“/„Teilen“ damit abgeschnitten.
-
-Verhindert wird das nicht — gewarnt wird. Die Entscheidung bleibt beim Nutzer,
-und der Zustand ist umkehrbar: das Zahnrad sitzt im Header, die Einstellungen
-bleiben also erreichbar.
+Gerechnet wird aus den Zeilenhöhen der Schriften (#668): Punktgrößen runden, die
+Fensterhöhe wächst deshalb nicht proportional zum Faktor. Die Zahlen sind am echten
+Hauptfenster unter Linux gemessen (DejaVu Sans, Demo-Daten).
 """
+
+import ast
+import itertools
+import pathlib
 
 import pytest
 
-from src.theme.geometry import FIT_TOLERANCE, scaled_window_fits
+from src.grid_renderer import PROBE_HEIGHT
+from src.theme.geometry import (
+    CALENDAR_TEXT_LINES, LineHeights, scaled_window_fits, scaled_window_height,
+)
+
+# Faktor → (Höhe Monatsansicht, Zeilenhöhen)
+MEASURED = {
+    0.75: (467, LineHeights(text=13, bold=13, header=19, footer=15, button_pad=3)),
+    1.0: (580, LineHeights(text=17, bold=17, header=26, footer=19, button_pad=4)),
+    1.25: (640, LineHeights(text=19, bold=19, header=32, footer=24, button_pad=5)),
+    1.5: (778, LineHeights(text=24, bold=24, header=38, footer=29, button_pad=6)),
+    1.75: (916, LineHeights(text=29, bold=29, header=44, footer=33, button_pad=7)),
+    2.0: (1003, LineHeights(text=32, bold=32, header=51, footer=38, button_pad=8)),
+}
 
 
-def test_unveraenderte_skalierung_passt():
-    est, fits = scaled_window_fits(602, 1.0, 1.0, 1040)
-    assert (est, fits) == (602, True)
+@pytest.mark.parametrize("old,new", itertools.permutations(MEASURED, 2))
+def test_hoehe_trifft_die_messung_auf_den_pixel(old, new):
+    height, lines = MEASURED[old]
+    assert scaled_window_height(height, lines, MEASURED[new][1]) == MEASURED[new][0]
 
 
-def test_verkleinern_passt_immer():
-    _, fits = scaled_window_fits(1159, 2.0, 1.0, 1040)
-    assert fits
+def test_ein_banner_bleibt_als_aufschlag_erhalten():
+    height, lines = MEASURED[1.0]
+    assert scaled_window_height(height + 40, lines, MEASURED[2.0][1]) == 1003 + 40
 
 
-def test_verdoppeln_sprengt_1080p():
-    """Gemessen: 602 px bei 100 %, 1159 px bei 200 %. Die Schätzung liegt mit
-    1204 px etwas darüber — beide Male deutlich über der Arbeitsfläche."""
-    est, fits = scaled_window_fits(602, 1.0, 2.0, 1040)
-    assert est == 1204
-    assert not fits
+def test_kalenderzeilen_folgen_dem_raster():
+    """Sechs Wochen, je Zelle PROBE_HEIGHT Textzeilen. Wer das Raster ändert,
+    zieht die Rechnung nach."""
+    assert CALENDAR_TEXT_LINES == 6 * PROBE_HEIGHT
 
 
-def test_toleranz_verhindert_fehlalarm_bei_175_auf_1080p():
-    """Der Grund für FIT_TOLERANCE: die proportionale Schätzung liegt hier bei
-    1054 px, real sind es 1018 px — die Arbeitsfläche von 1040 px reicht also.
-    Ohne Toleranz warnte die App bei einer ganz gewöhnlichen Kombination."""
-    est, fits = scaled_window_fits(602, 1.0, 1.75, 1040)
-    assert est == 1054
-    assert fits
+def test_200_prozent_auf_1080p_warnt_nicht_mehr():
+    """Der Fall aus #668: proportional geschätzt waren es 1160 px."""
+    assert scaled_window_fits(1003, 1036)
 
 
-def test_toleranz_ist_kein_freibrief():
-    """Knapp über der Toleranz wird weiterhin gewarnt — sie federt die
-    Rundungsabweichung ab, nicht einen echten Überlauf."""
-    limit = round(1040 * FIT_TOLERANCE)
-    _, fits = scaled_window_fits(limit + 10, 1.0, 1.0, 1040)
-    assert not fits
+def test_grenze_ist_die_arbeitsflaeche_ohne_zuschlag():
+    assert scaled_window_fits(1036, 1036)
+    assert not scaled_window_fits(1037, 1036)
 
 
-def test_schaetzung_skaliert_proportional():
-    est, _ = scaled_window_fits(800, 1.25, 1.5, 4000)
-    assert est == 960
+@pytest.mark.parametrize("height,workarea", [(0, 1036), (-1, 1036), (1160, 0)])
+def test_unbrauchbare_eingaben_warnen_nicht(height, workarea):
+    """Ohne belastbare Zahlen gibt es keine Aussage, also keine Warnung."""
+    assert scaled_window_fits(height, workarea)
 
 
-@pytest.mark.parametrize("height,scale,workarea", [
-    (0, 1.0, 1040),      # Fenster noch nicht gemappt
-    (602, 0, 1040),      # kaputter ui_scale aus settings.json
-    (602, -1.0, 1040),
-    (602, 1.0, 0),       # Arbeitsfläche nicht ermittelbar
-])
-def test_unbrauchbare_eingaben_warnen_nicht(height, scale, workarea):
-    """Ohne belastbare Zahlen gibt es keine Aussage — und eine Warnung ins
-    Blaue wäre schlimmer als keine."""
-    est, fits = scaled_window_fits(height, scale, 2.0, workarea)
-    assert (est, fits) == (0, True)
+def test_app_reicht_die_monatshoehe_an_die_einstellungen():
+    tree = ast.parse((pathlib.Path(__file__).resolve().parent.parent
+                      / "src" / "ui.py").read_text(encoding="utf-8"))
+    call = next(n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                and getattr(n.func, "id", None) == "open_settings_dialog")
+    passed = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+    assert passed["month_height"] == "self._renderer.month_height"

@@ -565,6 +565,8 @@ class App:
             "Grobe Näherung, keine rechtliche Bewertung.",
         )
 
+    # Kopf- und Fußzeile bestimmen die Fensterhöhe mit: ändert sich ihre höchste Schrift,
+    # gehört `theme/geometry._scaling_height` nachgezogen.
     def _build_header(self):
         frame = tk.Frame(self.root, bg=BG)
         frame.pack(fill=tk.X, padx=10, pady=(10, 0))
@@ -767,6 +769,7 @@ class App:
             on_reservations_deleted=self._on_remote_calendar_data_changed,
             initial_tab=initial_tab,
             auto_updater=self._updates.auto_updater,
+            month_height=self._renderer.month_height,
             on_request_removal=self.remove_application,
         )
 

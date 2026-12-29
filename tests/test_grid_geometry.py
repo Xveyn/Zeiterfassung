@@ -11,6 +11,7 @@ minsize/maxsize, nie ueber `geometry()` (#666, Begruendung bei `pin_window_size`
 from unittest.mock import MagicMock
 
 from src.grid_renderer import GridRenderer
+from src.settings import Settings
 
 
 def _renderer_with_root(reqwidth, reqheight=400):
@@ -151,3 +152,58 @@ def test_week_header_width_between_clipping_and_old_excess():
     r.refresh("week", 2026, 12, 2026, 53)
 
     assert 27 <= header.config.call_args.kwargs["width"] < 32
+
+
+def _renderer_with_view_heights(monkeypatch, tmp_path):
+    """Ein Renderer, dessen root je Ansicht eine andere Höhe anfordert: Monat 580 px mit
+    und 572 px ohne Wochenende, Woche 192 px."""
+    r, root = _renderer_with_root(reqwidth=721)
+    r._settings = Settings(str(tmp_path / "settings.json"))
+
+    def fake_refresh(view, *_args):
+        r._view_mode = view
+        month = 580 if r._visible_day_count() == 7 else 572
+        root.winfo_reqheight.return_value = {"month": month, "week": 192}[view]
+
+    monkeypatch.setattr(r, "refresh", fake_refresh)
+    r.measure_max_width("month", 2026, 12, 2026, 53)
+    return r, root
+
+
+def test_month_height_is_known_in_the_week_view(monkeypatch, tmp_path):
+    """Die Skalierungswarnung prüft die Monatsansicht, auch wenn die Woche offen ist (#668)."""
+    r, _root = _renderer_with_view_heights(monkeypatch, tmp_path)
+    r.refresh("week")
+    assert r.month_height() == 580
+    r.refresh("month")
+    assert r.month_height() == 580
+
+
+def test_month_height_includes_a_visible_banner(monkeypatch, tmp_path):
+    r, root = _renderer_with_view_heights(monkeypatch, tmp_path)
+    r.refresh("week")
+    root.winfo_reqheight.return_value = 192 + 40
+    assert r.month_height() == 580 + 40
+
+
+def test_month_height_follows_the_visible_weekend(monkeypatch, tmp_path):
+    r, _root = _renderer_with_view_heights(monkeypatch, tmp_path)
+    r._settings.set("show_weekend", False)
+    r.refresh("week")
+    assert r.month_height() == 572
+
+
+def test_month_height_after_switching_off_workweek_only(monkeypatch, tmp_path):
+    """Mit `workweek_only` beim Start sind nur fünf Spalten gemessen."""
+    r, root = _renderer_with_root(reqwidth=721)
+    r._settings = Settings(str(tmp_path / "s.json"))
+    r._view_heights = {("month", 5): 572, ("week", 5): 192}
+    r._view_mode = "week"
+    root.winfo_reqheight.return_value = 192
+    assert r._visible_day_count() == 7
+    assert r.month_height() == 572
+
+
+def test_month_height_is_zero_before_the_measurement():
+    r, _root = _renderer_with_root(reqwidth=721)
+    assert r.month_height() == 0

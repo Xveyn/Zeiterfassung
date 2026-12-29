@@ -83,7 +83,9 @@ Rendering der Monats-/Wochenansicht inkl. Double-Buffer und Fenster-Geometrie.
   der Nutzer trägt später einen Lohn ein, wächst das Fenster einmalig auf die breite Variante
   und bleibt dort. Ohne Ratchet spränge es bei jedem Lohn-Ein/Aus zwischen schmal und breit
   (Test: `tests/test_grid_geometry.py`). Die Höhe ratcht bewusst nicht (Banner braucht beide
-  Richtungen).
+  Richtungen). `month_height()` liefert die Höhe der Monatsansicht auch bei offener Woche
+  (je Ansicht in `measure_max_width` gemerkt, ein Banner zählt mit); `App` reicht es dem
+  Einstellungen-Dialog für die Skalierungswarnung (#668).
 - **Slot-Reihenfolge (#520):** Zellenzeile (`_cell_time_text`: der erste Slot der Reihenfolge plus `+N`; passt sie nicht in die Zelle, die Kurzform `_cell_time_short` mit nur dessen Beginn plus `+N` — `_fit_time_line` wählt nach der tatsächlichen Breite, weil die Zelle mit dem Fenster wächst und das Fenster ohne Stundenlohn schmaler ist) und Tooltip zeigen die Slots über `slot_order.sorted_slots` im Modus `slot_order_mode` (`GridRenderer._slot_order`); der Löschen-Dialog (`ui._delete_options`) zeigt ebenso, seine Schlüssel tragen den Index der **gespeicherten** Liste. Bericht, PDF und Webhook bekommen den Modus als Parameter (`slot_order`), `send_task`/`export_dialog` lesen ihn aus den Einstellungen; der Handy-Abgleich nennt ihn in der Antwort (`mobile_sync.build_response`).
 - `_fmt_slot_line` ist `@staticmethod`; `App._delete_day` ruft es als
   `GridRenderer._fmt_slot_line(...)` (bleibt in App, nutzt aber den Renderer-Static).
@@ -946,7 +948,7 @@ Wert.
   dazu `px()` für Pixelangaben im Layout — s. Root-`CLAUDE.md`, „UI-Skalierung")
   → `widgets` (Widget-Fabriken, ttk-Styles); daneben `geometry`
   (`center_dialog_on_parent`, `workarea_for` + die Tk-freien Prädikate
-  `_stray_click_suppressed`/`_should_show_delete_button`/`scaled_window_fits`),
+  `_stray_click_suppressed`/`_should_show_delete_button`/`scaled_window_height`/`scaled_window_fits`),
   `chrome` (Win32-Fensterchrome, `create_dialog`, `take_modal_grab` als einziger Ort eines
   Grabs) mit der Tk-freien Grab-Kette in `grab_chain` (hängt an nichts; Regeln: Root-`CLAUDE.md`,
   „Dialog-Styling“) und
