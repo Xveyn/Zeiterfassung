@@ -219,7 +219,7 @@ def run_push_blocking(storage, settings, conflicts_store, base, timeout_seconds=
                 )
                 file_id = drive.find_sync_file(service)
                 # Push = download -> Guard -> Merge -> upload. drive.upload kennt
-                # kein File-level If-Match (ignoriert expected_etag), daher MUSS hier
+                # kein File-level If-Match (Begründung in dessen Docstring), daher MUSS hier
                 # das frische Remote-Doc gelesen und gemergt werden — sonst
                 # überschreibt der Push fremde oder neuere Stände blind (Datenverlust
                 # bzw. Clobber eines neueren Schemas während eines Rollouts).
@@ -329,7 +329,7 @@ def run_compaction_blocking(storage, settings, conflicts_store, base, timeout_se
                         remote_doc = json.loads(content)
                     except (json.JSONDecodeError, ValueError):
                         remote_doc = {"schema_version": 1}
-                    # Neueres Schema (>v3) auf dem FRISCH gepullten Doc: nicht
+                    # Neueres Schema auf dem FRISCH gepullten Doc: nicht
                     # mergen/überschreiben — Kompaktierung abbrechen.
                     if sync.remote_is_newer(remote_doc):
                         result.update({"ok": False, "reason": "newer_version"})

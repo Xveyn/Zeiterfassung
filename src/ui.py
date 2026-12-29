@@ -944,12 +944,12 @@ class App:
         restore_app_focus(self.root)
 
     def _marshal_to_ui(self, fn, force=False):
-        """Marshallt `fn` aus einem Daemon-Worker auf den Tk-Thread via
-        after(0) und verwirft den Aufruf still, falls das Fenster
+        """Marshallt `fn` aus einem Daemon-Worker auf den Tk-Thread (über die
+        `UiQueue`, s. src/CLAUDE.md, „Threading-Modell“) und verwirft den Aufruf still, falls das Fenster
         zwischenzeitlich geschlossen wurde.
 
         Hintergrund-Threads (Sync-Pull, Reconcile, Update-Check, Token-
-        Refresh) planen ihr Ergebnis per after(0). Schließt der Nutzer das
+        Refresh) legen ihr Ergebnis in die Queue. Schließt der Nutzer das
         Fenster, bevor der Callback feuert, läuft er gegen den zerstörten
         Tk-Interpreter -> "application has been destroyed" (TclError). Sowohl
         das Einplanen als auch das spätere Ausführen werden daher gegen

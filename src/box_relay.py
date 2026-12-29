@@ -35,9 +35,9 @@ def _request(secret: str, base_url: str) -> urllib.request.Request:
 
 def delete_box(secret: str, *, opener: Any = None, timeout: float = TIMEOUT_S,
                base_url: str = RELAY_URL) -> bool:
-    """Löscht die Box dieses Geheimnisses am Relay. `True` bei einer 2xx-Antwort **und** bei
-    `401`: dann kennt der Relay die Box nicht (mehr), der Zweck ist erfüllt. `False` bei allem
-    anderen (429, 5xx, offline, Zeitüberschreitung, Redirect). Ein Geheimnis in falscher Form
+    """Löscht die Box dieses Geheimnisses am Relay. `True` bei einer 2xx-Antwort (auch,
+    wenn es die Box nicht mehr gibt) **und** bei `401`: der Relay erkennt das Geheimnis nicht an, unter
+    ihm liegt also nichts, was ein weiterer Versuch löschen könnte. `False` bei allem anderen (429, 5xx, offline, Zeitüberschreitung, Redirect). Ein Geheimnis in falscher Form
     wird ohne Netzaufruf mit `False` abgewiesen. Wirft nie; blockiert, nur im Worker aufrufen."""
     if not isinstance(secret, str) or BOX_SECRET_RE.fullmatch(secret) is None:
         return False
@@ -47,7 +47,7 @@ def delete_box(secret: str, *, opener: Any = None, timeout: float = TIMEOUT_S,
             return 200 <= status < 300
     except urllib.error.HTTPError as error:
         if error.code == 401:
-            log.debug("Relay: Box war schon weg (HTTP 401)")
+            log.debug("Relay: Box-Geheimnis abgelehnt, nichts zu löschen (HTTP 401)")
             return True
         log.warning("Relay: Box nicht gelöscht (HTTP %s)", error.code)
     except Exception as error:

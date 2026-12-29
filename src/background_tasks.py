@@ -38,8 +38,8 @@ class BackgroundTaskRunner:
         self._calendar_active = calendar_active  # callable -> bool (Google-Kalender aktiv)
         self._storage = storage
         self._data_lock = data_lock                      # geteilter Store-RLock
-        # vacation_store: letzter Parameter mit Default — ui.py:112-113 ruft
-        # den Konstruktor POSITIONAL auf. Ein Einfügen "neben reservation_store"
+        # vacation_store: letzter Parameter mit Default — `App` übergibt die
+        # vorderen Argumente POSITIONAL. Ein Einfügen "neben reservation_store"
         # würde die nachfolgenden Positional-Args (calendar_active, storage)
         # stumm verschieben; kein Test fängt das ab, weil test_background_tasks.py
         # per **kw konstruiert (s. Docstring von run_calendar_reconcile).

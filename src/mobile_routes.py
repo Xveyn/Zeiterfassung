@@ -2,13 +2,13 @@
 # pyright: reportOptionalMemberAccess=true
 """Routen der Handy-Instanz (#221), Tk-frei und ohne Socket.
 
-Die zweite `ApiServer`-Instanz (LAN, Gerätetoken) liefert nur diese drei Routen:
-`POST /v1/pair` (öffentlich, solange ein Code aktiv ist), `GET /v1/ping` und
-`POST /v1/sync`. Auth, Host- und Origin-Tore und CORS macht der Server (`api_server`,
+Die zweite `ApiServer`-Instanz (LAN, Gerätetoken) liefert nur diese vier Routen:
+`POST /v1/pair` (öffentlich, solange ein Code aktiv ist), `GET /v1/ping`,
+`POST /v1/sync` und `POST /v1/unpair`. Auth, Host- und Origin-Tore und CORS macht der Server (`api_server`,
 `api_auth`); hier liegen Prüfer, Routing und Handler. Alle Pfade sind exakte
 Zeichenketten, keine kennt Query-Parameter.
 
-**Verschlüsselt (#249):** `/v1/pair` und `/v1/sync` tragen ihre Nutzdaten als Umschlag
+**Verschlüsselt (#249):** `/v1/pair`, `/v1/sync` und `/v1/unpair` tragen ihre Nutzdaten als Umschlag
 (`mobile_crypto`); Klartext ist `400 invalid_protocol`. Was **vor** dem Entschlüsseln
 entschieden wird (Tore, Token, Umschlagform, Code, Zähler), antwortet im Klartext und
 verrät nur den Grund; Fehler **nach** erfolgreichem Entschlüsseln gehen als Umschlag
@@ -18,9 +18,9 @@ jedem entschlüsselten Paket gespeichert, auch bei einem Folgefehler. Den Schlü
 solange er nicht geladen ist).
 
 Der Prüfer (`make_verifier`) läuft **vor** dem Handler und liest nur. Jede Folge
-„Datensatz lesen → ändern → speichern" (Koppeln, Abgleich samt Tokenerneuerung)
-läuft im Handler unter `ctx.devices_lock`, und der Abgleich liest den Datensatz
-dort neu: zwischen Prüfer und Handler kann ein Widerruf liegen.
+„Datensatz lesen → ändern → speichern" (Koppeln, Abgleich samt Tokenerneuerung, Abmeldung)
+läuft im Handler unter `ctx.devices_lock`, und Abgleich und Abmeldung lesen den
+Datensatz dort neu: zwischen Prüfer und Handler kann ein Widerruf liegen.
 Sperrreihenfolge: `devices_lock` → `sync_guard` → `data_lock`.
 """
 from __future__ import annotations

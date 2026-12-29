@@ -87,8 +87,8 @@ class SyncRequest:
     # {date: {slots, modified_at, deleted}} der Reservierungen; leer, wenn das Handy keine
     # sendet oder der Desktop sie nicht annimmt (`accept_reservations=False`).
     reservations: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # {key: {value, modified_at}} der Einstellungen, die das Handy setzen darf (`categories`,
-    # `category_times`); leer, wenn es keine sendet. Geprüft von `mobile_settings.parse_settings`.
+    # {key: {value, modified_at}} der Einstellungen, die das Handy setzen darf
+    # (`mobile_settings.SETTING_KEYS`); leer, wenn es keine sendet. Geprüft von `mobile_settings.parse_settings`.
     settings: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Das Relay-Geheimnis des Handys (Teil `push` der Anfrage, #331); `None`, wenn keins kam oder
     # es unbrauchbar war. Der Handler legt es beim Gerät ab, `perform_sync` fasst es nicht an.

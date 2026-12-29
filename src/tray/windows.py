@@ -33,16 +33,12 @@ class _PystrayBackend:
     on_show/on_quit). `visible` ist None (immer sichtbar) oder eine 0-arg-
     Funktion → Bool.
 
-    Plattform-Unterschied bei `visible`: Das win32-Backend baut das Popup-Menü
+    `visible` wirkt auf allen Plattformen live: Das win32-Backend baut das Popup-Menü
     bei jedem Rechtsklick neu, wertet die Callable also LIVE aus (ein Sync-
-    Eintrag erscheint/verschwindet sofort, wenn sich die Settings ändern). Das
-    macOS-Backend (NSStatusItem, kein `menuNeedsUpdate:`-Delegate) baut das Menü
-    dagegen nur EINMAL beim Tray-Start — dort ist `visible` ein Snapshot vom
-    Start-Zeitpunkt. Für uns unkritisch: Bei verstecktem Fenster sind die
-    Einstellungen nicht erreichbar, und das Icon wird ohnehin neu gebaut, wenn
-    der Minimieren-Schalter umgelegt wird. Das Linux-Backend wertet `visible`
-    wie Windows LIVE aus (dbusmenu `AboutToShow` vor jedem Öffnen, s.
-    tray.linux.MenuState.refresh).
+    Eintrag erscheint/verschwindet sofort, wenn sich die Settings ändern). macOS
+    und Linux bauen das Menü einmal und werten `visible` vor jedem Öffnen neu aus
+    (`menuNeedsUpdate_` im Delegate, tray/mac.py, bzw. dbusmenu `AboutToShow`,
+    s. tray.linux.MenuState.refresh).
     """
 
     def __init__(self, resource_path, on_show, on_quit, actions=None):

@@ -52,7 +52,7 @@ def atomic_write_json(path: str, obj: Any) -> None:
     weitergereicht: der Aufrufer soll den fehlgeschlagenen Save sehen, und die
     bestehende Zieldatei bleibt unangetastet.
 
-    `indent=2` ist bewusst fest verdrahtet: alle vier Stores schreiben
+    `indent=2` ist bewusst fest verdrahtet: alle Stores schreiben
     menschenlesbar (die Dateien liegen im Datenverzeichnis des Nutzers und
     werden im Support-Fall gelesen). Wer eine kompakte Variante braucht,
     ergänzt sie mit dem ersten echten Aufrufer.

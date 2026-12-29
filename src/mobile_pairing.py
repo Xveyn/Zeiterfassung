@@ -47,7 +47,7 @@ _MAX_RAW_CODE_LENGTH = 64
 
 
 def generate_code() -> str:
-    """Ein frischer Code in kanonischer Form (8 Zeichen, ohne Bindestrich)."""
+    """Ein frischer Code in kanonischer Form (`CODE_LENGTH` Zeichen, ohne Bindestrich)."""
     return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
 
 

@@ -76,8 +76,8 @@ class Storage:
                  lock: threading.RLock | None = None) -> None:
         self.filepath = filepath
         self.device_id = device_id
-        # Geteilter Daten-Lock (Audit H1/H2): main() injiziert EINEN RLock in
-        # alle vier Stores; ohne Injektion (Tests, Alt-Aufrufer) eigener Lock.
+        # Geteilter Daten-Lock (Audit H1/H2): main._start injiziert EINEN RLock in
+        # die sechs Daten-Stores; ohne Injektion (Tests, Alt-Aufrufer) eigener Lock.
         # _load()/Migration laufen vor dem Teilen (single-threaded Boot) —
         # bewusst ungelockt.
         self._lock = lock if lock is not None else threading.RLock()
