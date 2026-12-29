@@ -231,6 +231,25 @@ kein Dialog offen ist und nichts im Hintergrund läuft.
 Greift nur, wo `Xft.dpi` sich beim Monitorwechsel tatsächlich ändert; ohne
 gefundenes `Xft.dpi` beim Start (und unter Tk 9) bleibt der Check aus.
 
+## Skalierungswarnung: knappe Fälle bleiben unerkannt
+
+Die Warnung „Passt nicht auf den Bildschirm“ (Einstellungen → App) vergleicht die
+gerechnete Höhe des Fensterinhalts mit der Arbeitsfläche (#668):
+
+- **Unter Linux ist die Arbeitsfläche zu groß angesetzt.** Tk 8.6.16 meldet die
+  Bildschirmhöhe minus 30 px, ohne die Leiste des Desktops zu kennen. Die App fragt sie nicht
+  selbst ab: `_NET_WORKAREA` gilt nicht je Monitor. Neuere Tk-Stände werten sie selbst aus.
+- **Die Titelzeile zählt nicht mit**, auf keiner Plattform.
+- **Ein sichtbarer Banner** zählt mit seiner jetzigen Höhe, nicht mit der größeren.
+- **Die Monatshöhe schwankt um bis zu 12 px**: eine Woche mit einem leeren Tag ist 2 px höher
+  als eine ganz gefüllte. Bei offener Woche gilt der Monat, der beim Start gemessen wurde
+  (war dabei „Nur Werktage“ an, ohne das Wochenende).
+- **Nach einem Monitorwechsel bei laufender App (Linux)** rechnet die Warnung bis zum
+  Neustart mit der Systemskalierung und der Arbeitsfläche vom Start.
+
+Fehlen nur wenige Pixel, warnt die App deshalb nicht; nach einem Monitorwechsel kann sie
+auch deutlich danebenliegen.
+
 ## Windows und macOS: kein Hinweis beim Monitorwechsel
 
 Der Banner aus Xveyn#201 gibt es nur unter Linux.

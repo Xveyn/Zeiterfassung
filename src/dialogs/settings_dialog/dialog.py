@@ -20,7 +20,7 @@ from src.theme import (
 
 
 def open_settings_dialog(parent, settings, base_path, on_change, *,
-                         runner, auto_updater, conflicts_store=None,
+                         runner, auto_updater, month_height, conflicts_store=None,
                          storage=None,
                          reservation_store=None, on_request_restart=None,
                          data_lock=None, sync_guard=None, webhook_store=None,
@@ -46,6 +46,8 @@ def open_settings_dialog(parent, settings, base_path, on_change, *,
     Dialogs laufen über runner.run(fn, on_done) (Audit H5).
     auto_updater: der `auto_update.AutoUpdater` der App — derselbe, den ihr
     Start-Check benutzt, damit beide Auslöser einen Guard teilen (R9).
+    month_height: liefert die Höhe des Hauptfensters in der Monatsansicht, für die
+    Warnung vor einer zu großen Skalierung (`GridRenderer.month_height`).
     vacation_store/on_vacation_change: optional; sind sie gesetzt, erscheint
     im Arbeitszeit-Tab der Knopf „Urlaub verwalten".
     on_vacation_display_change: reines Neuzeichnen des Kalenders für die
@@ -120,6 +122,7 @@ def open_settings_dialog(parent, settings, base_path, on_change, *,
         dialog.destroy()
 
     app = AppTab(frames["app"], settings, dialog, parent, base_path,
+                 month_height=month_height,
                  storage=storage, reservation_store=reservation_store,
                  on_change=on_change, on_request_removal=_remove)
     updates_tab = UpdatesTab(frames["updates"], settings, runner, auto_updater)

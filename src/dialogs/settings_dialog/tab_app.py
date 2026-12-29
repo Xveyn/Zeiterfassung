@@ -24,8 +24,9 @@ from src.dialogs.settings_dialog.tab_rules import (
 from src.logging_setup import get_log_dir
 from src.platform_open import open_folder
 from src.theme import (
-    ACCENT, BG, CELL_BG, FONT, TEXT, TEXT_MUTED, Form, link_label, px,
-    scaled_window_fits, themed_askyesno, themed_showerror, themed_showinfo,
+    ACCENT, BG, CELL_BG, FONT, FONT_BOLD, FONT_FOOTER, FONT_HEADER, TEXT, TEXT_MUTED,
+    Form, LineHeights, current_scale, line_height, link_label, px, scaled_px,
+    scaled_window_fits, scaled_window_height, themed_askyesno, themed_showerror, themed_showinfo,
     workarea_for,
 )
 
@@ -34,9 +35,10 @@ class AppTab:
     """Baut den App-Tab; Tab-Schnittstelle für den `SaveCoordinator` (#132)."""
 
     def __init__(self, frame, settings, dialog, parent, base_path, *,
-                 storage=None, reservation_store=None, on_change=None,
+                 month_height, storage=None, reservation_store=None, on_change=None,
                  on_request_removal=None):
         self.frame = frame
+        self._month_height = month_height
         self._on_request_removal = on_request_removal
         self._storage = storage
         self._reservation_store = reservation_store
@@ -195,7 +197,7 @@ class AppTab:
         # ablehnt, soll keinen bereits umgeschalteten Autostart zurückbehalten.
         # Nur beim Vergrößern gefragt — wer herunterskaliert, kann nichts
         # verlieren.
-        if new_scale > old_scale and not self._scale_confirmed(old_scale, new_scale):
+        if new_scale > old_scale and not self._scale_confirmed(new_scale):
             return SaveOutcome(saved=False)
         # Autostart vor dem Schreiben: scheitert er, wird nichts gespeichert.
         new_autostart = updates["autostart"]
@@ -274,24 +276,37 @@ class AppTab:
             reservation_store=self._reservation_store,
         )
 
-    def _scale_confirmed(self, old_scale, new_scale):
+    def _line_heights(self, scale):
+        root = self._parent
+        return LineHeights(
+            text=line_height(root, FONT, scale),
+            bold=line_height(root, FONT_BOLD, scale),
+            header=line_height(root, FONT_HEADER, scale),
+            footer=line_height(root, FONT_FOOTER, scale),
+            button_pad=scaled_px(4, scale))  # pady von `secondary_button`
+
+    def _scale_confirmed(self, new_scale):
         """Passt die größere Skalierung auf den Bildschirm? Sonst fragen.
 
         Das Hauptfenster ist `resizable(False, False)` und wird auf seine
-        angeforderte Größe gepinnt — bei 200 % auf einem 1080p-Schirm ist die
+        angeforderte Größe gepinnt — ist es höher als der Bildschirm, ist die
         Fußzeile abgeschnitten. Verhindert wird nichts: die Entscheidung
         gehört dem Nutzer, und sie ist umkehrbar, weil das Zahnrad im Header
         sitzt."""
         _, wa_top, _, wa_bottom = workarea_for(self._parent)
         available = wa_bottom - wa_top
-        needed, fits = scaled_window_fits(
-            self._parent.winfo_height(), old_scale, new_scale, available)
-        if fits:
+        month_height = self._month_height()
+        # Derselbe Faktor, den `main._apply_ui_scaling` nach dem Neustart setzt
+        # (außer nach einem Monitorwechsel, s. docs/known-limitations.md).
+        needed = month_height and scaled_window_height(
+            month_height, self._line_heights(current_scale()),
+            self._line_heights(new_scale * dpi.system_scale()))
+        if scaled_window_fits(needed, available):
             return True
         return themed_askyesno(
             self._dialog, "Passt nicht auf den Bildschirm",
-            f"Bei {round(new_scale * 100)} % braucht das Fenster etwa "
-            f"{needed} Pixel Höhe — dein Bildschirm bietet "
+            f"Bei {round(new_scale * 100)} % braucht das Fenster in der Monatsansicht "
+            f"etwa {needed} Pixel Höhe — dein Bildschirm bietet "
             f"{available}.\n\nDie Fußzeile mit "
             "„Arbeitszeiten senden“, „Export“ und „Teilen“ wäre dann "
             "abgeschnitten. Die Einstellungen bleiben über das Zahnrad "
