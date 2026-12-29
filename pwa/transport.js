@@ -18,12 +18,13 @@ export class LanTransport {
     const headers = { Accept: 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body !== null) headers['Content-Type'] = 'application/json';
+    const signal = AbortSignal.timeout(this._timeoutMs);
     let response;
     try {
       response = await this._fetch(`${baseUrl(endpoint)}${path}`, {
         method, headers, body: body === null ? undefined : JSON.stringify(body),
         cache: 'no-store', credentials: 'omit',
-        signal: AbortSignal.timeout(this._timeoutMs),
+        signal,
         targetAddressSpace: 'local',
       });
     } catch (error) {
@@ -34,7 +35,9 @@ export class LanTransport {
       json = await response.json();
     } catch (error) {
       // Vollständig, aber kein JSON: der Statuscode entscheidet. Alles andere ist ein Abriss beim Lesen (#693).
-      if (!(error instanceof SyntaxError)) throw classifyNetworkError(error);
+      // Der Name, nicht `instanceof`: Safari wirft hier eine `DOMException` namens „SyntaxError“. Den Zeitablauf melden
+      // Firefox und Safari beim Lesen nur als Abbruch, den Grund kennt das Signal.
+      if (error?.name !== 'SyntaxError') throw classifyNetworkError(signal.aborted ? signal.reason : error);
     }
     return { status: response.status, json };
   }
