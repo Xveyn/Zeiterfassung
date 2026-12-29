@@ -155,8 +155,8 @@ def test_week_header_width_between_clipping_and_old_excess():
 
 
 def _renderer_with_view_heights(monkeypatch, tmp_path):
-    """Ein Renderer, dessen root je Ansicht eine andere Höhe anfordert: Monat 580 px mit
-    und 572 px ohne Wochenende, Woche 192 px."""
+    """Ein Renderer, dessen root je Ansicht eine andere Höhe anfordert (gesetzte
+    Werte): Monat 580 px mit und 572 px ohne Wochenende, Woche 192 px."""
     r, root = _renderer_with_root(reqwidth=721)
     r._settings = Settings(str(tmp_path / "settings.json"))
 
@@ -207,3 +207,38 @@ def test_month_height_after_switching_off_workweek_only(monkeypatch, tmp_path):
 def test_month_height_is_zero_before_the_measurement():
     r, _root = _renderer_with_root(reqwidth=721)
     assert r.month_height() == 0
+
+
+def test_all_cell_types_request_the_same_size(monkeypatch):
+    """Sonst hängt die Zeilenhöhe davon ab, welche Tage gefüllt sind, und das Fenster
+    passt nach dem Blättern nicht mehr (#691). Tk zählt den Rand der gefüllten
+    Zellen nicht zur angeforderten Größe, ein Ausgleich dafür wäre falsch."""
+    from src import grid_renderer
+    monkeypatch.setattr(grid_renderer, "tk", MagicMock())
+    monkeypatch.setattr(GridRenderer, "_fit_time_line", lambda *a: None)
+    r, _root = _renderer_with_root(reqwidth=721)
+    size = (90, 72)
+    entry = {"slots": [{"start": "08:00", "end": "12:00", "pause": 0, "kategorie": ""}]}
+
+    def requested(build):
+        frame = grid_renderer.tk.Frame.return_value
+        frame.reset_mock()
+        build()
+        options = {}
+        for call in frame.config.call_args_list:
+            options.update(call.kwargs)
+        return options["width"], options["height"]
+
+    day = "2026-12-29"
+    sizes = {
+        "leer": requested(lambda: r._build_empty_cell(None, day, "29", False, size)),
+        "eintrag": requested(lambda: r._build_entry_cell(
+            None, day, "29", entry, False, 4, cell_size=size)),
+        "urlaub": requested(lambda: r._build_vacation_cell(
+            None, day, "29", 480, 4, cell_size=size)),
+        "krank": requested(lambda: r._build_sick_cell(
+            None, day, "29", 480, 4, cell_size=size)),
+        "feiertag": requested(lambda: r._build_holiday_cell(
+            None, "29", "Neujahr", 12, lambda: None, cell_size=size)),
+    }
+    assert sizes == dict.fromkeys(sizes, size)

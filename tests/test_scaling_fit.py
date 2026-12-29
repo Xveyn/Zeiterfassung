@@ -22,12 +22,12 @@ from src.theme.geometry import (
 
 # Faktor → (Höhe Monatsansicht, Zeilenhöhen)
 MEASURED = {
-    0.75: (467, LineHeights(text=13, bold=13, header=19, footer=15, button_pad=3)),
-    1.0: (580, LineHeights(text=17, bold=17, header=26, footer=19, button_pad=4)),
-    1.25: (640, LineHeights(text=19, bold=19, header=32, footer=24, button_pad=5)),
-    1.5: (778, LineHeights(text=24, bold=24, header=38, footer=29, button_pad=6)),
-    1.75: (916, LineHeights(text=29, bold=29, header=44, footer=33, button_pad=7)),
-    2.0: (1003, LineHeights(text=32, bold=32, header=51, footer=38, button_pad=8)),
+    0.75: (457, LineHeights(text=13, bold=13, header=19, footer=15, button_pad=3)),
+    1.0: (570, LineHeights(text=17, bold=17, header=26, footer=19, button_pad=4)),
+    1.25: (630, LineHeights(text=19, bold=19, header=32, footer=24, button_pad=5)),
+    1.5: (768, LineHeights(text=24, bold=24, header=38, footer=29, button_pad=6)),
+    1.75: (906, LineHeights(text=29, bold=29, header=44, footer=33, button_pad=7)),
+    2.0: (993, LineHeights(text=32, bold=32, header=51, footer=38, button_pad=8)),
 }
 
 
@@ -39,7 +39,7 @@ def test_hoehe_trifft_die_messung_auf_den_pixel(old, new):
 
 def test_ein_banner_bleibt_als_aufschlag_erhalten():
     height, lines = MEASURED[1.0]
-    assert scaled_window_height(height + 40, lines, MEASURED[2.0][1]) == 1003 + 40
+    assert scaled_window_height(height + 40, lines, MEASURED[2.0][1]) == 993 + 40
 
 
 def test_kalenderzeilen_folgen_dem_raster():
@@ -77,14 +77,14 @@ def test_200_prozent_auf_1080p_warnt_nicht_mehr(monkeypatch):
 
 
 def test_warnung_nennt_die_gerechnete_hoehe(monkeypatch):
-    [text] = _ask(monkeypatch, running=1.0, new_scale=2.0, system=1.0, workarea=1000)
-    assert "Bei 200 %" in text and "1003 Pixel" in text and "1000." in text
+    [text] = _ask(monkeypatch, running=1.0, new_scale=2.0, system=1.0, workarea=990)
+    assert "Bei 200 %" in text and "993 Pixel" in text and "990." in text
 
 
 def test_systemskalierung_geht_in_die_rechnung_ein(monkeypatch):
     """Regler 100 → 160 % bei Systemskalierung 125 %: der Gesamtfaktor wird 2,0."""
     [text] = _ask(monkeypatch, running=1.25, new_scale=1.6, system=1.25, workarea=900)
-    assert "Bei 160 %" in text and "1003 Pixel" in text
+    assert "Bei 160 %" in text and "993 Pixel" in text
 
 
 def test_knopfabstand_ist_der_von_secondary_button():

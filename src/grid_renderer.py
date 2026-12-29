@@ -649,20 +649,13 @@ class GridRenderer:
         bg = WEEKEND_BG if is_weekend else CELL_BG
         hover_bg = WEEKEND_BG_HOVER if is_weekend else CELL_BG_HOVER
         fg = WEEKEND_FG if is_weekend else TEXT
-        # Pixel-fixiert auf dieselbe Außengröße wie Entry-/Holiday-Zellen, damit
-        # die per sticky="nsew"+weight gestreckten Spalten unabhängig vom Inhalt
-        # gleich breit bleiben.
-        # Breite OHNE Aufschlag: die reqwidth muss exakt der der gefüllten Zellen
-        # entsprechen (die mit width=cell_size[0]+highlightthickness=1 gebaut
-        # werden). Tk zählt den 1-px-Highlight-Rand hier NICHT zur reqwidth, also
-        # ist deren reqwidth ebenfalls cell_size[0]. Ein früher gesetztes +2
-        # machte leere Spalten 2 px breiter als Eintragsspalten — in der
-        # Wochenansicht (1 Zelle pro Spalte) verschob das die Spaltenbreiten
-        # gegenüber der Monatsansicht (dort mittelt sich der Unterschied über die
-        # 6 Zeilen weg). Höhe +2 kompensiert den Rand der gefüllten Zellen
-        # vertikal und betrifft die Spaltenbreite nicht.
+        # Pixel-fixiert auf genau die Größe der gefüllten Zellen, ohne Aufschlag für
+        # deren Rand: Tk zählt ihn nicht zur angeforderten Größe. Jede Abweichung
+        # verschöbe in der Breite die Spalten der Wochenansicht und machte in der
+        # Höhe die Zeilen je nach Füllung verschieden hoch, sodass das Fenster nach
+        # dem Blättern nicht mehr passt (#691).
         cell = tk.Frame(parent, bg=bg, cursor="hand2")
-        cell.config(width=cell_size[0], height=cell_size[1] + 2)
+        cell.config(width=cell_size[0], height=cell_size[1])
         cell.pack_propagate(False)
         day_lbl = tk.Label(
             cell, text=day_text, font=FONT, bg=bg, fg=fg, cursor="hand2",
