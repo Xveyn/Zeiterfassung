@@ -907,9 +907,9 @@ den Desktop (Desktop-Seite: #311, `src/CLAUDE.md`).
   dem letzten Abgleich geändert, entsteht ein Konflikt `kind: "setting"`, den
   nur der Desktop-Dialog löst; die Antwort trägt ihn nicht, die PWA zeigt keinen.
 - **Zwei Uhren.** Geht die Handy-Uhr vor (Stempel bis 15 Minuten in der Zukunft
-  sind erlaubt), kann ein zweites Speichern kurz nach dem Abgleich einen
-  Konflikt „Handy gegen Handy“ erzeugen; der neuere Stand gewinnt vorläufig,
-  Daten gehen nicht verloren (wie bei den Tagen).
+  sind erlaubt), begrenzt der Desktop den Stempel auf seine Empfangszeit (wie bei
+  den Tagen); ältere Desktops tun das nicht und melden beim zweiten Speichern kurz
+  nach dem Abgleich einen Konflikt „Handy gegen Handy“.
 
 ## Benachrichtigungen (#331)
 

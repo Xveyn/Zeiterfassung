@@ -60,6 +60,9 @@ setzt halbwegs synchrone Uhren voraus: geht die Uhr eines Geräts deutlich vor,
 gewinnen seine Änderungen, auch wenn sie in Wahrheit älter sind; geht sie nach,
 verliert es. Bei den üblichen, per NTP gestellten Uhren ist das
 vernachlässigbar; ein Gerät mit falsch gestellter Uhr ist die bekannte Grenze.
+Kennt das Gerät den früheren Stand schon und geht seine Uhr höchstens 15 Minuten nach,
+gewinnt bei Arbeitszeiten trotzdem die spätere Änderung: ihr Stempel liegt dann eine
+Sekunde über dem früheren. Einen unnötigen Konflikt kann es dabei weiterhin geben.
 
 Ändern zwei Geräte denselben Tag **in derselben Sekunde** unterschiedlich,
 gewinnt vorläufig der Stand mit der größeren Geräte-ID (danach entscheidet der
@@ -983,6 +986,15 @@ für Fragen: `docs/datenschutz.md` (die Web-App verlinkt es im Koppel-Bildschirm
   installierten Web-App, der Desktop unter macOS (#421; Windows und Linux sind bestätigt),
   Chrome auf Android über den Relay. Firefox auf Android ist geprüft: Koppeln, Abgleich und Push
   (2026-11-09).
+
+## Reservierungen im Google Kalender: bekannte Grenzen
+
+- **Je Tag gilt der neuere Stand, nicht je Reservierung.** Trägst du auf Gerät B eine weitere
+  Reservierung an einem Tag ein und löschst danach auf Gerät A, das sie noch nicht kennt, eine andere
+  Reservierung desselben Tages, gewinnt der Tag von A: die neue Reservierung verschwindet auch auf B.
+- **Eine Änderung während eines laufenden Abgleichs** gilt beim nächsten Abgleich als schon bekannt.
+  Wurde der Termin derselben Reservierung zugleich im Kalender gelöscht, entfällt sie samt Änderung.
+  Das Zeitfenster sind die Sekunden des Abgleichs.
 
 ## Slot-Notizen (#519): bekannte Grenzen
 

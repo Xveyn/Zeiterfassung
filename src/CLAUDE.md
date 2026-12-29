@@ -358,7 +358,10 @@ Minuten ist kein Inhalt).
   `apply_merge` **rollen den Speicher zurück**, wenn das Schreiben auf die Platte scheitert:
   sonst läuft der Speicher dem Stand der Platte voraus, ein Retry hält den Tag für gespeichert
   (die API-Idempotenz-Abkürzung), und jeder spätere Save schriebe den ungeschriebenen Stand
-  unbemerkt mit.
+  unbemerkt mit. Sie stempeln mit „jetzt“, mindestens aber eine Sekunde über dem bisherigen Stand des Tages,
+  solange der höchstens 15 Minuten voraus ist (`_change_stamp`, `MAX_CLOCK_LEAD`): bei nachgehender Uhr verlöre die
+  spätere Änderung sonst gegen die frühere eines anderen Geräts. `sync.resolve_conflict` übernimmt den geschriebenen
+  Stempel als `resolved_at`, beide müssen gleich sein.
   **Beschädigte Dateien** (Handbearbeitung, ein fremdes Sync-Doc): `_load` quarantäniert ein
   Top-Level, das kein Objekt ist, wie unparsebar und startet leer; Einträge ohne Objektform und
   Slot-Listen mit Nicht-Objekten werden nach einer Sicherung (`json_store.backup_corrupt`,
@@ -403,8 +406,15 @@ Minuten ist kein Inhalt).
   Einen Tag mit Slots, aber ohne Termin im Kalender, verwirft der Abgleich nur, wenn einer seiner Slots schon eine
   Termin-ID trägt und sein Stempel nicht über dem letzten Abgleich liegt (`reservations_sync._merge_one_date`, Fall 4,
   #657): ohne ID kennt er keinen Termin, der dort gelöscht worden sein könnte, und lief der letzte Abgleich mit
-  vorgehender Uhr, läge sonst jede neue Reservierung unter dem Watermark.
-  `settings.py` — Einstellungen mit Defaults.
+  vorgehender Uhr, läge sonst jede neue Reservierung unter dem Watermark. Dieselbe Regel gilt je Slot (Fall 5): fehlt
+  der Termin eines schon übertragenen Slots, während ein anderer Slot des Tages seinen findet, entfällt der Slot, wenn
+  der Tag seit dem letzten Abgleich unverändert ist; sonst wird der Termin neu angelegt. Ohne sie legte ein Gerät den
+  Termin eines gelöschten Slots neu an, das andere löschte ihn wieder, endlos. Ein in Google auf einen anderen Tag
+  verschobener Termin zieht mit um, auch wenn der neue Tag lokal neuer ist (`_moved_event_ids`).
+  `settings.py` — Einstellungen mit Defaults. `set_synced` stempelt nur einen geänderten Wert (oder einen vom Standard
+  abweichenden ohne Stempel): der Dialog speichert alle Werte eines Tabs, und ein neuer Stempel ohne Änderung überschriebe
+  still die neuere Änderung eines anderen Geräts. `sync.resolve_conflict` stempelt immer (`restamp=True`), ebenso der
+  Kategorien-Dialog (`store_categories`): Liste und Zeiten gehören zusammen.
   **Beschädigte Dateien der übrigen drei Stores (#486)** reparieren `ReservationStore`, `VacationStore`
   und `SickStore` beim Laden über denselben `LoadRepair` (Sicherung, Zurückschreiben, Hinweis; eine
   unbrauchbare Datei kommt in Quarantäne). Anders als bei `Storage` werden die Werte schon
@@ -543,7 +553,10 @@ Minuten ist kein Inhalt).
   Weil der Merge `modified_at > last_pull_at` vergleicht und die beiden Seiten verschiedene Uhren
   haben, hebt `_phone_doc` die Stempel der gesendeten Tage auf `last_pull_at + 1 s` an (außer bei
   `excluded`): das Handy schickt nur Tage, die es seit dem Abgleich geändert hat, und bei einem
-  nachgehenden Handy ginge die Änderung sonst still gegen die Desktop-Version verloren.
+  nachgehenden Handy ginge die Änderung sonst still gegen die Desktop-Version verloren. Nach oben begrenzt er sie auf
+  die Empfangszeit des Desktops bzw. 1 s über dessen Stand, wenn der höchstens 15 Minuten voraus ist (Tage und
+  Einstellungen; die Untergrenze geht vor): bei vorgehender Handy-Uhr läge der
+  Stempel sonst hinter dem neuen `last_pull_at`, und die nächste Änderung ergäbe einen Konflikt „Handy gegen Handy“.
   **Notizen reisen additiv mit** (`PROTOCOL` bleibt 2; Format und Begründung: Wurzel-`CLAUDE.md`,
   `slot_notes.py`): `notiz` je Slot in der Antwort, auch in den Konflikt-Versionen, dazu die Fähigkeit
   `slot_notes: true`. Die Anfrage trägt `notiz` optional, aber je Tag an **allen** Slots oder an keinem;
@@ -585,9 +598,7 @@ Minuten ist kein Inhalt).
   `parse_settings` gegeneinander. Die Antwort berechnet `categories` und `defaults` **nach** dem Anwenden
   (`perform_sync(categories=None)`; die Route übergibt nichts mehr, sonst hätte sie den Stand vor dem Merge
   gebaut). Eine `per_day`-Kategorie, die das Handy unverändert zurückschickt, bleibt erhalten. Die PWA sendet
-  `settings` seit PR 2 (`pwa/CLAUDE.md`, „Einstellungen und Kategorien“). Geht die Handy-Uhr vor (Stempel bis 15 Minuten in der Zukunft sind
-  erlaubt), kann ein zweites Speichern kurz nach dem Abgleich einen Konflikt `setting` „Handy gegen Handy“
-  erzeugen; der neuere Stand gewinnt vorläufig, Daten gehen nicht verloren (bei Einträgen ist es dasselbe).
+  `settings` seit PR 2 (`pwa/CLAUDE.md`, „Einstellungen und Kategorien“).
   Die Antwort trägt `writable_settings` (Feature-Erkennung der PWA: nur wenn sie die Schlüssel nennt, bietet das Handy das Bearbeiten an).
   **Krankheitstage reisen additiv mit** (`sick`, `PROTOCOL` bleibt 2): `parse_request` prüft den Teil `sick` immer über
   `mobile_sick.parse_sick` (je Tag `{modified_at, deleted, minutes?}`, `minutes` 0–1440 oder fehlend, Datum 2000–2100,
@@ -732,7 +743,9 @@ Minuten ist kein Inhalt).
   genau einen Zweck: beim Merge ein veraltetes Save eines anderen Geräts zu
   schlagen. Er wird auf drei Wegen wieder los — und nur auf diesen:
   1. **Kompaktierung** (`compact_local` via `sync_runtime.run_compaction_blocking`) —
-     setzt das `gc_watermark` und strippt settled Tombstones lokal wie remote.
+     setzt das `gc_watermark` und strippt settled Tombstones remote wie lokal, in dieser Reihenfolge:
+     `compact_doc` baut das Doc ohne Schreibzugriff, erst nach gelungenem Upload räumt `compact_local` auf
+     (sonst gingen bei einem gescheiterten Upload noch nicht übertragene Löschungen verloren).
      Der einzige Weg für Geräte, die am Sync teilnehmen; der Button hängt
      deshalb an „hat je gesynct", nicht an `sync_enabled` (sonst säßen
      Abschalter dauerhaft auf ihren Tombstones).

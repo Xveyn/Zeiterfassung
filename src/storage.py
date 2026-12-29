@@ -8,8 +8,8 @@ import threading
 from typing import Any
 
 from src.json_store import LoadRepair, RepairNotice, atomic_write_json, has_surrogate, scrub_surrogates
-from src.slot_notes import effective_slots, has_key, notes_from_slots, notes_of, with_notes
-from src.time_utils import utc_now_iso
+from src.slot_notes import bump_stamp, effective_slots, has_key, notes_from_slots, notes_of, with_notes
+from src.time_utils import is_utc_stamp, utc_now_iso
 
 # JSON-getragene Records (Audit N8): ein Slot {start, end, pause, kategorie};
 # ein Entry {slots, modified_at, device_id, deleted}, dazu `notes` ({start: Notiz}),
@@ -24,6 +24,10 @@ log = logging.getLogger(__name__)
 
 # Eine Pause über einen ganzen Tag hinaus ist kein Wert, sondern Müll.
 MAX_PAUSE_MINUTES = 24 * 60
+
+# So weit darf der bisherige Stempel eines Tages vorausliegen, damit eine Änderung ihn überbietet
+# (dieselbe Spanne wie `mobile_sync.CLOCK_SKEW_LIMIT`).
+MAX_CLOCK_LEAD = datetime.timedelta(minutes=15)
 
 
 def _normalize_slot(slot: Slot) -> Slot:
@@ -69,6 +73,23 @@ def sanitize_slot(slot: Any) -> Slot | None:
         "kategorie": kategorie if isinstance(kategorie, str) else "",
     })
     return clean
+
+
+def _change_stamp(previous: Any, now: str) -> str:
+    """Stempel einer Änderung: `now`, mindestens aber eine Sekunde über dem bisherigen Stand
+    des Tages, solange der höchstens `MAX_CLOCK_LEAD` voraus ist. Sonst verlöre die spätere
+    Änderung, wenn die eigene Uhr gegenüber dem anderen Gerät nachgeht.
+
+    Die Grenze fehlt bei den Reservierungen (`reservations._change_stamp`) und ist hier nötig:
+    ein weit vorausliegender Stempel bliebe sonst über jede Änderung hinweg erhalten, und jede
+    Änderung am Handy meldete bis dahin einen falschen Konflikt."""
+    stamp = previous.get("modified_at") if isinstance(previous, dict) else None
+    if not isinstance(stamp, str) or not is_utc_stamp(stamp) or not is_utc_stamp(now):
+        return now
+    limit = datetime.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") + MAX_CLOCK_LEAD
+    if stamp > limit.strftime("%Y-%m-%dT%H:%M:%SZ"):
+        return now
+    return max(now, bump_stamp(stamp) or "")
 
 
 class Storage:
@@ -276,7 +297,8 @@ class Storage:
         gespeicherter Tag müssen im Schlüssel übereinstimmen)."""
         with self._lock:
             previous = self._data.get(date_str)
-            self._data[date_str] = self._live_entry(slots, previous, utc_now_iso(),
+            self._data[date_str] = self._live_entry(slots, previous,
+                                                    _change_stamp(previous, utc_now_iso()),
                                                     notes_known)
             try:
                 self._save_to_disk()
@@ -298,7 +320,7 @@ class Storage:
             previous = self._data[date_str]
             tombstone: Entry = {
                 "slots": [],
-                "modified_at": utc_now_iso(),
+                "modified_at": _change_stamp(previous, utc_now_iso()),
                 "device_id": self.device_id,
                 "deleted": True,
             }
@@ -348,8 +370,9 @@ class Storage:
             previous_data = dict(self._data)
             now = utc_now_iso()
             for date_str, payload in updates.items():
+                previous = self._data.get(date_str)
                 self._data[date_str] = self._live_entry(
-                    payload.get("slots", []), self._data.get(date_str), now
+                    payload.get("slots", []), previous, _change_stamp(previous, now)
                 )
             try:
                 self._save_to_disk()

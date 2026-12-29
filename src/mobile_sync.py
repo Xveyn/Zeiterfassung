@@ -42,6 +42,7 @@ from src.reservations import reservations_active
 from src.sick_plan import normalize_basis, prefill
 from src.slot_order import DEFAULT_MODE, normalize_mode
 from src.settings import WEEKDAY_KEYS
+from src.slot_notes import bump_stamp
 from src.storage import sanitize_slot
 
 if TYPE_CHECKING:
@@ -489,7 +490,8 @@ def _stamp_floor(changed_since: str) -> str:
 def _phone_doc(request: SyncRequest, device_id: str, device_name: str, now: str,
                changed_since: str = "",
                desktop_entries: Mapping[str, Any] | None = None,
-               sick: Mapping[str, SickDay] | None = None) -> dict[str, Any]:
+               sick: Mapping[str, SickDay] | None = None,
+               desktop_settings: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Das Handy als `local` des Merges: nur die geschickten Tage, die Geräte-ID aus
     dem Token. So wirkt die Self-Heal-Regel (`excluded`) für das Handy richtig.
 
@@ -500,7 +502,11 @@ def _phone_doc(request: SyncRequest, device_id: str, device_name: str, now: str,
     nachgehenden Handy läge der Stempel vor `last_pull_at`, und die Änderung verlöre
     still gegen die Desktop-Version, ohne Konflikt. Deshalb wird der Stempel auf
     `last_pull_at + 1 s` angehoben (innerhalb der erlaubten 15 Minuten Abweichung).
-    Die Einstellungen bekommen denselben angehobenen Stempel.
+    Nach oben begrenzt ihn die Empfangszeit `now`: geht die Uhr des Handys vor, läge der
+    Stempel sonst hinter dem Zeitpunkt dieses Abgleichs, und die nächste Änderung am Handy
+    ergäbe einen Konflikt mit sich selbst. Liegt der Stand des Desktops selbst voraus
+    (höchstens `CLOCK_SKEW_LIMIT`), darf das Handy ihn um 1 s überbieten: es stempelt
+    absichtlich darüber. Die Untergrenze geht vor. Für die Einstellungen gilt dasselbe.
 
     Den Schlüssel `notes` richtet `_notes_key_like_desktop` am Desktop-Eintrag aus
     (`desktop_entries`): ein Tag, der nie eine Notiz hatte, bleibt ohne `notes`.
@@ -508,15 +514,23 @@ def _phone_doc(request: SyncRequest, device_id: str, device_name: str, now: str,
     `sick` sind die fertigen Datensätze aus `mobile_sick.phone_records` (Stempel schon
     angehoben); der Bereich steht nur mit Tagen im Doc."""
     floor = _stamp_floor(changed_since)
+
+    latest = mobile_pairing.shift(now, CLOCK_SKEW_LIMIT)
+
+    def stamp(modified_at: str, desktop: object) -> str:
+        known = desktop.get("modified_at") if isinstance(desktop, Mapping) else None
+        above = bump_stamp(known) if isinstance(known, str) and known <= latest else None
+        return max(min(modified_at, max(now, above or "")), floor)
+
     doc: dict[str, Any] = {
         "schema_version": sync.SCHEMA_VERSION,
         "entries": {
             date: {**_notes_key_like_desktop(entry, (desktop_entries or {}).get(date)),
-                   "modified_at": max(entry["modified_at"], floor), "device_id": device_id}
+                   "modified_at": stamp(entry["modified_at"], (desktop_entries or {}).get(date)), "device_id": device_id}
             for date, entry in request.entries.items()
         },
         "settings": {
-            key: {"value": payload["value"], "modified_at": max(payload["modified_at"], floor),
+            key: {"value": payload["value"], "modified_at": stamp(payload["modified_at"], (desktop_settings or {}).get(key)),
                   "device_id": device_id}
             for key, payload in request.settings.items()
         },
@@ -603,7 +617,7 @@ def perform_sync(request: SyncRequest, *, device_id: str, device_name: str,
     `vacation_store` braucht nur die Vorbelegung fehlender Minuten. `capacity` geht an
     `build_response` (Relay: Obergrenze der Antwort, `None` im LAN).
 
-    Idempotent: derselbe Request liefert dasselbe Ergebnis (der Merge ist es, und
+    Idempotent: derselbe Request ergibt dieselben Werte und Konflikte (der Merge ist es, und
     `merge` dedupliziert gleichwertige offene Konflikte)."""
     if sync_guard is not None and not sync_guard.acquire(blocking=False):
         raise SyncError(503, "busy", "Ein anderer Abgleich läuft gerade. Bitte später erneut versuchen.")
@@ -621,7 +635,7 @@ def perform_sync(request: SyncRequest, *, device_id: str, device_name: str,
                                                sick_store=sick_store)
             watermark = (desktop_doc.get("meta") or {}).get("gc_watermark") or ""
             excluded = bool(last_pull_at) and last_pull_at < watermark
-            # Bei `excluded` bleiben die Stempel unangetastet: die Self-Heal-Regel
+            # Bei `excluded` werden die Stempel nicht angehoben: die Self-Heal-Regel
             # vergleicht sie mit dem Watermark und soll alte Tage nicht wiederbeleben.
             changed_since = "" if excluded else last_pull_at
             phone_sick = (_phone_sick(request, sick_store=sick_store, storage=storage,
@@ -630,7 +644,8 @@ def perform_sync(request: SyncRequest, *, device_id: str, device_name: str,
                                       floor=_stamp_floor(changed_since), today=today)
                           if sick_store is not None and request.sick else None)
             phone_doc = _phone_doc(request, device_id, device_name, now, changed_since,
-                                   desktop_entries=desktop_doc.get("entries"), sick=phone_sick)
+                                   desktop_entries=desktop_doc.get("entries"), sick=phone_sick,
+                                   desktop_settings=desktop_doc.get("settings"))
             merged = sync.merge(phone_doc, desktop_doc, last_pull_at)
             if phone_sick:
                 merged["sick"] = mobile_sick.keep_phone_deletions(

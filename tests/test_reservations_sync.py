@@ -1,3 +1,5 @@
+import pytest
+
 from src.reservations_sync import merge_reservations
 
 
@@ -144,9 +146,6 @@ def test_local_wins_equal_values_no_update():
         "2026-05-19T00:00:00Z")
     assert res["plan"]["update"] == []
     assert res["merged"]["2026-06-01"]["slots"][0]["gcal_event_id"] == "ev1"
-
-
-import pytest
 
 
 @pytest.mark.parametrize("bad", [None, "30", 30.0, True, -5])
@@ -657,3 +656,150 @@ def test_a_clipped_event_with_a_pause_is_not_written_back(hours):
 
     assert imported["merged"]["2026-06-01"]["slots"][0]["pause"] == 0
     assert again["plan"] == {"create": [], "update": [], "delete": []}
+
+
+# --- Ein im Kalender gelöschter Termin eines Tages mit mehreren Slots ---
+
+_TWO = [("09:00", "12:00", "ev1"), ("13:00", "17:00", "ev2")]
+
+
+def _two_slots(modified_at="2026-05-10T10:00:00Z", extra=()):
+    return _local(slots=[_lslot(a, b, event_id=e) for a, b, e in _TWO] + list(extra),
+                  modified_at=modified_at)
+
+
+def test_a_slot_whose_event_is_gone_is_dropped_when_the_day_is_unchanged():
+    res = merge_reservations({"2026-06-01": _two_slots()},
+                             [_remote(start="09:00", end="12:00", event_id="ev1",
+                                      modified_at="2026-05-10T10:00:00Z")],
+                             "2026-05-19T00:00:00Z")
+    assert [s["gcal_event_id"] for s in res["merged"]["2026-06-01"]["slots"]] == ["ev1"]
+    assert res["plan"] == {"create": [], "update": [], "delete": []}
+
+
+def test_a_slot_whose_event_is_gone_is_created_again_when_the_day_changed_since():
+    res = merge_reservations({"2026-06-01": _two_slots("2026-05-20T10:00:00Z")},
+                             [_remote(start="09:00", end="12:00", event_id="ev1",
+                                      modified_at="2026-05-10T10:00:00Z")],
+                             "2026-05-19T00:00:00Z")
+    assert len(res["merged"]["2026-06-01"]["slots"]) == 2
+    assert [c["slot_index"] for c in res["plan"]["create"]] == [1]
+
+
+def test_a_slot_never_pushed_stays_and_its_create_points_at_the_shortened_list():
+    """Der entfallene Slot steht davor: der Index im Plan meint die Liste, die gespeichert wird."""
+    res = merge_reservations(
+        {"2026-06-01": _two_slots(extra=[_lslot("18:00", "19:00")])},
+        [_remote(start="13:00", end="17:00", event_id="ev2", modified_at="2026-05-10T10:00:00Z")],
+        "2026-05-19T00:00:00Z")
+    slots = res["merged"]["2026-06-01"]["slots"]
+    assert [s["start"] for s in slots] == ["13:00", "18:00"]
+    assert [c["slot_index"] for c in res["plan"]["create"]] == [1]
+
+
+def test_without_any_matching_event_nothing_is_dropped():
+    """Kein Slot findet seinen Termin: das spricht nicht für eine einzelne Löschung."""
+    res = merge_reservations({"2026-06-01": _two_slots()},
+                             [_remote(event_id="fremd", modified_at="2026-05-10T10:00:00Z")],
+                             "2026-05-19T00:00:00Z")
+    assert len(res["merged"]["2026-06-01"]["slots"]) == 2
+    assert [c["slot_index"] for c in res["plan"]["create"]] == [0, 1]
+
+
+@pytest.mark.parametrize("keep", [0, 1], ids=["last-slot-deleted", "first-slot-deleted"])
+def test_two_desktops_agree_on_a_deleted_slot_without_ping_pong(tmp_path, monkeypatch, keep):
+    from src import gcal, reservations, reservations_sync
+    from src.reservations import ReservationStore
+    from src.settings import Settings
+
+    clock = [0]
+
+    def now():
+        clock[0] += 1
+        return f"2026-05-20T10:{clock[0]:02d}:00Z"
+
+    monkeypatch.setattr(reservations, "utc_now_iso", now)
+    monkeypatch.setattr(reservations_sync, "utc_now_iso", now)
+    events, calls = {}, []
+
+    def put(event_id, date, start, end, kategorie, modified_at, pause):
+        events[event_id] = {"date": date, "start": start, "end": end, "kategorie": kategorie,
+                            "modified_at": modified_at, "event_id": event_id, "pause": pause}
+        return event_id
+
+    monkeypatch.setattr(gcal, "list_app_events", lambda s, c: [dict(e) for e in events.values()])
+    monkeypatch.setattr(gcal, "create_event",
+                        lambda s, c, *a: calls.append("create") or put(f"ev{len(calls)}", *a))
+    monkeypatch.setattr(gcal, "update_event",
+                        lambda s, c, event_id, *a: calls.append("update") or put(event_id, *a))
+    monkeypatch.setattr(gcal, "delete_event",
+                        lambda s, c, event_id: calls.append("delete") or events.pop(event_id, None))
+    desks = [(ReservationStore(str(tmp_path / f"r{i}.json")), Settings(str(tmp_path / f"s{i}.json")))
+             for i in (1, 2)]
+
+    def reconcile(desk):
+        reservations_sync.reconcile_reservations(object(), "cal", *desk)
+
+    slots = [{"start": "09:00", "end": "12:00", "kategorie": ""},
+             {"start": "13:00", "end": "17:00", "kategorie": ""}]
+    a, b = desks
+    a[0].save("2026-06-01", slots)
+    reconcile(a)
+    reconcile(b)
+    a[0].save("2026-06-01", [slots[keep]])
+
+    for _ in range(2):
+        reconcile(a)
+        reconcile(b)
+    settled = len(calls)
+    reconcile(a)
+    reconcile(b)
+
+    assert len(calls) == settled
+    assert [e["start"] for e in events.values()] == [slots[keep]["start"]]
+    for store, _settings in desks:
+        assert [s["start"] for s in store.get("2026-06-01")["slots"]] == [slots[keep]["start"]]
+
+
+def test_an_event_moved_to_a_day_with_a_newer_reservation_moves_the_slot():
+    """In Google verschoben: der Slot verlässt seinen Tag und kommt am neuen an, statt zu verschwinden."""
+    res = merge_reservations(
+        {"2026-06-01": _two_slots(),
+         "2026-06-02": _local(slots=[_lslot("08:00", "09:00", event_id="ev3")],
+                              modified_at="2026-05-12T10:00:00Z")},
+        [_remote(start="09:00", end="12:00", event_id="ev1", modified_at="2026-05-10T10:00:00Z"),
+         _remote("2026-06-02", "08:00", "09:00", event_id="ev3", modified_at="2026-05-12T10:00:00Z"),
+         _remote("2026-06-02", "13:00", "17:00", event_id="ev2", modified_at="2026-05-10T10:00:00Z")],
+        "2026-05-19T00:00:00Z")
+    assert [s["gcal_event_id"] for s in res["merged"]["2026-06-01"]["slots"]] == ["ev1"]
+    assert [s["gcal_event_id"] for s in res["merged"]["2026-06-02"]["slots"]] == ["ev3", "ev2"]
+    assert res["plan"] == {"create": [], "update": [], "delete": []}
+    assert res["imported_dates"] == ["2026-06-02"]
+
+
+def test_a_move_is_undone_when_the_old_day_changed_since():
+    """Der alte Tag legt den Termin neu an; der verschobene fällt weg, sonst stünde er doppelt da."""
+    res = merge_reservations(
+        {"2026-06-01": _two_slots("2026-05-20T10:00:00Z"),
+         "2026-06-02": _local(slots=[_lslot("08:00", "09:00", event_id="ev3")],
+                              modified_at="2026-05-12T10:00:00Z")},
+        [_remote(start="09:00", end="12:00", event_id="ev1", modified_at="2026-05-10T10:00:00Z"),
+         _remote("2026-06-02", "08:00", "09:00", event_id="ev3", modified_at="2026-05-12T10:00:00Z"),
+         _remote("2026-06-02", "13:00", "17:00", event_id="ev2", modified_at="2026-05-10T10:00:00Z")],
+        "2026-05-19T00:00:00Z")
+    assert [c["date"] for c in res["plan"]["create"]] == ["2026-06-01"]
+    assert res["plan"]["delete"] == [{"event_id": "ev2"}]
+
+
+def test_two_events_swapped_between_days_swap_the_slots():
+    """Kein Slot findet seinen Termin am eigenen Tag, aber beide an einem anderen: verschoben, nicht gelöscht."""
+    old = "2026-05-10T10:00:00Z"
+    res = merge_reservations(
+        {"2026-06-01": _local(slots=[_lslot("09:00", "12:00", event_id="ev1")], modified_at=old),
+         "2026-06-02": _local(slots=[_lslot("13:00", "17:00", event_id="ev2")], modified_at=old)},
+        [_remote("2026-06-02", "09:00", "12:00", event_id="ev1", modified_at=old),
+         _remote("2026-06-01", "13:00", "17:00", event_id="ev2", modified_at=old)],
+        "2026-05-19T00:00:00Z")
+    assert {d: [s["gcal_event_id"] for s in e["slots"]] for d, e in res["merged"].items()} == {
+        "2026-06-01": ["ev2"], "2026-06-02": ["ev1"]}
+    assert res["plan"] == {"create": [], "update": [], "delete": []}

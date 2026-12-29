@@ -590,6 +590,23 @@ def apply_merged_doc(merged_doc: Doc, storage: Storage, settings: Settings,
     settings.set_many(updates)
 
 
+def compact_doc(doc: Doc, now: str) -> Doc:
+    """Das Sync-Doc, wie es nach `compact_local(…, now)` aus den Stores entstünde, ohne sie
+    anzufassen: Watermark gesetzt, erledigte Tombstones und Konflikte entfernt. So steht der
+    kompaktierte Stand in Drive, bevor lokal eine Löschmarke fällt. Flache Kopie."""
+    out = {
+        **doc,
+        "entries": {k: v for k, v in doc["entries"].items() if not _is_settled_entry(v, now)},
+        "conflicts": [c for c in doc["conflicts"] if not _is_settled_conflict(c, now)],
+        "meta": {**doc["meta"], "gc_watermark": now},
+    }
+    sick = {k: v for k, v in (doc.get("sick") or {}).items() if not _is_settled_entry(v, now)}
+    out.pop("sick", None)
+    if sick:
+        out["sick"] = sick
+    return out
+
+
 def compact_local(storage: Storage, settings: Settings,
                   conflicts_store: ConflictsStore, now: str,
                   sick_store: SickStore | None = None) -> None:
@@ -866,10 +883,14 @@ def resolve_conflict(conflict_id: str, chosen_value: dict[str, Any],
             # Merge den Tag aus der Auflösung und höbe ihn auf jedem Gerät an.
             resolution.pop(slot_notes.ENTRY_KEY, None)
             written = storage.get_all_raw().get(key)
+            if written is not None:
+                # Tag und Auflösung tragen denselben Stempel (`_resolve_entry`); `Storage` hebt
+                # ihn über den bisherigen Stand des Tages an.
+                target["resolved_at"] = written["modified_at"]
             if written is not None and slot_notes.has_key(written):
                 resolution[slot_notes.ENTRY_KEY] = (
                     {} if written.get("deleted") else slot_notes.notes_of(written))
         elif target["kind"] == "setting":
-            settings.set_synced(target["key"], chosen_value.get("value"))
+            settings.set_synced(target["key"], chosen_value.get("value"), restamp=True)
 
         conflicts_store.save_all(all_conflicts)

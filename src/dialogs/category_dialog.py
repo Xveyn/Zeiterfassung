@@ -83,6 +83,13 @@ def collect_categories(rows):
     return categories, category_times
 
 
+def store_categories(settings, categories, category_times):
+    """Speichert beide Schlüssel mit neuem Stempel, auch wenn sich nur einer ändert: getrennt
+    gestempelt gewänne im Sync die Liste vom einen und die Zeiten vom anderen Gerät."""
+    settings.set_synced("categories", categories, restamp=True)
+    settings.set_synced("category_times", category_times, restamp=True)
+
+
 def rows_changed(rows, baseline):
     """Würde Speichern etwas ändern? `baseline` ist das Ergebnis von
     `collect_categories` beim Öffnen. Verglichen wird, was gespeichert würde:
@@ -452,8 +459,7 @@ def open_category_dialog(parent, settings, on_change=None):
                 return
 
         cats, times = collect_categories(raw)
-        settings.set_synced("categories", cats)
-        settings.set_synced("category_times", times)
+        store_categories(settings, cats, times)
         if on_change is not None:
             on_change()
         dialog.destroy()

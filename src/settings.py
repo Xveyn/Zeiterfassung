@@ -452,18 +452,27 @@ class Settings:
                 else:
                     self._data.pop(key, None)
 
-    def set_synced(self, key: str, value: Any) -> None:
-        """Setzt einen whitelisted Sync-Key und stempelt Per-Field-Metadaten.
-        Außerhalb der Whitelist verhält sich wie ein normales set()."""
+    def set_synced(self, key: str, value: Any, *, restamp: bool = False) -> None:
+        """Setzt einen whitelisted Sync-Key und stempelt ihn, wenn sich der Wert ändert.
+        Außerhalb der Whitelist verhält sich wie ein normales set().
+
+        Der Einstellungen-Dialog speichert alle Werte eines Tabs: ein neuer Stempel ohne
+        Änderung überschriebe still die neuere Änderung eines anderen Geräts. Ein Wert ohne
+        Stempel bekommt ihn auch unverändert, sobald er vom Standard abweicht, sonst reiste er
+        nie mit. `restamp` stempelt immer (Auflösen eines Konflikts, Kategorien samt ihren Zeiten)."""
         if key not in SYNCED_SETTING_KEYS:
             self.set(key, value)
             return
         with self._lock:
+            default = DEFAULTS.get(key)
+            changed = self._data.get(key, default) != value
+            unstamped = key not in self._synced_meta and value != default
             self._data[key] = value
-            self._synced_meta[key] = {
-                "modified_at": utc_now_iso(),
-                "device_id": self.device_id_for_sync,
-            }
+            if restamp or changed or unstamped:
+                self._synced_meta[key] = {
+                    "modified_at": utc_now_iso(),
+                    "device_id": self.device_id_for_sync,
+                }
             self._save_to_disk()
 
     def apply_updates(self, updates: dict[str, Any]) -> None:

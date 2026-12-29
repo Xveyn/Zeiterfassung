@@ -1738,3 +1738,85 @@ def test_sick_days_never_reach_the_log(env, sick_store, caplog):
 
     assert "2026-10-05" not in caplog.text and "2026-10-06" not in caplog.text
     assert "301" not in caplog.text and "450" not in caplog.text
+
+
+# --- Stempel des Handys nie nach der Uhr des Desktops ---
+
+LATER = "2026-10-08T12:00:20Z"
+_EARLY = {"start": "07:00", "end": "11:00", "pause": 0, "kategorie": ""}
+
+
+def test_two_edits_from_a_phone_clock_slightly_ahead_are_no_conflict_with_itself(env):
+    run(env, {"2026-10-07": day(modified_at="2026-10-08T12:00:05Z")})
+    run(env, {"2026-10-07": day(slots=(_EARLY,), modified_at="2026-10-08T12:00:25Z")},
+        last_pull_at=NOW, now=LATER)
+
+    assert env.conflicts.get_all() == []
+    stored = env.storage.get_all_raw()["2026-10-07"]
+    assert stored["slots"][0]["start"] == "07:00" and stored["modified_at"] == LATER
+
+
+def test_two_category_edits_from_a_phone_clock_slightly_ahead_are_no_conflict(env):
+    run_settings(env, {"categories": setting(["A"], modified_at="2026-10-08T12:00:05Z")})
+    run_settings(env, {"categories": setting(["B"], modified_at="2026-10-08T12:00:25Z")},
+                 last_pull_at=NOW, now=LATER)
+
+    assert env.conflicts.get_all() == []
+    assert env.settings.get("categories") == ["B"]
+
+
+def test_a_change_on_both_sides_stays_a_conflict_with_a_phone_clock_ahead(env):
+    run(env, {"2026-10-07": day(modified_at="2026-10-08T12:00:05Z")})
+    put_desktop(env, "2026-10-07", modified_at="2026-10-08T12:00:10Z",
+                slots=({"start": "09:00", "end": "13:00", "pause": 0, "kategorie": ""},))
+    edit = {"2026-10-07": day(slots=(_EARLY,), modified_at="2026-10-08T12:00:25Z")}
+
+    run(env, edit, last_pull_at=NOW, now=LATER)
+    assert [c["key"] for c in env.conflicts.get_all()] == ["2026-10-07"]
+
+    # Antwort verloren: das Handy schickt denselben Tag noch einmal.
+    run(env, edit, last_pull_at=LATER, now="2026-10-08T12:00:40Z")
+    assert len(env.conflicts.get_all()) == 1
+
+
+def test_an_edit_in_the_second_of_the_last_pull_still_lies_after_it(env):
+    put_desktop(env, "2026-10-07", modified_at="2026-10-08T11:00:00Z")
+    run(env, {"2026-10-07": day(slots=(_EARLY,), modified_at=NOW)}, last_pull_at=NOW)
+
+    assert env.conflicts.get_all() == []
+    assert env.storage.get("2026-10-07")["slots"][0]["start"] == "07:00"
+
+
+def test_an_edit_above_a_desktop_day_with_a_stamp_ahead_still_wins(env):
+    """Das Handy überbietet den abgeholten Stempel bewusst (F + 1 s); die Obergrenze lässt das zu."""
+    put_desktop(env, "2026-10-07", modified_at="2026-10-08T12:05:00Z")
+    run(env, {"2026-10-07": day(slots=(_EARLY,), modified_at="2026-10-08T12:05:01Z")}, last_pull_at=NOW, now=LATER)
+
+    assert env.storage.get("2026-10-07")["slots"][0]["start"] == "07:00"
+
+
+def test_a_setting_above_a_desktop_value_with_a_stamp_ahead_still_wins(env):
+    desktop_setting(env, "categories", ["Alt"], "2026-10-08T12:05:00Z")
+    run_settings(env, {"categories": setting(["Neu"], modified_at="2026-10-08T12:05:01Z")},
+                 last_pull_at=NOW, now=LATER)
+
+    assert env.settings.get("categories") == ["Neu"]
+
+
+def test_a_repeated_request_with_the_same_last_pull_adds_no_second_conflict(env):
+    """`413 response_too_large`: angewendet, aber `last_pull_at` bleibt stehen. Der Desktop gewinnt."""
+    put_desktop(env, "2026-10-07", modified_at="2026-10-08T12:05:00Z")
+    edit = {"2026-10-07": day(slots=(_EARLY,), modified_at="2026-10-08T12:04:00Z")}
+    run(env, edit, last_pull_at=NOW, now=LATER)
+    run(env, edit, last_pull_at=NOW, now="2026-10-08T12:00:40Z")
+
+    assert len(env.conflicts.get_all()) == 1
+
+
+@pytest.mark.parametrize("desktop_stamp", ["2026-10-08T12:16:00Z", "", "kaputt"])
+def test_an_unusable_desktop_stamp_does_not_lift_the_ceiling(env, desktop_stamp):
+    doc = mobile_sync._phone_doc(
+        mobile_sync.parse_request(body({"2026-10-07": day(modified_at="2026-10-08T12:00:05Z")}), now=NOW),
+        PHONE, "Pixel", NOW, desktop_entries={"2026-10-07": {"slots": [], "modified_at": desktop_stamp}})
+
+    assert doc["entries"]["2026-10-07"]["modified_at"] == NOW

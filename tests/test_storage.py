@@ -276,3 +276,59 @@ def test_a_working_save_after_a_failed_one_succeeds(tmp_storage, monkeypatch):
     tmp_storage.save("2026-05-15", [_slot("08:00", "12:00")])
     assert tmp_storage.get("2026-05-14") is None
     assert tmp_storage.get("2026-05-15") is not None
+
+
+# --- Die spätere Änderung an einem Tag gewinnt auch bei nachgehender Uhr ---
+
+_DAY = "2026-06-09"
+_WORK = {"start": "09:00", "end": "17:00", "pause": 0, "kategorie": ""}
+
+
+def _day_stamped(tmp_path, monkeypatch, previous, now="2026-06-09T12:00:00Z"):
+    monkeypatch.setattr("src.storage.utc_now_iso", lambda: now)
+    storage = Storage(str(tmp_path / "clock.json"), device_id="A")
+    storage.apply_merge({_DAY: {"slots": [dict(_WORK)], "modified_at": previous,
+                                "device_id": "B", "deleted": False}})
+    return storage
+
+
+_WRITES = pytest.mark.parametrize("write", [
+    pytest.param(lambda s: s.save(_DAY, [dict(_WORK)]), id="save"),
+    pytest.param(lambda s: s.delete(_DAY), id="delete"),
+    pytest.param(lambda s: s.save_many({_DAY: {"slots": [dict(_WORK)]}}), id="save_many"),
+])
+
+
+@_WRITES
+def test_a_change_is_stamped_above_a_day_from_a_clock_slightly_ahead(tmp_path, monkeypatch, write):
+    storage = _day_stamped(tmp_path, monkeypatch, "2026-06-09T12:15:00Z")
+    write(storage)
+    assert storage.get_all_raw()[_DAY]["modified_at"] == "2026-06-09T12:15:01Z"
+
+
+@_WRITES
+@pytest.mark.parametrize("previous", ["2026-06-09T12:15:01Z", "2026-06-09T11:00:00Z", "", "kaputt",
+                                      "9999-12-31T23:59:59Z"])
+def test_otherwise_a_change_carries_the_own_clock(tmp_path, monkeypatch, write, previous):
+    storage = _day_stamped(tmp_path, monkeypatch, previous)
+    write(storage)
+    assert storage.get_all_raw()[_DAY]["modified_at"] == "2026-06-09T12:00:00Z"
+
+
+def test_a_resolved_day_and_its_resolution_carry_the_same_stamp(tmp_path, monkeypatch):
+    """`sync._resolve_entry` erkennt den aufgelösten Tag am gleichen Stempel."""
+    from src.conflicts_store import ConflictsStore
+    from src.settings import Settings
+    from src.sync import resolve_conflict
+    storage = _day_stamped(tmp_path, monkeypatch, "2026-06-09T12:05:00Z")
+    monkeypatch.setattr("src.sync.utc_now_iso", lambda: "2026-06-09T12:00:00Z")
+    conflicts = ConflictsStore(str(tmp_path / "c.json"))
+    conflicts.save_all([{"id": "c1", "kind": "entry", "key": _DAY, "candidates": [],
+                         "detected_at": "", "resolved": False, "resolution": None,
+                         "resolved_at": None, "resolved_by": None}])
+
+    resolve_conflict("c1", {"slots": [dict(_WORK)]}, conflicts, storage,
+                     Settings(str(tmp_path / "s.json")), device_id="A")
+
+    assert storage.get_all_raw()[_DAY]["modified_at"] == "2026-06-09T12:05:01Z"
+    assert conflicts.get_all()[0]["resolved_at"] == "2026-06-09T12:05:01Z"
