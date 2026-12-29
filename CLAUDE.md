@@ -1234,7 +1234,7 @@ skaliert außerdem Innenabstand, Einrückung und Abstand über `px()`.
 **Passt die Skalierung auf den Bildschirm?** Das Hauptfenster ist
 `resizable(False, False)` und wird von `grid_renderer.repin_geometry` auf seine
 angeforderte Größe gepinnt — die Bildschirmgröße sieht diese Funktion nie an.
-Unter Linux braucht die Monatsansicht bei 200 % rund 1000 px (bei 100 % 580), auf einem
+Unter Linux braucht die Monatsansicht bei 200 % rund 1000 px (bei 100 % 570), auf einem
 kleineren Schirm ist die Fußzeile damit abgeschnitten. Verhindert wird das **nicht**: der
 Einstellungen-Dialog rechnet beim Speichern über `theme.scaled_window_height`,
 ob die *größere* Skalierung noch passt, und fragt sonst nach. Die Entscheidung

@@ -241,9 +241,6 @@ gerechnete Höhe des Fensterinhalts mit der Arbeitsfläche (#668):
   selbst ab: `_NET_WORKAREA` gilt nicht je Monitor. Neuere Tk-Stände werten sie selbst aus.
 - **Die Titelzeile zählt nicht mit**, auf keiner Plattform.
 - **Ein sichtbarer Banner** zählt mit seiner jetzigen Höhe, nicht mit der größeren.
-- **Die Monatshöhe schwankt um bis zu 12 px**: eine Woche mit einem leeren Tag ist 2 px höher
-  als eine ganz gefüllte. Bei offener Woche gilt der Monat, der beim Start gemessen wurde
-  (war dabei „Nur Werktage“ an, ohne das Wochenende).
 - **Nach einem Monitorwechsel bei laufender App (Linux)** rechnet die Warnung bis zum
   Neustart mit der Systemskalierung und der Arbeitsfläche vom Start.
 
