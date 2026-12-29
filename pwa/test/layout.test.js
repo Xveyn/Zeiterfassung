@@ -347,7 +347,7 @@ test('a dialog footer with a delete button keeps Cancel and Save together: delet
   assert.equal((views.match(/footerButtons\(/g) || []).length, 5);               // Definition + Editor, Kategorie, Check-out (2)
   assert.match(views, /footerButtons\(\s*clearButton,/);
   assert.match(views, /footerButtons\(\s*remove,/);
-  assert.match(views, /button\('Tag leeren', \(\) => handlers\.clear\(active, dialog\), 'link destructive'\)/);
+  assert.match(views, /button\('Tag leeren', \(\) => handlers\.clear\(active, dialog, otherTabWarning\(active, edited\)\), 'link destructive'\)/);
   assert.match(views, /'link destructive', \{ 'data-focus': 'category-remove' \}/);
 });
 

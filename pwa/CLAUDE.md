@@ -349,6 +349,10 @@ bietet sie nur an, wenn „Reservierungen verwenden“ an ist.
   `slot_category_display`). Reine Anzeige, `row.kategorie` und das Gespeicherte bleiben der Klarname; ohne
   `defaults` (älterer Desktop) nie ein Sternchen. Die Pause einer **Reservierung** setzt nie ein `*`
   (`withPause` ist dort falsch). `views.js` zieht das Label bei jeder Zeiteingabe nach.
+- **„Speichern“ sichert beide Reiter** (#693): den offenen immer (auch unverändert, so übernimmt man die Vorbelegung), den anderen,
+  wenn er geändert ist (`saveEditorTabs` in `view-model.js`). Geprüft wird alles, bevor etwas geschrieben wird; bei einem Fehler
+  springt der Editor zu dem Reiter. Scheitert das Schreiben des zweiten, bleibt der Editor dort offen, der erste ist gesichert.
+  Die Rückfrage vor dem Löschen nennt ungespeicherte Änderungen im anderen Reiter (`otherTabWarning`).
 - **Löschen** wie bei den Ist-Zeiten: „Tag leeren“ (am Reiter „Reservierung“
   mit eigener Bestätigung) schreibt einen Tombstone, auch wenn der Desktop den Tag nie bestätigt hat
   (`synced_version` 0, #551). Er kann ihn trotzdem kennen: die Anfrage mit dem Tag ist gerade unterwegs, oder eine

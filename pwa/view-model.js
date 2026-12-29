@@ -532,6 +532,33 @@ export function editorTitle(date, kind, hasBoth) {
   return `${date} · ${kind === 'reservation' ? 'Reservierung' : 'Arbeitszeit'}`;
 }
 
+/** „Speichern“ im Tages-Editor (#693): der offene Reiter immer (auch unverändert, so übernimmt man die Vorbelegung), der
+ *  andere, wenn er geändert ist. Geprüft wird alles, bevor etwas geschrieben wird, der offene Reiter zuerst. `stop` nennt
+ *  den Reiter, an dem es hängt; `saved` sind die schon geschriebenen.
+ *  @param {{ active: string, edited: Record<string, boolean>, check: (kind: string) => { ok: boolean },
+ *    save: (kind: string) => Promise<string | null> }} editor
+ *  @returns {Promise<{ saved: string[], stop: { kind: string, invalid: boolean, message: string } | null }>} */
+export async function saveEditorTabs({ active, edited, check, save }) {
+  const kinds = ['work', 'reservation'].filter((kind) => kind === active || edited[kind]);
+  const invalid = [active, ...kinds].find((kind) => !check(kind).ok);
+  if (invalid) return { saved: [], stop: { kind: invalid, invalid: true, message: '' } };
+  const saved = [];
+  for (const kind of kinds) {
+    const message = await save(kind);
+    if (message) return { saved, stop: { kind, invalid: false, message } };
+    saved.push(kind);
+  }
+  return { saved, stop: null };
+}
+
+/** Zusatz zur Rückfrage vor dem Löschen, das den Editor schließt: der andere Reiter trägt ungespeicherte Änderungen.
+ *  @param {string} active @param {{ work: boolean, reservation: boolean }} edited */
+export function otherTabWarning(active, edited) {
+  const other = active === 'work' ? 'reservation' : 'work';
+  if (!edited[other]) return '';
+  return ` Ungespeicherte Änderungen im Reiter „${other === 'work' ? 'Arbeitszeit' : 'Reservierung'}“ gehen dabei verloren.`;
+}
+
 // --- Tag seit dem Öffnen des Editors geändert? -----------------------------------------------------
 
 /** Hat sich der Inhalt eines Tages geändert (Abgleich, anderer Tab), seit der Editor ihn gelesen hat?
