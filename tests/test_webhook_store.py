@@ -129,6 +129,20 @@ def test_record_with_unsafe_url_is_skipped_on_load(tmp_path):
     assert [w["id"] for w in WebhookStore(str(path)).get_all()] == ["gut"]
 
 
+def test_a_bom_file_loads_instead_of_being_quarantined(tmp_path):
+    # Windows-Editoren und PowerShell 5.1 (`-Encoding UTF8`) speichern „UTF-8 mit BOM“.
+    path = tmp_path / "webhooks.json"
+    WebhookStore(str(path)).save(_record(name="Büro"))
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+
+    store = WebhookStore(str(path))
+
+    assert store.get_all() == [_record(name="Büro")]
+    assert not list(tmp_path.glob("webhooks.json.corrupt-*"))
+    store.save(_record(name="Büro 2"))      # nicht nur lesbar, auch weiter beschreibbar
+    assert not path.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
 def test_corrupt_file_is_quarantined(tmp_path, caplog):
     path = tmp_path / "webhooks.json"
     path.write_text("{kaputt", encoding="utf-8")

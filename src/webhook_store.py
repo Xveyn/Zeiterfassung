@@ -151,7 +151,7 @@ class WebhookStore:
         if not os.path.exists(self.filepath):
             return
         try:
-            with open(self.filepath, "r", encoding="utf-8") as f:
+            with open(self.filepath, "r", encoding="utf-8-sig") as f:    # BOM: Windows-Editor
                 data = json.load(f)
         except OSError:
             # KEINE Quarantäne: ein kurzzeitig gesperrtes File (Virenscanner,
