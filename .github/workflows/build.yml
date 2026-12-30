@@ -134,7 +134,7 @@ jobs:
         with:
           python-version: '3.12'
       # libcairo2-dev + pkg-config: pycairo (transitiv über xhtml2pdf) braucht die
-      # Cairo-Header beim pip-Build (sonst bricht die Installation). libfuse2 und
+      # Cairo-Header beim pip-Build (sonst bricht die Installation). fuse3 und
       # appimagetool entfallen bewusst — kein AppImage-Pack.
       - name: Install system dependencies
         run: |

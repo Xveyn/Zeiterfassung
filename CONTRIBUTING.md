@@ -326,7 +326,9 @@ python scripts/build.py
 |-----------|---------------|---------|
 | Windows | [Inno Setup 6](https://jrsoftware.org/isdl.php) unter `%LOCALAPPDATA%\Programs\Inno Setup 6\` | `dist/Zeiterfassung_Setup.exe` |
 | macOS | `brew install create-dmg` | `dist/Zeiterfassung-<ver>-<arch>.dmg` |
-| Linux | `apt install libfuse2` + `appimagetool` auf `$PATH` | `dist/Zeiterfassung-<ver>-<arch>.AppImage` |
+| Linux | `apt install fuse3` + [`appimagetool`](https://github.com/AppImage/appimagetool) auf `$PATH` | `dist/Zeiterfassung-<ver>-<arch>.AppImage` |
+
+`appimagetool` ab 1.9 lädt beim Packen die Runtime (den Startteil der AppImage) in der neuesten Fassung aus dem Netz. Für einen Build ohne Netz oder mit derselben Runtime wie im Release die Datei selbst laden (Adresse in `release.yml`) und ihren Pfad in `APPIMAGETOOL_RUNTIME_FILE` setzen.
 
 Fehlt das Pack-Tool, überspringt `scripts/build.py` den Pack-Schritt mit Warnung — der PyInstaller-Build läuft trotzdem durch. Die unverpackte Ausgabe liegt dann je nach Plattform als **Ordner** oder Einzeldatei in `dist/`:
 

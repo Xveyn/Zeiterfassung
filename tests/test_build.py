@@ -167,20 +167,58 @@ def test_pyinstaller_uses_the_generated_icon(monkeypatch, build_fn, icon):
     assert (_BUILD_PY.parent.parent / icon).is_file()
 
 
-def test_appimage_icon_is_named_after_the_app(monkeypatch, tmp_path):
-    """Desktop-Integrationen (z. B. appimaged) installieren das AppImage-Icon unter seinem
-    Namen ins Icon-Theme: der Name muss die App benennen, nicht generisch sein."""
+def _run_linux_pack(monkeypatch, tmp_path):
+    """build_linux() bis zum Pack-Schritt in tmp_path; liefert das appimagetool-Kommando."""
     (tmp_path / "dist").mkdir()
     (tmp_path / "dist" / "Zeiterfassung").write_bytes(b"ELF")
     (tmp_path / build.NOTICES_PATH).write_text("notices", encoding="utf-8")
     (tmp_path / "assets").mkdir()
     (tmp_path / "assets" / "app-icon.png").write_bytes(b"PNGDATA")
+    calls = []
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: None)
+    monkeypatch.setattr(build.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
     monkeypatch.setattr(build, "generate_third_party_notices", lambda: None)
     monkeypatch.setattr(build.shutil, "which", lambda _name: "/usr/bin/appimagetool")
-
     build.build_linux()
+    assert calls[-1][0] == "appimagetool"
+    return calls[-1]
+
+
+def test_appimage_is_packed_with_the_given_runtime(monkeypatch, tmp_path):
+    """`appimagetool` 1.9.1 kennt nur die Option, nicht die Umgebungsvariable."""
+    monkeypatch.setenv("APPIMAGETOOL_RUNTIME_FILE", "/opt/runtime")
+    cmd = _run_linux_pack(monkeypatch, tmp_path)
+    assert cmd[1:3] == ["--runtime-file", "/opt/runtime"]
+    assert cmd[-1].endswith(".AppImage")
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_appimage_is_packed_without_the_option_when_no_runtime_is_given(monkeypatch, tmp_path, value):
+    """Das alte `appimagetool` (AppImageKit) eines lokalen Builds bringt seine Runtime mit."""
+    monkeypatch.delenv("ZEIT_RELEASE", raising=False)
+    if value is None:
+        monkeypatch.delenv("APPIMAGETOOL_RUNTIME_FILE", raising=False)
+    else:
+        monkeypatch.setenv("APPIMAGETOOL_RUNTIME_FILE", value)
+    assert "--runtime-file" not in _run_linux_pack(monkeypatch, tmp_path)
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_release_build_stops_without_a_runtime(monkeypatch, tmp_path, value):
+    """Sonst packte `appimagetool` still eine ungeprüfte Runtime aus dem Netz ein."""
+    monkeypatch.setenv("ZEIT_RELEASE", "1")
+    if value is None:
+        monkeypatch.delenv("APPIMAGETOOL_RUNTIME_FILE", raising=False)
+    else:
+        monkeypatch.setenv("APPIMAGETOOL_RUNTIME_FILE", value)
+    with pytest.raises(SystemExit, match="APPIMAGETOOL_RUNTIME_FILE"):
+        _run_linux_pack(monkeypatch, tmp_path)
+
+
+def test_appimage_icon_is_named_after_the_app(monkeypatch, tmp_path):
+    """Desktop-Integrationen (z. B. appimaged) installieren das AppImage-Icon unter seinem
+    Namen ins Icon-Theme: der Name muss die App benennen, nicht generisch sein."""
+    _run_linux_pack(monkeypatch, tmp_path)
 
     appdir = tmp_path / "dist" / "AppDir"
     assert (appdir / "zeiterfassung.png").read_bytes() == b"PNGDATA"

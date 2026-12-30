@@ -192,6 +192,17 @@ zwei Einträge im Anwendungsmenü für dieselbe AppImage. Kein Datenverlust, rei
 kosmetisch — die App schreibt ihren eigenen Eintrag unabhängig davon, weil sie
 ohne eines dieser Tools sonst gar keinen bekäme.
 
+## Linux: AppImageLauncher 2.2.0 verhindert den Start
+
+Versionen nach 1.31.2 starten nicht, solange AppImageLauncher 2.2.0 installiert ist (#697). Es öffnet jede AppImage
+mit einem eigenen, alten Startteil, der die neue Runtime nicht lesen kann. In der Konsole steht
+`fuse: memory allocation failed`; beim Start aus dem Menü oder nach einem Selbst-Update erscheint gar nichts.
+Im Build lässt sich das nicht umgehen, es betrifft jede AppImage mit der neuen Runtime.
+
+**Ausweg:** AppImageLauncher deinstallieren (die App legt Menüeintrag und Autostart selbst an) oder auf 3.0 aktualisieren,
+geprüft mit 3.0.0-beta-3. Nach einem
+„Update installieren“ liegt die vorige Version noch als `<Name>.AppImage.old` daneben und startet nach dem Umbenennen.
+
 ## Linux (KDE Plasma): nach dem Tray an anderer Stelle
 
 Schließt man das Fenster mit „In den Infobereich minimieren“ ins Tray und holt es

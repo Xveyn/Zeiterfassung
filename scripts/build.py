@@ -262,7 +262,13 @@ def build_linux():
     print(f"Building AppImage: {appimage_name} ...")
     env = os.environ.copy()
     env["ARCH"] = arch
-    subprocess.run(["appimagetool", appdir, appimage_path], check=True, env=env)
+    # Ohne `--runtime-file` lädt appimagetool ab 1.9 die Runtime (den Startteil der AppImage)
+    # ungeprüft aus dem Netz; release.yml gibt deshalb eine geprüfte Datei vor.
+    runtime = os.environ.get("APPIMAGETOOL_RUNTIME_FILE")
+    if not runtime and os.environ.get("ZEIT_RELEASE") == "1":
+        sys.exit("Release-Build ohne APPIMAGETOOL_RUNTIME_FILE: die Runtime wäre ungeprüft.")
+    runtime_args = ["--runtime-file", runtime] if runtime else []
+    subprocess.run(["appimagetool", *runtime_args, appdir, appimage_path], check=True, env=env)
     print(f"AppImage created: {appimage_path}")
 
 

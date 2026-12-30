@@ -130,7 +130,7 @@ chmod +x Zeiterfassung-<ver>-x86_64.AppImage
 ./Zeiterfassung-<ver>-x86_64.AppImage
 ```
 
-Voraussetzungen: `libfuse2` installiert (`sudo apt install libfuse2` unter Debian/Ubuntu) und glibc 2.39 oder neuer (etwa Ubuntu 24.04, Debian 13); die AppImage wird auf Ubuntu 24.04 gebaut.
+Voraussetzungen: FUSE (`fusermount3` aus dem Paket `fuse3`, auf den meisten Desktops schon vorhanden; sonst `sudo apt install fuse3` unter Debian/Ubuntu) und glibc 2.39 oder neuer (etwa Ubuntu 24.04, Debian 13); die AppImage wird auf Ubuntu 24.04 gebaut. Versionen bis 1.31.2 brauchen zusätzlich `libfuse2` (`sudo apt install libfuse2`). Neuere starten nicht, wenn AppImageLauncher 2.2.0 installiert ist ([Ausweg](docs/known-limitations.md#linux-appimagelauncher-220-verhindert-den-start)).
 
 Beim ersten Start legt die App einen Eintrag im Anwendungsmenü an
 (`~/.local/share/applications/Zeiterfassung.desktop`) und hält ihn danach
