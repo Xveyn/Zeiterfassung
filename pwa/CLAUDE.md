@@ -73,7 +73,8 @@ ES-Module flach im Ordner:
   Aufrufreihenfolge. `setMeta(patch)` setzt den Patch sofort in den Speicher (synchrone Leser) und hält ihn, bis er
   geschrieben ist; gibt `updateMeta` auf, entspricht der Speicher dem zuletzt gespeicherten Stand.
 - `write-guard.js` — die Bezugspunkte des bedingten Schreibens: `sameRaw` (Vergleich roher gespeicherter Werte) und
-  `StaleWriteError`, die Adapter (`db.js`, `memory-adapter.js`) und `vault.js` teilen. Mit `// @ts-check`.
+  `StaleWriteError`, die Adapter (`db.js`, `memory-adapter.js`) und `vault.js` teilen; dazu die Löschkennung `WIPE_KEY`
+  und `WipedError` (s. „Trennen“, #590). Mit `// @ts-check`.
 - `sync.js` — Client: Koppeln (`pair` im LAN, `pairRelay` über die Box), Ping, Abgleich; schickt jede
   verschlüsselte Anfrage über einen Transport. `sync-errors.js` — `SyncError` und die Einordnung der
   Server-Fehler in `SyncError.kind` (`sync.js` führt die Namen weiter aus). `transport.js` — `LanTransport`
@@ -85,6 +86,8 @@ ES-Module flach im Ordner:
   (`lockErrorText`, `lockModel`).
 - `unpair.js` — Ablauf von „Trennen und lokale Daten löschen“ (#499), DOM-frei und getestet, s. „Trennen“:
   `createUnpairRunner` (Reihenfolge der Schritte, Fehlerregeln, ein geteilter Lauf).
+- `wipe-signal.js` — `createWipeSignal`: meldet den anderen Tabs über `BroadcastChannel`, dass alles gelöscht ist (#590).
+  Mit `// @ts-check`.
 - `vault.js` — Verschlüsselung der lokalen IndexedDB-Inhalte (#490, Stufe 1), DOM-frei und getestet, s. „Lokale
   Verschlüsselung“: `createVaultAdapter` legt sich um den Adapter des Stores, dazu `idbVaultKeyStore`/`memoryVaultKeyStore`,
   `VaultError`, `isSealed`.
@@ -172,7 +175,7 @@ cd pwa && node --test
 Der CI-Job `pwa` (`.github/workflows/test.yml`) läuft mit Node 22.
 
 **Typprüfung (#513):** `npm run typecheck` (`tsc --noEmit` über JSDoc, CI-Job `typecheck-js`, Required Check). Geprüft
-wird nur, was `// @ts-check` am Dateianfang trägt: heute `store.js`, `sync.js`, `view-model.js`, `slot-order.js`, `sick.js`, `write-guard.js` und `checkin.js`. Die
+wird nur, was `// @ts-check` am Dateianfang trägt: heute `store.js`, `sync.js`, `view-model.js`, `slot-order.js`, `sick.js`, `write-guard.js`, `wipe-signal.js` und `checkin.js`. Die
 Liste wächst pro PR; TypeScript ist die einzige devDependency, zur Laufzeit bleibt die PWA ohne Abhängigkeiten.
 
 ## Vertrag gegen Drift
@@ -1149,14 +1152,29 @@ Rückfrage (`unpairDialog`), nichts wird sofort gelöscht. Spec: `docs/superpowe
   effort (Fehler wird geloggt, nichts hält auf); scheitert das Einfrieren oder `wipe()`, taut `Store.thaw()` den Store
   wieder auf, es wird nicht neu geladen und der Dialog zeigt den Fehler (ein Neuversuch über den Bestätigungsknopf friert erneut ein). Ein
   zweiter Aufruf teilt den laufenden Lauf (Doppelklick sendet einmal).
-- **Abmeldung.** `SyncClient.unpair()` → `{state: 'sent' | 'queued' | 'failed'}`, wirft nie; `POST /v1/unpair`, Klartext
+- **Abmeldung.** `held.unpair()` aus `SyncClient.exclusive` (`SyncClient.unpair()` nimmt die Sperre selbst) → `{state: 'sent' | 'queued' | 'failed'}`, wirft nie; `POST /v1/unpair`, Klartext
   `{}`, unter derselben Sperre wie der Abgleich, `seq` zählt vor dem Senden. LAN: `sent`, wenn der Desktop antwortet. Relay:
   `RelayTransport.exchange({ackOnly: true})` löst beim `ok` des Relays mit `202` auf (`queued`): die Anfrage liegt in der
   Box, der Desktop holt sie beim Verbinden ab; die PWA wartet nicht auf seine Antwort und löscht die Box nicht selbst. Jeder
   Fehler (auch `404` eines älteren Desktops, `401`, Zeitüberschreitung) ist `failed`, gelöscht wird trotzdem.
 - **Fähigkeit.** Die Sync-Antwort trägt `unpair: true`, `parseSyncResponse` liest sie, `Store.applyResponse` legt sie als
   `meta.desktop_unpair` ab; ohne sie warnt die Rückfrage vorab (älterer Desktop).
-- **Vor dem Löschen eingefroren (#585).** `Store.freeze()` macht jeden späteren Schreibweg zum No-op, auch die Meta-Schreibvorgänge (`updateMeta`, `applyResponse`), und erfüllt sich erst, wenn die Schreibvorgänge angekommen sind, die schon unterwegs waren. Erst danach löscht `wipe()`: ein Weg wie `saveDay`, der nach dem Löschen ankommt, legte sonst einen Tag zurück, die Meta-Wege (sie lesen frisch) einen Datensatz aus Standardwerten plus Patch ohne Schlüssel und Token, und mit Verschlüsselung wäre ein mit dem alten Schlüssel versiegelter Datensatz nach dem Löschen des Schlüssels unlesbar (`key_unavailable`). Eingefroren wird erst direkt vor `wipe()`, denn Abmeldung und Push abmelden schreiben selbst noch in die Meta. Ein zweiter offener Tab wird nicht eingefroren (#590). `sendPushPlan` prüft zusätzlich `App.unpairing`. „Erreicht“ für die Rückfrage entscheidet `reachedAfterSyncError` (`view-model.js`): jede Antwort mit Status und `desktop_silent` ja, keine Antwort und `token_expired`/`token_revoked` nein.
+- **Vor dem Löschen eingefroren (#585).** `Store.freeze()` macht jeden späteren Schreibweg zum No-op, auch die Meta-Schreibvorgänge (`updateMeta`, `applyResponse`), und erfüllt sich erst, wenn die Schreibvorgänge angekommen sind, die schon unterwegs waren. Erst danach löscht `wipe()`: ein Weg wie `saveDay`, der nach dem Löschen ankommt, legte sonst einen Tag zurück, die Meta-Wege (sie lesen frisch) einen Datensatz aus Standardwerten plus Patch ohne Schlüssel und Token, und mit Verschlüsselung wäre ein mit dem alten Schlüssel versiegelter Datensatz nach dem Löschen des Schlüssels unlesbar (`key_unavailable`). Eingefroren wird erst direkt vor `wipe()`, denn Abmeldung und Push abmelden schreiben selbst noch in die Meta. Andere offene Tabs: s. den nächsten Punkt. `sendPushPlan` prüft zusätzlich `App.unpairing`. „Erreicht“ für die Rückfrage entscheidet `reachedAfterSyncError` (`view-model.js`): jede Antwort mit Status und `desktop_silent` ja, keine Antwort und `token_expired`/`token_revoked` nein.
+- **Andere offene Tabs (#590).** Drei Teile, nur der erste ist die Zusage:
+  - **Löschkennung.** `vault.wipe()` leert die Stores mit `clear` und legt in derselben Transaktion unter `WIPE_KEY` im
+    Store `meta` einen neuen Zufallswert ab (immer Klartext, `migrate` lässt ihn aus). Der Store merkt sich die Kennung
+    beim ersten Laden und gibt sie bei jedem Schreiben mit (`_commit`, Option `epoch` der Adapter); passt sie nicht,
+    schreibt die Transaktion nichts und wirft `WipedError`. Auch jedes weitere `load()` prüft sie. Der Store friert dann
+    endgültig ein (`_markWiped`, `thaw()` hebt es nicht auf) und ruft `onWiped`, die Seite lädt neu. `WipedError` ist
+    kein `StaleWriteError`: die Schleifen von `updateMeta`, `applyResponse` und `checkout` versuchen es nicht erneut.
+  - **Sperre.** Der ganze Ablauf läuft in `SyncClient.exclusive`, also unter der Web-Locks-Sperre des Abgleichs. Ein
+    wartender Abgleich eines anderen Tabs kommt erst nach dem Löschen dran und scheitert beim Laden mit `WipedError`.
+    `notifyDesktop` bekommt die Abmeldung als `held.unpair()`: `client.unpair()` oder `client.sync()` darin warteten auf
+    sich selbst. Fehlt die Sperre oder lässt sie sich nicht nehmen, wird trotzdem gelöscht. Nur in
+    einem Tab, dessen Daten ein anderer schon gelöscht hat (`WipedError`), läuft nichts: dort kann eine neue Kopplung
+    liegen. Unter der Sperre wartet kein Schritt unbegrenzt (`PUSH_LIMIT_MS`).
+  - **Signal.** Nach dem Löschen meldet `wipeAll` (`main()`, beide Löschwege) es über `wipe-signal.js`; die anderen Tabs
+    frieren ein und laden neu, statt den gelöschten Stand zu zeigen. Verpasst ein Tab es, greift die Kennung.
 - **Vertrag.** Klartext und Antwort der Abmeldung stehen in `test/fixtures/unpair-request.json` (`{}`) und `unpair-response.json` (`{ok: true}`); `sync.test.js` und `tests/test_mobile_contract.py` lesen beide.
 - **Relay-Pfade.** `relay-frame.js` (`PATHS`) und `src/mobile_relay_codec.py` (`_PATHS`) erlauben `/v1/unpair`; Fixture
   `test/fixtures/relay-frames.json` hält beide zusammen.

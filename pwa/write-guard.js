@@ -12,6 +12,18 @@ export class StaleWriteError extends Error {
   }
 }
 
+/** Schlüssel der Löschkennung im Store `meta` (#590): jedes Löschen aller Daten legt dort einen neuen Zufallswert ab,
+ *  immer im Klartext. Ein Tab, der eine andere Kennung kennt, hat seinen Stand vor dem Löschen geladen. */
+export const WIPE_KEY = 'wipe';
+
+/** Ein anderer Tab hat alle lokalen Daten gelöscht. Kein `StaleWriteError`: ein neuer Versuch hilft nicht. */
+export class WipedError extends Error {
+  constructor() {
+    super('Die lokalen Daten wurden in einem anderen Tab gelöscht.');
+    this.name = 'WipedError';
+  }
+}
+
 /** Gleicher roher Stand? Beide `undefined` (nicht vorhanden) gelten als gleich.
  *  @param {any} a
  *  @param {any} b
@@ -41,12 +53,13 @@ export function createSeenRecords() {
       for (const { key, value } of rows) m.set(key, structuredClone(value));
       seen.set(store, m);
     },
-    /** Übernimmt erfolgreich geschriebene Operationen (`delete` = nicht vorhanden).
-     *  @param {{store: string, op: string, key: string, value?: any}[]} ops */
+    /** Übernimmt erfolgreich geschriebene Operationen (`delete` = nicht vorhanden, `clear` = der ganze Store ist leer).
+     *  @param {{store: string, op: string, key?: any, value?: any}[]} ops */
     rememberOps(ops) {
       for (const { store, op, key, value } of ops) {
         if (op === 'put') forStore(store).set(key, structuredClone(value));
         else if (op === 'delete') forStore(store).delete(key);
+        else if (op === 'clear') forStore(store).clear();
       }
     },
     /** Gemerkter Stand (Kopie); `undefined` = nicht vorhanden.

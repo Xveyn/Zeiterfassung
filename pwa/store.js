@@ -37,7 +37,7 @@ import { blockSignature, categoryRows, validateCategoryRows } from './categories
 import { checkNote } from './notes.js';
 import { checkoutNotes, cleanShift, normalizeCheckinOffset } from './checkin.js';
 import { MAX_SICK_BLOCK_DAYS, sickRange } from './sick.js';
-import { StaleWriteError } from './write-guard.js';
+import { StaleWriteError, WIPE_KEY, WipedError, sameRaw } from './write-guard.js';
 
 /** @typedef {import('./checkin.js').Shift} Shift */
 
@@ -349,12 +349,19 @@ export class Store {
     this._frozen = false;
     /** @type {any} Der echte Adapter, solange der Store eingefroren ist (`freeze`/`thaw`). */
     this._liveAdapter = null;
+    /** @type {any} Die Löschkennung der Datenbank beim ersten Laden (`undefined`: noch nie gelöscht, #590). */
+    this._epoch = undefined;
+    this._loaded = false;
+    this._wiped = false;
+    /** @type {() => void} Läuft einmal, wenn ein anderer Tab alle Daten gelöscht hat; der Store ist dann eingefroren. */
+    this.onWiped = () => {};
   }
 
   /** Schreibt `ops` über den Adapter, als eine Transaktion, nur wenn jeder Datensatz in `expect` noch seinem
    *  Bezugspunkt entspricht (sonst `StaleWriteError`). Bis das Schreiben abgeschlossen ist, gilt jeder Schlüssel
    *  als offen, und ein laufendes `load()` erfährt von ihm: der Stand im Speicher ist dann neuer als das, was
-   *  `load()` liest (#564).
+   *  `load()` liest (#564). Hat ein anderer Tab inzwischen alles gelöscht, wird nichts geschrieben und es wirft
+   *  `WipedError` (#590).
    *  @param {{ store: string, op: string, key: string, value?: any }[]} ops
    *  @param {{ expect?: { store: string, key: string, baseline: any }[] }} [options] */
   async _commit(ops, { expect = [] } = {}) {
@@ -368,7 +375,10 @@ export class Store {
     const running = new Promise((resolve) => { finished = () => resolve(undefined); });
     this._inflight.add(running);
     try {
-      await this._adapter.batch(ops, { expect });
+      await this._adapter.batch(ops, { expect, epoch: this._epoch });
+    } catch (error) {
+      if (error instanceof WipedError) this._markWiped();
+      throw error;
     } finally {
       for (const mark of marks) {
         const left = (this._unsettled.get(mark) ?? 1) - 1;
@@ -390,28 +400,43 @@ export class Store {
    *  erfüllt wird erst, wenn die Schreibvorgänge angekommen sind, die schon unterwegs waren: sie schreiben noch in die
    *  echte Datenbank, das Löschen muss nach ihnen kommen. */
   async freeze() {
-    if (!this._frozen) {
-      this._frozen = true;
-      this._liveAdapter = this._adapter;
-      this._adapter = {
-        getAll: async () => [],
-        read: async () => ({ value: undefined, baseline: undefined }),
-        baseline: () => undefined,
-        batch: async () => {},
-      };
-    }
+    this._block();
     await this._settle();
+  }
+
+  _block() {
+    if (this._frozen) return;
+    this._frozen = true;
+    this._liveAdapter = this._adapter;
+    // Leer bis auf die Löschkennung: ein `load()` im eingefrorenen Zustand hielte die Daten sonst für gelöscht.
+    const kept = this._epoch === undefined ? [] : [{ key: WIPE_KEY, value: this._epoch }];
+    this._adapter = {
+      getAll: async (/** @type {string} */ name) => (name === 'meta' ? kept : []),
+      read: async () => ({ value: undefined, baseline: undefined }),
+      baseline: () => undefined,
+      batch: async () => {},
+    };
+  }
+
+  /** Ein anderer Tab hat alles gelöscht (#590): was dieser Tab noch weiß, darf nie zurück in die Datenbank. Sperrt
+   *  endgültig (`thaw()` hebt es nicht auf) und meldet es einmal. */
+  _markWiped() {
+    if (this._wiped) return;
+    this._wiped = true;
+    this._block();
+    this.onWiped();
   }
 
   /** Hebt `freeze()` auf, wenn das Löschen gescheitert ist (#585), und lädt den Speicher neu: die Datenbank ist dann
    *  der Stand, und ein `load()` im eingefrorenen Zustand kann den Speicher geleert haben. Was eingefroren geschrieben
    *  werden sollte, bleibt verworfen, auch wenn es noch unterwegs ist. Wirft `load()`, schreibt der Store trotzdem
-   *  wieder in die Datenbank und der Speicher bleibt bis zum nächsten Laden alt. Ohne `freeze()` tut es nichts. */
+   *  wieder in die Datenbank und der Speicher bleibt bis zum nächsten Laden alt. Ohne `freeze()` tut es nichts, nach
+   *  einem Löschen ebenso (`_markWiped`). */
   async thaw() {
     if (!this._frozen) return;
     // Erst die eingefroren begonnenen Schreibvorgänge ausklingen lassen: als offen behielte `load()` sie im Speicher.
     await this._settle();
-    if (!this._frozen) return;                                       // ein zweites `thaw()` war schneller
+    if (!this._frozen || this._wiped) return;                        // ein zweites `thaw()` war schneller
     this._adapter = this._liveAdapter;
     this._liveAdapter = null;
     this._frozen = false;
@@ -419,7 +444,8 @@ export class Store {
   }
 
   /** Liest alles aus dem Adapter. Unbrauchbare Datensätze werden übersprungen, nie geworfen:
-   *  eine kaputte Zeile darf die App nicht am Start hindern. */
+   *  eine kaputte Zeile darf die App nicht am Start hindern. Wirft `WipedError`, wenn ein anderer Tab seit dem
+   *  ersten Laden alles gelöscht hat, auch wenn inzwischen neu gekoppelt ist (#590). */
   async load() {
     // Erst in lokale Maps lesen, dann tauschen: `load()` läuft auch mitten im Betrieb (Abgleich unter
     // dem Tab-Lock, s. `SyncClient.sync`), eine Ansicht dazwischen darf keinen leeren Stand sehen.
@@ -430,7 +456,7 @@ export class Store {
     this._loadWatchers.add(kept);
     let read;
     try {
-      read = await this._read();
+      read = await this._readCurrent();
     } finally {
       // Abmelden in derselben Fortsetzung wie der Tausch. Nicht `.finally()` am Versprechen: das meldet einige
       // Mikrotasks vor dem Tausch ab, ein Schreiben dazwischen ginge verloren.
@@ -455,7 +481,27 @@ export class Store {
     this._meta = this._keepCounter(this._withPendingMeta(normalizeMeta(stored?.value)));
   }
 
-  /** Liest Tage, Reservierungen und den Meta-Datensatz aus dem Adapter, ohne den Cache anzufassen. */
+  /** `_read()`, geprüft gegen die Löschkennung. Das erste Laden merkt sie sich: gelesen vor und nach den Datensätzen,
+   *  damit ein Löschen dazwischen keinen alten Stand unter der neuen Kennung hinterlässt. Danach genügt die eine
+   *  Lesung zuletzt, denn ein Löschen vorher zeigt sich in ihr. */
+  async _readCurrent() {
+    while (!this._loaded) {
+      const { value: before } = await this._adapter.read('meta', WIPE_KEY);
+      const read = await this._read();
+      if (!sameRaw(read.epoch, before)) continue;
+      this._epoch = read.epoch;
+      this._loaded = true;
+      return read;
+    }
+    const read = await this._read();
+    if (!sameRaw(read.epoch, this._epoch)) {
+      this._markWiped();
+      throw new WipedError();
+    }
+    return read;
+  }
+
+  /** Liest Tage, Reservierungen, den Meta-Datensatz und die Löschkennung aus dem Adapter, ohne den Cache anzufassen. */
   async _read() {
     const days = new Map();
     for (const { key, value } of await this._adapter.getAll('entries')) {
@@ -472,8 +518,10 @@ export class Store {
       } : null;
       if (record && validRecord(key, record)) reservations.set(key, record);
     }
-    const stored = (await this._adapter.getAll('meta')).find((row) => row.key === 'meta');
-    return { days, reservations, stored };
+    const metaRows = await this._adapter.getAll('meta');               // zuletzt, s. `_readCurrent`
+    const stored = metaRows.find((row) => row.key === 'meta');
+    const epoch = metaRows.find((row) => row.key === WIPE_KEY)?.value;
+    return { days, reservations, stored, epoch };
   }
 
   // --- Lesen -----------------------------------------------------------------------------------

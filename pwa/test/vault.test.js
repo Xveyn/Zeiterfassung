@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { ENCRYPT_AT_REST, VaultError, createVaultAdapter, idbVaultKeyStore, isSealed, memoryVaultKeyStore } from '../vault.js';
 import { Store } from '../store.js';
 import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
-import { StaleWriteError } from '../write-guard.js';
+import { StaleWriteError, WIPE_KEY, WipedError } from '../write-guard.js';
 import { isPaired } from '../transport.js';
 
 const SLOT = { start: '08:00', end: '12:00', pause: 0, kategorie: 'Projekt' };
@@ -14,6 +14,9 @@ const META = { token: 'T0-geheimes-token', key: 'a'.repeat(43), box_secret: '', 
 
 const raw = async (inner) => JSON.stringify({
   entries: await inner.getAll('entries'), meta: await inner.getAll('meta'), reservations: await inner.getAll('reservations') });
+
+/** Der Store `meta` ohne die Kennung, die `wipe` hinterlässt (#590). */
+const metaRecords = async (inner) => (await inner.getAll('meta')).filter(({ key }) => key !== WIPE_KEY);
 
 function make({ encrypt = true, inner = createMemoryAdapter(), keys = memoryVaultKeyStore() } = {}) {
   return { inner, keys, vault: createVaultAdapter(inner, { keys, encrypt }) };
@@ -218,10 +221,10 @@ test('wipe removes every record and the key, even when nothing can be opened', a
   await vault.wipe();
 
   assert.deepEqual(await inner.getAll('entries'), []);
-  assert.deepEqual(await inner.getAll('meta'), []);
+  assert.deepEqual(await metaRecords(inner), []);
   assert.equal(await keys.get(), undefined);
   await vault.batch([{ store: 'meta', op: 'put', key: 'meta', value: META }]);   // und es geht wieder
-  assert.deepEqual((await vault.getAll('meta'))[0].value, META);
+  assert.deepEqual((await vault.read('meta', 'meta')).value, META);
 });
 
 test('the Store works unchanged on top of the vault', async () => {
@@ -361,7 +364,7 @@ test('a frozen store writes nothing after the wipe: a late setMeta, saveDay or b
   await store.setMeta({ push_signature: 'spät', push_sent_at: 1 });       // z. B. ein Zeitplan-Versand, der erst jetzt fertig wird
   await store.saveDay('2026-10-07', [SLOT]);
 
-  assert.deepEqual(await inner.getAll('meta'), []);
+  assert.deepEqual(await metaRecords(inner), []);
   assert.deepEqual(await inner.getAll('entries'), []);
   const fresh = new Store(vault, () => new Date('2026-10-08T12:00:00Z'));
   await fresh.load();
@@ -409,7 +412,7 @@ test('frozen before the wipe: writes on their way leave no record and no key beh
   await vault.wipe();
   await Promise.all([saving, late]);
 
-  assert.deepEqual(await inner.getAll('meta'), []);
+  assert.deepEqual(await metaRecords(inner), []);
   assert.deepEqual(await inner.getAll('entries'), []);
   assert.equal(await keys.get(), undefined);
   const fresh = new Store(vault, () => new Date('2026-10-08T12:00:00Z'));
@@ -515,4 +518,170 @@ test('migrate gives up after five attempts and leaves the other tab\'s value', a
 
   assert.equal(batches, 5);
   assert.deepEqual((await vault.getAll('meta'))[0].value, { token: 5 });
+});
+
+// --- Löschen, während andere Tabs offen sind (#590) ----------------------------------------------------
+
+test('every wipe leaves a new wipe id, in plain text', async () => {
+  const { vault, inner } = make();
+  const ids = [];
+  for (let i = 0; i < 2; i += 1) {
+    await vault.wipe();
+    const [{ key, value }] = await inner.getAll('meta');
+    assert.equal(key, WIPE_KEY);
+    assert.equal(typeof value, 'string');
+    ids.push(value);
+  }
+  assert.notEqual(ids[0], ids[1]);
+});
+
+test('migrate leaves the wipe id alone: sealed it would look like another wipe', async () => {
+  const { vault, inner } = make();
+  await vault.wipe();
+  const before = await inner.getAll('meta');
+  assert.equal(await vault.migrate(), 0);
+  assert.deepEqual(await inner.getAll('meta'), before);
+});
+
+test('a day another tab saves right before the deletion does not survive it', async () => {
+  const backend = createMemoryBackend();
+  const inner = createMemoryAdapter(backend);
+  const other = createMemoryAdapter(backend);
+  const late = { ...inner, batch: async (ops, options) => {
+    await other.batch([{ store: 'entries', op: 'put', key: '2026-10-08', value: RECORD }]);
+    return inner.batch(ops, options);
+  } };
+  await make({ inner: late }).vault.wipe();
+  assert.equal(backend.entries.size, 0);
+});
+
+const AT_NOON = () => new Date('2026-10-08T12:00:00Z');
+
+/** Zwei Tabs über einer Datenbank: `vault` gehört dem trennenden, `store` dem anderen; `wiped` zählt dessen Meldungen. */
+async function twoTabs(encrypt) {
+  const backend = createMemoryBackend();
+  const keys = memoryVaultKeyStore();
+  const tab = () => make({ encrypt, keys, inner: createMemoryAdapter(backend) }).vault;
+  const vault = tab();
+  const seed = new Store(vault, AT_NOON);
+  await seed.load();
+  await seed.setMeta({ device_id: 'phone-0001', token: 'T0', key: 'a'.repeat(43) });
+  await seed.saveDay('2026-10-06', [SLOT]);
+  const store = new Store(tab(), AT_NOON);
+  const wiped = [];
+  store.onWiped = () => wiped.push(true);
+  await store.load();
+  return { backend, vault, store, wiped, tab };
+}
+
+const WRITES = {
+  saveDay: (store) => store.saveDay('2026-10-07', [SLOT]),
+  clearDay: (store) => store.clearDay('2026-10-06'),
+  saveReservation: (store) => store.saveReservation('2026-10-09', [{ start: '09:00', end: '12:00', kategorie: 'Projekt' }]),
+  setMeta: (store) => store.setMeta({ push_signature: 'spät' }),
+  updateMeta: (store) => store.updateMeta((m) => ({ seq: m.seq + 1 })),
+};
+
+for (const encrypt of [false, true]) {
+  const mode = encrypt ? ' (verschlüsselt)' : '';
+  for (const [name, write] of Object.entries(WRITES)) {
+    test(`${name} in a second tab after the wipe writes nothing, reports it once and freezes${mode}`, async () => {
+      const { backend, vault, store, wiped } = await twoTabs(encrypt);
+      await vault.wipe();
+
+      await assert.rejects(write(store), WipedError);
+
+      assert.equal(backend.entries.size + backend.reservations.size, 0);
+      assert.deepEqual([...backend.meta.keys()], [WIPE_KEY]);
+      assert.equal(wiped.length, 1);
+      await store.saveDay('2026-10-08', [SLOT]);                 // eingefroren: kein Schreiben, keine zweite Meldung
+      assert.equal(backend.entries.size, 0);
+      assert.equal(wiped.length, 1);
+    });
+  }
+
+  test(`a second tab notices the wipe when it loads, even after a new pairing${mode}`, async () => {
+    const { vault, store, wiped, tab } = await twoTabs(encrypt);
+    await vault.wipe();
+    const paired = new Store(tab(), AT_NOON);
+    await paired.load();
+    await paired.setMeta({ device_id: 'phone-0002', token: 'T9', key: 'b'.repeat(43) });
+
+    await assert.rejects(store.load(), WipedError);
+
+    assert.equal(wiped.length, 1);
+    await paired.saveDay('2026-10-08', [SLOT]);                  // der neu gestartete Tab arbeitet normal
+    await paired.load();
+    assert.deepEqual(paired.days(), ['2026-10-08']);
+    assert.equal(paired.getMeta().token, 'T9');
+  });
+}
+
+test('a wipe during the very first load is not mistaken for the state before it', async () => {
+  const backend = createMemoryBackend();
+  const { vault } = make({ encrypt: false, inner: createMemoryAdapter(backend) });
+  await vault.batch([{ store: 'entries', op: 'put', key: '2026-10-08', value: RECORD }]);
+  const inner = createMemoryAdapter(backend);
+  let done = false;
+  const store = new Store({ ...inner, getAll: async (name) => {
+    const rows = await inner.getAll(name);
+    if (name === 'entries' && !done) { done = true; await vault.wipe(); }
+    return rows;
+  } }, AT_NOON);
+
+  await store.load();
+
+  assert.deepEqual(store.days(), []);
+  await store.saveDay('2026-10-07', [SLOT]);
+  assert.deepEqual([...backend.entries.keys()], ['2026-10-07']);
+});
+
+test('the tab that failed to wipe goes on: a load while frozen is not taken for a wipe', async () => {
+  const { vault } = make({ encrypt: false });
+  await vault.wipe();                                            // die Datenbank trägt schon eine Kennung
+  const store = new Store(vault, AT_NOON);
+  const wiped = [];
+  store.onWiped = () => wiped.push(true);
+  await store.load();
+  await store.freeze();
+  await store.load();
+  await store.thaw();
+  await store.saveDay('2026-10-07', [SLOT]);
+  assert.deepEqual(wiped, []);
+  assert.deepEqual(store.days(), ['2026-10-07']);
+});
+
+test('thawing after the records are gone reports the wipe instead of writing on', async () => {
+  const { vault, inner } = make({ keys: { ...memoryVaultKeyStore(), clear: async () => { throw new Error('Schlüssel'); } } });
+  const store = new Store(vault, AT_NOON);
+  const wiped = [];
+  store.onWiped = () => wiped.push(true);
+  await store.load();
+  await store.freeze();
+  await assert.rejects(vault.wipe(), /Schlüssel/);
+  await assert.rejects(store.thaw(), WipedError);
+  assert.equal(wiped.length, 1);
+  await store.saveDay('2026-10-07', [SLOT]);
+  assert.deepEqual(await inner.getAll('entries'), []);
+});
+
+test('a tab that learned of the wipe stays blocked, also when something thaws it', async () => {
+  const { backend, vault, store } = await twoTabs(false);
+  await vault.wipe();
+  await assert.rejects(store.saveDay('2026-10-07', [SLOT]), WipedError);
+  await store.thaw();
+  await store.saveDay('2026-10-08', [SLOT]);
+  assert.equal(backend.entries.size, 0);
+});
+
+test('a broken wipe id does not keep the app from starting or writing', async () => {
+  for (const value of [{ a: 1 }, ['x'], 7, null]) {
+    const backend = createMemoryBackend();
+    backend.meta.set(WIPE_KEY, value);
+    const store = new Store(createMemoryAdapter(backend), AT_NOON);
+    await store.load();
+    await store.saveDay('2026-10-07', [SLOT]);
+    await store.load();
+    assert.deepEqual(store.days(), ['2026-10-07']);
+  }
 });

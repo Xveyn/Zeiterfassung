@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { StaleWriteError, sameRaw, createSeenRecords } from '../write-guard.js';
+import { StaleWriteError, WIPE_KEY, WipedError, sameRaw, createSeenRecords } from '../write-guard.js';
 import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
 
 const two = () => { const backend = createMemoryBackend(); return [createMemoryAdapter(backend), createMemoryAdapter(backend), backend]; };
@@ -107,4 +107,32 @@ test('sameRaw', () => {
   assert.equal(sameRaw(undefined, {}), false);
   assert.equal(sameRaw({ a: 1 }, { a: 1 }), true);
   assert.equal(sameRaw({ a: 1 }, { a: 2 }), false);
+});
+
+// --- Alles gelöscht (#590) ---------------------------------------------------------------------------
+
+const DAY = { store: 'entries', op: 'put', key: '2026-10-07', value: { x: 1 } };
+
+test('clear empties the whole store, also records this adapter never read', async () => {
+  const [a, b, backend] = two();
+  await b.batch([DAY]);
+  await a.batch([{ store: 'entries', op: 'clear' }]);
+  assert.equal(backend.entries.size, 0);
+  assert.equal(a.baseline('entries', '2026-10-07'), undefined);
+});
+
+test('a write with another wipe id than the stored one writes nothing and says so', async () => {
+  const [a, b, backend] = two();
+  await b.batch([{ store: 'meta', op: 'put', key: WIPE_KEY, value: 'neu' }]);
+  await assert.rejects(a.batch([DAY], { epoch: undefined }), WipedError);
+  await assert.rejects(a.batch([DAY], { epoch: 'alt' }), WipedError);
+  assert.equal(backend.entries.size, 0);
+  await a.batch([DAY], { epoch: 'neu' });
+  assert.equal(backend.entries.size, 1);
+});
+
+test('the wipe id wins over a changed record: retrying a wiped database makes no sense', async () => {
+  const [a, b] = two();
+  await b.batch([META({ token: 'B' }), { store: 'meta', op: 'put', key: WIPE_KEY, value: 'neu' }]);
+  await assert.rejects(a.batch([DAY], { ...cond(undefined), epoch: 'alt' }), WipedError);
 });

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { openDatabase, requestPersistentStorage } from '../db.js';
-import { StaleWriteError } from '../write-guard.js';
+import { StaleWriteError, WIPE_KEY, WipedError } from '../write-guard.js';
 
 /** Minimale Attrappe der IndexedDB-Schnittstelle: genug für Form und Fehlerpfade. Die Handler
  *  werden von `db.js` NACH dem Aufruf zugewiesen, deshalb feuern die Attrappen per Microtask. */
@@ -53,6 +53,7 @@ function fakeFactory({ failOpen = false, throwOnSecondPut = false, failRequest =
                   data[name].set(key, value);
                 },
                 delete: (key) => { inactiveCheck(); data[name].delete(key); },
+                clear: () => { inactiveCheck(); data[name].clear(); },
                 getAllKeys: () => {
                   const r = {};
                   queueMicrotask(() => { r.result = [...data[name].keys()]; r.onsuccess(); });
@@ -256,4 +257,30 @@ test('getAll remembers exactly the rows it read', async () => {
   assert.equal(first.baseline('entries', 'd1'), undefined);
   await first.getAll('entries');
   assert.deepEqual(first.baseline('entries', 'd1'), { v: 1 });
+});
+
+// --- Alles gelöscht (#590) ---------------------------------------------------------------------------
+
+const DAY = { store: 'entries', op: 'put', key: 'd1', value: { v: 1 } };
+
+test('clear empties the store in the same transaction as the other operations', async () => {
+  const { factory, data } = fakeFactory();
+  const db = await openDatabase(factory);
+  await db.batch([DAY]);
+  await db.batch([{ store: 'entries', op: 'clear' }, { store: 'meta', op: 'put', key: WIPE_KEY, value: 'neu' }]);
+  assert.equal(data.entries.size, 0);
+  assert.equal(data.meta.get(WIPE_KEY), 'neu');
+  assert.equal(db.baseline('entries', 'd1'), undefined);
+});
+
+test('a write with another wipe id aborts the transaction, with and without conditions', async () => {
+  const { factory, data, log } = fakeFactory();
+  const db = await openDatabase(factory);
+  await db.batch([{ store: 'meta', op: 'put', key: WIPE_KEY, value: 'neu' }]);
+  await assert.rejects(db.batch([DAY], { epoch: undefined }), WipedError);
+  assert.equal(log.aborted, true);
+  await assert.rejects(db.batch([DAY], { epoch: 'alt', expect: [{ store: 'entries', key: 'd1', baseline: { v: 0 } }] }), WipedError);
+  assert.equal(data.entries.size, 0);
+  await db.batch([DAY], { epoch: 'neu' });
+  assert.deepEqual(data.entries.get('d1'), { v: 1 });
 });

@@ -7,7 +7,7 @@ import { parseSyncResponse } from '../sync.js';
 import { pendingReservationMinutes } from '../reservations.js';
 import { CheckinError, MAX_WRITE_ATTEMPTS, Store } from '../store.js';
 import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
-import { StaleWriteError } from '../write-guard.js';
+import { StaleWriteError, WipedError } from '../write-guard.js';
 import { createVaultAdapter, memoryVaultKeyStore } from '../vault.js';
 import { daySave, editorRows } from '../view-model.js';
 
@@ -3912,4 +3912,25 @@ test('restamping leaves the day of a running checkout alone', async () => {
   assert.deepEqual(await store.restampFutureDays('2026-10-07'), []);
   store._checkoutDay = null;
   assert.deepEqual(await store.restampFutureDays('2026-10-07'), ['2026-10-07']);
+});
+
+// --- Ein anderer Tab hat alles gelöscht (#590) -----------------------------------------------------------
+
+test('neither an answer of the desktop nor a check-out brings anything back after a wipe', async () => {
+  const actions = {
+    applyResponse: (store) => store.applyResponse(
+      parsedResponse({ entries: { '2026-10-07': remoteDay([OTHER]) } }), store.snapshotDirty(), TODAY),
+    checkout: (store) => store.checkout(CHECKOUT),
+  };
+  for (const [name, act] of Object.entries(actions)) {
+    const backend = createMemoryBackend();
+    const store = await loaded(createMemoryAdapter(backend));
+    await store.checkin(SHIFT);
+    await createVaultAdapter(createMemoryAdapter(backend), { keys: memoryVaultKeyStore() }).wipe();
+
+    await assert.rejects(act(store), WipedError, name);
+
+    assert.equal(backend.entries.size, 0, name);
+    assert.equal(backend.meta.has('meta'), false, name);
+  }
 });

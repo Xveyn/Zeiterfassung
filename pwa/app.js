@@ -38,6 +38,7 @@ import { settingsOverview } from './settings-overview.js';
 import { BUILD, CACHE_PREFIX } from './sw-core.js';
 import { describeRepair, repairServiceWorker } from './sw-repair.js';
 import { createUnpairRunner } from './unpair.js';
+import { createWipeSignal } from './wipe-signal.js';
 import { clear, focusByKey, focusState, h } from './dom.js';
 import {
   checkinDialog, checkoutDialog, conflictsDialog, confirmDialog, editorDialog, fatalView, hintsHost, historySettled, holdDialogs, pairView,
@@ -410,7 +411,8 @@ class App {
     let dialog;
     let model = null;
     const runner = createUnpairRunner({
-      notifyDesktop: async () => (await this.client.unpair()).state,
+      exclusive: (work) => this.client.exclusive(work),
+      notifyDesktop: async (held) => (await held.unpair()).state,
       disablePush: () => this.disablePush(),
       clearSession: () => this.lockSlot.write(null),
       clearDebug: async () => { if (!(await this.debugLog.clear())) throw new Error('Protokoll nicht geleert'); },
@@ -1615,13 +1617,23 @@ async function main() {
   scrubPairFragment();
   let store;
   let vault;
+  // Ein anderer Tab hat alles gelöscht (#590): dieser zeigt und schreibt nichts mehr davon, sondern fängt neu an.
+  const leaveWiped = () => {
+    void store?.freeze();
+    location.reload();
+  };
+  const wipeSignal = createWipeSignal({ onWiped: leaveWiped });
+  const wipeAll = async () => {
+    await vault.wipe();
+    wipeSignal.announce();
+  };
   // Notausgang des Fehlerbildschirms und der Sperre: alles Lokale löschen, dann neu laden (nicht übertragene Tage gehen verloren).
   // Hinter der Sperre läuft die App weiter: erst einfrieren, sonst schreibt sie nach dem Löschen (#585, s. „Trennen“).
   // Aufgetaut wird nie, neu geladen wird in jedem Fall.
   const resetLocalData = async () => {
     try {
       await store?.freeze();
-      await vault.wipe();
+      await wipeAll();
     } catch (wipeError) {
       logFailure('Lokale Daten löschen', wipeError);
     }
@@ -1630,6 +1642,7 @@ async function main() {
   try {
     vault = createVaultAdapter(await openDatabase(), { keys: idbVaultKeyStore() });
     store = new Store(vault);
+    store.onWiped = leaveWiped;
     await store.load();
   } catch (error) {
     if (error instanceof VaultError) {
@@ -1651,7 +1664,7 @@ async function main() {
     }
   }
   await new App(root, store, new SyncClient({ store }), startHash,
-    { resetLocalData, wipeLocalData: () => vault.wipe() }).start();
+    { resetLocalData, wipeLocalData: wipeAll }).start();
 }
 
 void main();

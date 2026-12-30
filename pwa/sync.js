@@ -20,7 +20,7 @@ import { logFailure } from './diagnose.js';
 import { parseSickBlock } from './sick.js';
 import { RelayTransport } from './relay-transport.js';
 import { SyncError, classifyHttpError, classifyNetworkError, isStampRejection } from './sync-errors.js';
-import { StaleWriteError } from './write-guard.js';
+import { StaleWriteError, WipedError } from './write-guard.js';
 import { LanTransport, endpointOf, isPaired } from './transport.js';
 
 export { SyncError, classifyHttpError, classifyNetworkError };
@@ -378,6 +378,32 @@ export class SyncClient {
     }
   }
 
+  /** Führt `work` unter der Sperre des Abgleichs aus: solange gleicht kein anderer Tab ab (#590; ohne Web Locks fehlt
+   *  dieser Schutz). `work` bekommt `{unpair}`, die Abmeldung unter der schon gehaltenen Sperre (`unpair()` und `sync()`
+   *  darin warteten auf sich selbst). Lässt sich der Speicher nicht lesen, läuft `work` trotzdem, die Abmeldung ist dann
+   *  `failed`: Löschen muss auch dann gehen. Hat dagegen ein anderer Tab schon gelöscht, läuft es nicht (`WipedError`):
+   *  in der Datenbank kann inzwischen eine neue Kopplung liegen. */
+  exclusive(work) {
+    const run = (readable) => work({
+      unpair: async () => {
+        if (!readable) return { state: 'failed' };
+        try { return await this._unpairOnce(); } catch { return { state: 'failed' }; }
+      },
+    });
+    if (!this._locks) return run(true);
+    return this._locks.request(SYNC_LOCK, async () => {
+      let readable = true;
+      try {
+        await this._store.load();
+      } catch (error) {
+        if (error instanceof WipedError) throw error;
+        logFailure('Speicher vor dem Trennen lesen', error);
+        readable = false;
+      }
+      return run(readable);
+    });
+  }
+
   async _exclusive(work) {
     if (!this._locks) return work();
     return this._locks.request(SYNC_LOCK, async () => {
@@ -393,7 +419,7 @@ export class SyncClient {
    *  folgen: ein weiteres `put` ersetzte den Slot, bevor der Desktop ihn abgeholt hat. */
   unpair() {
     if (!this._unpairing) {
-      this._unpairing = this._exclusive(() => this._unpairOnce())
+      this._unpairing = Promise.resolve(this.exclusive((held) => held.unpair()))
         .catch(() => ({ state: 'failed' }))
         .finally(() => { this._unpairing = null; });
     }
