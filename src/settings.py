@@ -334,7 +334,7 @@ class Settings:
         if not os.path.exists(self.filepath):
             return
         try:
-            with open(self.filepath, "r", encoding="utf-8") as f:
+            with open(self.filepath, "r", encoding="utf-8-sig") as f:    # BOM: Windows-Editor
                 loaded = json.load(f)
         except (json.JSONDecodeError, ValueError):
             self._quarantine_corrupt("JSON nicht parsebar")

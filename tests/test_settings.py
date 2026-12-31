@@ -38,6 +38,29 @@ def test_corrupted_file(tmp_path):
     assert s.get("default_pause") == 30
 
 
+def test_a_bom_file_loads_instead_of_being_quarantined(tmp_path):
+    # Windows-Editoren und PowerShell 5.1 (`-Encoding UTF8`) speichern „UTF-8 mit BOM“.
+    path = tmp_path / "settings.json"
+    content = {
+        "recipient": "büro@example.com",
+        "hourly_rate": 21.5,
+        "_synced_meta": {"hourly_rate": {"modified_at": "2026-12-01T08:00:00Z",
+                                         "device_id": "dev-a"}},
+    }
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps(content, ensure_ascii=False).encode("utf-8"))
+
+    s = Settings(str(path))
+
+    assert s.get("recipient") == "büro@example.com"
+    assert s.get_synced_doc()["hourly_rate"] == {
+        "value": 21.5, "modified_at": "2026-12-01T08:00:00Z", "device_id": "dev-a"}
+    assert not list(tmp_path.glob("settings.json.corrupt-*"))
+
+    s.set("default_pause", 45)          # das nächste Speichern schreibt ohne BOM
+    assert not path.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert Settings(str(path)).get("recipient") == "büro@example.com"
+
+
 def test_corrupt_json_is_quarantined(tmp_path):
     # M4: korruptes settings.json wird nach .corrupt-<stamp> in Quarantäne
     # verschoben (wie die anderen drei Stores), nicht kommentarlos verworfen.

@@ -173,6 +173,20 @@ def test_hardening_runs_on_the_temp_file(tmp_path, monkeypatch):
 
 # --- Laden, Quarantäne, Read-Only ------------------------------------------
 
+def test_a_bom_file_loads_instead_of_being_quarantined(tmp_path):
+    # Windows-Editoren und PowerShell 5.1 (`-Encoding UTF8`) speichern „UTF-8 mit BOM“.
+    path = tmp_path / "smtp.json"
+    SmtpStore(str(path)).save(_record(name="Büro"))
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+
+    store = SmtpStore(str(path))
+
+    assert store.get_all() == [_record(name="Büro")]
+    assert not list(tmp_path.glob("smtp.json.corrupt-*"))
+    store.save(_record(name="Büro 2"))      # nicht nur lesbar, auch weiter beschreibbar
+    assert not path.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
 def test_corrupt_file_is_quarantined(tmp_path):
     path = tmp_path / "smtp.json"
     path.write_text("{kein json", encoding="utf-8")
