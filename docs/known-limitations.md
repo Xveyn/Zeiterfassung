@@ -786,8 +786,15 @@ Augenhöhe mit den anderen beiden Plattformen.
 - **Die Zusage der Rückfrage gilt für den Moment der Prüfung.** Fällt der Relay zwischen Rückfrage und Bestätigung aus
   oder ist das Token seit 30 Tagen abgelaufen (der Desktop beantwortet es mit `token_expired`, ohne zu widerrufen),
   erfährt der Desktop nichts; das Gerät bleibt dann dort stehen, bis es entfernt wird.
-- **Mehrere Tabs derselben Web-App** (oder ein Browser ohne Web Locks) können zwischen Abmeldung und Löschen noch einen
-  Abgleich in die Box legen und die Abmeldung ersetzen. Gesperrt wird nur im eigenen Tab (`App.unpairing`).
+- **Mehrere Tabs derselben Web-App.** Trennen läuft unter der Sperre des Abgleichs, und nach dem Löschen schreibt kein
+  Tab seinen alten Stand zurück; die übrigen laden neu (#590). **Ungespeicherte Eingaben in einem anderen Tab** gehen
+  dabei ohne Rückfrage verloren. Offen bleibt:
+  - Ein **Browser ohne Web Locks** kann aus einem anderen Tab zwischen Abmeldung und Löschen noch einen Abgleich in die
+    Box legen und die Abmeldung ersetzen. Dasselbe gilt überall, wenn das **Löschen scheitert** und ein anderer Tab
+    danach abgleicht.
+  - Sendet ein anderer Tab genau während des Trennens seinen **Erinnerungs-Zeitplan**, kann das Push-Objekt am Relay neu
+    entstehen; es verfällt dort nach 90 Tagen.
+  - Ein Tab, der noch mit einem **Stand vor #590** läuft, kennt die Löschkennung nicht und schreibt weiter wie bisher.
 - **Die Wartezeit auf den Schlüssel ist begrenzt.** Kommt die Abmeldung über den Relay kurz nach dem Start an, wartet der
   Desktop bis zu 5 Sekunden auf den Schlüssel aus dem Schlüsselbund (`mobile_routes.KEY_WAIT_SECONDS`); danach `503`, und
   die Abmeldung geht verloren. Beim nächsten Start räumt `MobileService._maintain_keys` liegengebliebene Reste getrennter

@@ -12,7 +12,9 @@
 //   jeden Datensatz und schreibt nur, wenn alle noch ihrem Bezugspunkt gleichen, sonst bricht
 //   sie ab und wirft `StaleWriteError`: zwischen Prüfen und Schreiben kann kein anderer Tab
 //   dazwischenschreiben. Nach dem Commit gelten die geschriebenen Werte als Bezugspunkte.
-import { StaleWriteError, sameRaw, createSeenRecords } from './write-guard.js';
+//   Mit `epoch` (auch `undefined` = keine) muss außerdem die Löschkennung (`WIPE_KEY`) passen, sonst `WipedError`;
+//   sie wird zuerst geprüft. Operationen: `put`, `delete`, `clear` (leert den ganzen Store).
+import { StaleWriteError, WIPE_KEY, WipedError, sameRaw, createSeenRecords } from './write-guard.js';
 
 const VERSION = 2;                  // 2: Object Store `reservations`; ein Upgrade lässt `entries`/`meta` unberührt
 const STORES = ['entries', 'meta', 'reservations'];
@@ -77,12 +79,13 @@ export function openDatabase(factory = globalThis.indexedDB, name = 'zeiterfassu
           return { value, baseline: structuredClone(value) };
         },
         baseline: (storeName, key) => seen.baseline(storeName, key),
-        async batch(ops, { expect = [] } = {}) {
+        async batch(ops, options = {}) {
+          const { expect = [] } = options;
           if (ops.length === 0) return;
           // Vor der Transaktion prüfen: eine abgebrochene Transaktion mit unbehandelter
           // Ablehnung wäre schlimmer als ein früher Fehler.
           for (const { op } of ops) {
-            if (op !== 'put' && op !== 'delete') throw new Error(`unbekannte Operation: ${op}`);
+            if (op !== 'put' && op !== 'delete' && op !== 'clear') throw new Error(`unbekannte Operation: ${op}`);
           }
           const transaction = database.transaction(STORES, 'readwrite');
           const done = transactionDone(transaction);
@@ -90,6 +93,7 @@ export function openDatabase(factory = globalThis.indexedDB, name = 'zeiterfassu
             for (const { store, op, key, value } of ops) {
               const target = transaction.objectStore(store);
               if (op === 'put') target.put(value, key);
+              else if (op === 'clear') target.clear();
               else target.delete(key);
             }
           };
@@ -100,21 +104,26 @@ export function openDatabase(factory = globalThis.indexedDB, name = 'zeiterfassu
             failure = error;
             try { transaction.abort(); } catch { /* schon beendet */ }
           };
-          if (expect.length === 0) {
+          // Die Kennung zuerst: die Antworten einer Transaktion kommen in der Reihenfolge der Anfragen.
+          const checks = expect.map(({ store, key, baseline }) => ({ store, key, baseline, mismatch: () => new StaleWriteError() }));
+          if ('epoch' in options) {
+            checks.unshift({ store: 'meta', key: WIPE_KEY, baseline: options.epoch, mismatch: () => new WipedError() });
+          }
+          if (checks.length === 0) {
             try {
               applyOps();
             } catch (error) {
               fail(error);
             }
           } else {
-            let waiting = expect.length;
+            let waiting = checks.length;
             try {
-              for (const { store, key, baseline } of expect) {
+              for (const { store, key, baseline, mismatch } of checks) {
                 const request = transaction.objectStore(store).get(key);
                 request.onsuccess = () => {
                   if (failure) return;
                   if (!sameRaw(request.result, baseline)) {
-                    fail(new StaleWriteError());
+                    fail(mismatch());
                     return;
                   }
                   waiting -= 1;

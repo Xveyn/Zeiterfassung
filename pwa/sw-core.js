@@ -64,6 +64,7 @@ export const PRECACHE = [
   './store.js',
   './db.js',
   './write-guard.js',
+  './wipe-signal.js',
   './vault.js',
   './lock.js',
   './sync.js',

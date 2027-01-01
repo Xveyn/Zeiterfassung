@@ -12,7 +12,7 @@
 // `ENCRYPT_AT_REST`. Ein älterer Stand liest einen verschlüsselten Datensatz als „nicht gekoppelt“ und
 // überschriebe ihn beim nächsten Speichern mit Klartext-Standardwerten.
 import { b64d, b64e } from './crypto.js';
-import { StaleWriteError } from './write-guard.js';
+import { StaleWriteError, WIPE_KEY } from './write-guard.js';
 
 const MIGRATE_ATTEMPTS = 5;
 
@@ -159,7 +159,7 @@ export function createVaultAdapter(inner, { keys, encrypt = ENCRYPT_AT_REST } = 
       op.op === 'put' ? { ...op, value: await sealRecord(record, op.store, op.key, op.value) } : op)));
   }
 
-  // Bedingungen (`expect`) gehen unverändert an den inneren Adapter: verglichen wird der rohe, versiegelte Stand,
+  // Bedingungen (`expect`, `epoch`) gehen unverändert an den inneren Adapter: verglichen wird der rohe, versiegelte Stand,
   // den dieser merkt; der Vault berechnet selbst keine Bezugspunkte.
   const batch = async (ops, options) => { await inner.batch(await sealOps(ops), options); };
 
@@ -196,7 +196,8 @@ export function createVaultAdapter(inner, { keys, encrypt = ENCRYPT_AT_REST } = 
           // Sofort nach dem Lesen: ein eigenes Schreiben dazwischen verschöbe den gemerkten Bezugspunkt.
           const baselines = rows.map(({ key }) => inner.baseline(store, key));
           rows.forEach(({ key, value }, i) => {
-            if (isSealed(value)) return;
+            // Die Löschkennung bleibt Klartext: versiegelt hielten alle Tabs sie für eine neue.
+            if (isSealed(value) || (store === 'meta' && key === WIPE_KEY)) return;
             ops.push({ store, op: 'put', key, value });
             expect.push({ store, key, baseline: baselines[i] });
           });
@@ -210,13 +211,15 @@ export function createVaultAdapter(inner, { keys, encrypt = ENCRYPT_AT_REST } = 
         }
       }
     },
-    /** Löscht alle Datensätze und den Schlüssel, auch wenn sich nichts mehr öffnen lässt (Neu koppeln). */
+    /** Löscht alle Datensätze und den Schlüssel, auch wenn sich nichts mehr öffnen lässt (Neu koppeln). In derselben
+     *  Transaktion entsteht eine neue Löschkennung (#590): danach schreibt kein Tab mehr, der den alten Stand kennt.
+     *  Geleert wird der ganze Store, nicht eine vorher gelesene Liste, sonst überlebte ein dazwischen gespeicherter Tag. */
     async wipe() {
-      const ops = [];
-      for (const store of STORES) {
-        for (const { key } of await inner.getAll(store)) ops.push({ store, op: 'delete', key });
-      }
-      await inner.batch(ops);
+      const id = b64e(crypto.getRandomValues(new Uint8Array(16)));
+      await inner.batch([
+        ...STORES.map((store) => ({ store, op: 'clear' })),
+        { store: 'meta', op: 'put', key: WIPE_KEY, value: id },
+      ]);
       await keys.clear();
     },
   };

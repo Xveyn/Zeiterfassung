@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createUnpairRunner } from '../unpair.js';
+import { WipedError } from '../write-guard.js';
 
 function setup(over = {}) {
   const calls = [];
@@ -131,4 +132,65 @@ test('after a failed wipe a new attempt runs again and freezes again', async () 
   assert.equal(attempts, 2);
   assert.deepEqual(calls.filter((name) => ['freeze', 'wipe', 'thaw', 'reload'].includes(name)),
     ['freeze', 'wipe', 'thaw', 'freeze', 'wipe', 'reload']);
+});
+
+// --- Unter der Sperre des Abgleichs (#590) -------------------------------------------------------------
+
+test('everything from the notification to the reload runs inside the lock and notifies with what it hands over', async () => {
+  const handed = { unpair: () => {} };
+  let received;
+  const { calls, run } = setup({
+    exclusive: async (work) => { calls.push('lock'); const result = await work(handed); calls.push('unlock'); return result; },
+    notifyDesktop: async (held) => { calls.push('notifyDesktop'); received = held; return 'queued'; },
+  });
+
+  const result = await run();
+
+  assert.equal(calls[0], 'lock');
+  assert.deepEqual(calls.slice(-3), ['wipe', 'reload', 'unlock']);
+  assert.equal(received, handed);
+  assert.deepEqual(result, { ok: true, notified: 'queued' });
+});
+
+test('a lock that cannot be taken does not stop the deletion', async () => {
+  const { calls, logs, run } = setup({
+    exclusive: async () => { throw new Error('keine Sperre'); },
+    notifyDesktop: async (held) => (await held.unpair()).state,
+  });
+
+  const result = await run();
+
+  assert.deepEqual(result, { ok: true, notified: 'failed' });
+  assert.equal(logs.length, 1);
+  assert.deepEqual(calls.slice(-3), ['freeze', 'wipe', 'reload']);
+  assert.match(logs[0][1], /keine Sperre/);
+});
+
+test('a lock that breaks after the work ran does not run it twice', async () => {
+  const { calls, run } = setup({ exclusive: async (work) => { await work({}); throw new Error('Sperre verloren'); } });
+
+  const result = await run();
+
+  assert.equal(result.ok, true);
+  assert.equal(calls.filter((name) => name === 'wipe').length, 1);
+});
+
+test('a tab whose data another tab already wiped deletes nothing: the database may hold a new pairing', async () => {
+  const { calls, run } = setup({ exclusive: async () => { throw new WipedError(); } });
+
+  const result = await run();
+
+  assert.equal(result.ok, false);
+  assert.ok(result.error instanceof WipedError);
+  assert.deepEqual(calls, []);
+});
+
+test('a push sign-off that never answers does not hold the lock forever', async () => {
+  const { calls, logs, run } = setup({ disablePush: () => new Promise(() => {}), pushLimitMs: 5 });
+
+  const result = await run();
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls.slice(-3), ['freeze', 'wipe', 'reload']);
+  assert.equal(logs[0][0], 'Push abmelden');
 });

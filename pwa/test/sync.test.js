@@ -8,7 +8,8 @@ import { pendingReservationMinutes } from '../reservations.js';
 import { decodeRequest } from '../relay-frame.js';
 import { endpointOf, isPaired } from '../transport.js';
 import { createMemoryAdapter, createMemoryBackend } from '../memory-adapter.js';
-import { StaleWriteError } from '../write-guard.js';
+import { StaleWriteError, WipedError } from '../write-guard.js';
+import { createVaultAdapter, memoryVaultKeyStore } from '../vault.js';
 import { b64d, b64e, deviceKeys, isEnvelope, openEnvelope, pairKeys, seal } from '../crypto.js';
 import {
   SKEW_WARN_MS, SyncClient, SyncError, classifyHttpError, classifyNetworkError, clockSkewMs,
@@ -794,6 +795,59 @@ test('two tabs syncing at once never send the same counter (#277)', async () => 
   const stored = (await adapter.getAll('meta')).find((row) => row.key === 'meta');
   assert.equal(stored.value.seq, 2);                             // die Datenbank trägt den höchsten Zähler
   assert.equal(second.store.getMeta().seq, 2);                   // der zweite Tab hat den Zähler des ersten gesehen
+});
+
+/** Zwei Tabs mit gemeinsamer Datenbank und Sperre, der zweite mit einem offenen Tag. */
+async function unpairingTabs(over = {}) {
+  const backend = createMemoryBackend();
+  const locks = fakeLocks();
+  const first = await make({ adapter: createMemoryAdapter(backend), handler: () => reply(200, {}) });
+  const second = await make({ adapter: createMemoryAdapter(backend), paired: false });
+  await second.store.saveDay('2026-10-07', [SLOT]);
+  const client = (tab) => new SyncClient({ store: tab.store, fetchFn: tab.fetchFn, now: () => new Date(NOW), timeoutMs: 1000, locks, ...over });
+  return { backend, first: { ...first, client: client(first) }, second: { ...second, client: client(second) } };
+}
+
+test('a second tab cannot sync between the sign-off and the wipe, and has nothing to sync with after it (#590)', async () => {
+  const { backend, first, second } = await unpairingTabs();
+  const vault = createVaultAdapter(createMemoryAdapter(backend), { keys: memoryVaultKeyStore() });
+  let syncing;
+
+  const state = await first.client.exclusive(async (held) => {
+    const result = await held.unpair();
+    syncing = second.client.sync();
+    syncing.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(second.fetchFn.calls.length, 0);
+    await first.store.freeze();
+    await vault.wipe();
+    return result.state;
+  });
+
+  assert.equal(state, 'sent');
+  await assert.rejects(syncing, WipedError);
+  assert.equal(second.fetchFn.calls.length, 0);
+});
+
+test('exclusive does not run the work in a tab whose data another tab wiped', async () => {
+  const { backend, first, second } = await unpairingTabs();
+  await createVaultAdapter(createMemoryAdapter(backend), { keys: memoryVaultKeyStore() }).wipe();
+  let ran = false;
+
+  await assert.rejects(second.client.exclusive(async () => { ran = true; }), WipedError);
+
+  assert.equal(ran, false);
+  assert.equal(first.fetchFn.calls.length, 0);
+});
+
+test('exclusive still runs the work when the store cannot be read, and the sign-off reads as failed', async () => {
+  const { first } = await unpairingTabs();
+  first.store.load = async () => { throw new Error('kaputt'); };
+
+  const state = await first.client.exclusive(async (held) => (await held.unpair()).state);
+
+  assert.equal(state, 'failed');
+  assert.equal(first.fetchFn.calls.length, 0);
 });
 
 test('a day saved while the sync reloads the store goes out in that sync and is not overwritten (#564)', async () => {
