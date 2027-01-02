@@ -442,6 +442,14 @@ found`); 1.29.1 baut wieder auf 24.04 (glibc 2.39). Wer das Image anhebt, hebt d
 Mindest-glibc der Nutzer an: das ist eine Entscheidung über unterstützte Distributionen, kein
 Wartungsschritt.
 
+**`appimagetool` und die Runtime sind in `release.yml` mit fester Version und Prüfsumme
+eingetragen (#697).** Die Runtime ist der Startteil jeder AppImage; `appimagetool` lädt sie sonst
+beim Packen selbst, vom veränderlichen Tag `continuous` und ungeprüft. Der Workflow nennt die
+geprüfte Datei in `APPIMAGETOOL_RUNTIME_FILE`, `scripts/build.py` reicht sie als `--runtime-file`
+weiter (Version 1.9.1 liest die Variable nicht selbst) und bricht einen Release-Build ohne sie ab.
+Nutzer brauchen `fusermount3` (oder `fusermount`), aber kein `libfuse2`; mit AppImageLauncher 2.2.0
+startet die App nicht (`docs/known-limitations.md`). Ein Wechsel einer der beiden Versionen gehört unter Linux in einen Pre-Release.
+
 **Wer die AppImage neu startet, startet `$APPIMAGE`, nie `sys.executable`.**
 `sys.executable` zeigt in den temporären Mount `/tmp/.mount_…`, den die
 AppImage-Runtime aushängt, sobald die startende Instanz endet — ein daraus
@@ -458,7 +466,7 @@ bis zum Linux-Test von `1.23.1-pre.2` nicht.
 |-----------|---------------|---------|
 | Windows | Inno Setup 6 (`ISCC` auf dem `PATH`, unter `%ProgramFiles%`/`%ProgramFiles(x86)%` oder `%LOCALAPPDATA%\Programs\Inno Setup 6\`) | `dist/Zeiterfassung_Setup.exe` |
 | macOS | `brew install create-dmg` | `dist/Zeiterfassung-<ver>-arm64.dmg` (CI baut nur Apple Silicon; Intel-Runner `macos-13` hat de-facto unbrauchbare Queue-Zeiten) |
-| Linux | `apt install libfuse2` + `appimagetool` auf `$PATH` | `dist/Zeiterfassung-<ver>-<arch>.AppImage` |
+| Linux | `apt install fuse3` + [`appimagetool`](https://github.com/AppImage/appimagetool) auf `$PATH` | `dist/Zeiterfassung-<ver>-<arch>.AppImage` |
 
 **Der Windows-Installer kennt Kanal und Commit seines Builds.** `build.py`
 reicht neben `/DAppVer` (reine `VERSION`) `/DAppLabel` und `/DAppBuild` an Inno

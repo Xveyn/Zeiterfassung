@@ -210,12 +210,13 @@ jobs:
     # und Ubuntu 24.04 nicht mehr (`GLIBC_2.42 not found`). Anheben nur bewusst, s. CLAUDE.md „Build“.
     runs-on: ubuntu-24.04
     env:
-      # AppImageKit, Commit 5735cc5 (Build vom 2023-03-08). `continuous` ist ein veränderlicher Tag, und der
-      # Startteil des Werkzeugs steckt in jeder AppImage: ändert sich die Datei, bricht der Build ab, und
-      # das Release erscheint für keine Plattform. Neue Summe: auf einem Branch eintragen, von dort einen Pre-Release bauen,
-      # unter Linux prüfen, dann mergen. Ein „Re-run“ nimmt die alte Summe; ein schon gemergtes Release danach über
-      # „Run workflow“ ohne Häkchen nachholen (#696; Wechsel auf den Nachfolger: #697).
-      APPIMAGETOOL_SHA256: b90f4a8b18967545fda78a445b27680a1642f1ef9488ced28b65398f2be7add2
+      # appimagetool 1.9.1 und Runtime 20251108. Die Runtime ist der Startteil jeder AppImage und braucht auf dem
+      # Rechner des Nutzers nur `fusermount3`, kein libfuse2. Stimmt eine Summe nicht, bricht der Build ab, und
+      # das Release erscheint für keine Plattform. Neue Version: Adresse und Summe auf einem Branch eintragen, von dort
+      # einen Pre-Release bauen, unter Linux prüfen, dann mergen. Ein „Re-run“ nimmt die alte Summe; ein schon gemergtes
+      # Release danach über „Run workflow“ ohne Häkchen nachholen (#696, #697).
+      APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+      APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -224,13 +225,16 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfuse2 libcairo2-dev pkg-config
-      - name: Install appimagetool
+          sudo apt-get install -y fuse3 libcairo2-dev pkg-config
+      - name: Install appimagetool and runtime
         run: |
-          curl -sSfL -o appimagetool "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage"
+          curl -sSfL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
           echo "${APPIMAGETOOL_SHA256}  appimagetool" | sha256sum -c -
+          curl -sSfL -o appimage-runtime "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+          echo "${APPIMAGE_RUNTIME_SHA256}  appimage-runtime" | sha256sum -c -
           chmod +x appimagetool
           sudo mv appimagetool /usr/local/bin/
+          sudo mv appimage-runtime /usr/local/share/
       - name: Install Python dependencies
         run: pip install -r requirements.txt pip-licenses==5.5.5
       - name: Build
@@ -238,6 +242,7 @@ jobs:
           ZEIT_RELEASE: "1"
           ZEIT_PRERELEASE: ${{ needs.pre-check.outputs.is_prerelease == 'true' && '1' || '' }}
           ZEIT_RELEASE_TAG: ${{ needs.pre-check.outputs.tag }}
+          APPIMAGETOOL_RUNTIME_FILE: /usr/local/share/appimage-runtime
         run: python scripts/build.py
       - uses: actions/upload-artifact@v7
         with:
